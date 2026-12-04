@@ -274,21 +274,31 @@ and its `prefers-color-scheme:dark` twin.
 | `--edit` (links) | `#006BA6` | the college site's link blue `#007BBB`, one step darker |
 | `--sans` / `--serif` | Arial / Georgia | the standards' web fonts |
 
-How they're used:
+How they're used. The rule of thumb: **brand colours mark things; they are
+not the colour of everything.** Surfaces are neutral, so navy and gold read as
+the college rather than as wallpaper.
 
-- **Light:** navy is `--accent`, so primary buttons are navy with white text,
-  on a pale azure tint (`--accent-soft` `#E3F3FA`). The header is navy with
-  white text and a 3px gold rule; inside it the tokens take dark values so every
-  child reads light-on-navy.
-- **Dark:** navy surfaces (`--bg` `#06142A`, `--panel` `#0B1F3D`), azure accent,
-  filled buttons carry navy text.
-- **Gold is a rule, never a fill and never text on a light surface.** It is
-  1.7:1 on white; azure is 2.1:1. Both pass 8:1 on navy, so they appear as text
-  only on the navy bands. A gold fill under navy text (the resume button) is fine.
-- **Zones** are shades of the palette deep enough for white text in light mode:
-  Accessibility `#00609A` (azure), Build `#7A5600` (gold), Tools `#4A5868`
-  (grey), Assistant `#23407A` (navy), Record `#00687A` (teal-azure). In dark
-  mode they are `#6CC8F0`, `#FFB819`, `#B7C3D1`, `#A9C4F2` and `#7FD9D3`.
+- **Surfaces:** light mode is a faint sand white (`--bg` `#F7F6F2`, panels
+  white, lines `#E3E0D8`); dark mode is warm charcoal (`--bg` `#131416`,
+  `--panel` `#1C1D20`). Dark mode used to be navy throughout, which made the
+  whole app read blue.
+- **Navy** is the header (with its gold rule, in both themes), the hub's course
+  band, and in light mode the primary buttons (white text). Inside the header
+  the tokens take dark values so every child reads light-on-navy.
+- **Gold** is the highlight: selected rows and soft backgrounds are a pale gold
+  in light mode (`#FDF2D9`, the website's `#FFEFCE` family) and a dark gold tint
+  in dark mode (`#2C2614`). In dark mode gold is also the primary button, with
+  the page colour as its text, and the focus ring.
+- **Gold is never text on a light surface, nor a fill under white text.** It
+  is 1.7:1 on white; azure is 2.1:1. Both pass 8:1 on navy and on the dark
+  charcoal, so they appear as text only there. A gold fill under dark text is
+  fine.
+- **Blue** is kept where it does a job: links (`--edit`), and the
+  Accessibility area's own colour.
+- **Zones** are deep enough for white text in light mode: Accessibility
+  `#00609A` (azure), Build `#7A5600` (gold), Tools `#4F4D48` (warm grey),
+  Assistant `#23407A` (navy), Record `#00687A` (teal). In dark mode they are
+  `#6CC8F0`, `#FFB819`, `#C9C5BD`, `#A9C4F2` and `#7FD9D3`.
 
 Every text pair meets WCAG AA (4.5:1) and every tab underline, focus ring and
 button edge meets 3:1, in both themes and inside the navy header. Check a new

@@ -3,30 +3,33 @@
      gold are the official pair; azure and grey are the secondary palette.
      See docs/ADVANCED.md, "Colours", for where each value came from. */
   --navy:#041E41; --gold:#FFB819; --azure:#57C1E8; --grey:#C1C6C8;
-  --bg:#f6f7f9; --panel:#fff; --ink:#16191d; --muted:#5b6472; --line:#dfe3e9;
-  /* Navy is the accent: primary buttons are navy with white text. */
-  --accent:#041E41; --accent-soft:#e3f3fa; --warn:#8a5a00; --warn-soft:#fdf3e0;
+  /* Surfaces are neutral, a little warm, like sand: the brand colours read
+     as brand only when they are not also the background of everything. */
+  --bg:#f7f6f2; --panel:#fff; --ink:#1a1a1c; --muted:#5d5a54; --line:#e3e0d8;
+  /* Navy is the accent: primary buttons are navy with white text. Selected
+     and highlighted things take a pale gold, the website's #FFEFCE family. */
+  --accent:#041E41; --accent-soft:#fdf2d9; --warn:#8a5a00; --warn-soft:#fdf3e0;
   /* --edit is the link colour: the college site's link blue (#007BBB) one
      step darker, because #007BBB is 4.3:1 on the page grey. */
-  --danger:#a3342b; --danger-soft:#fbeceb; --edit:#006ba6; --edit-soft:#e3f1fa;
+  --danger:#a3342b; --danger-soft:#fbeceb; --edit:#006ba6; --edit-soft:#e8f3f9;
   /* Between --line and --muted. --line disappears at any width, which is not a
      thickness problem: 1.2:1 against the page cannot be seen however thick it
-     is drawn. Use this where a rule has a job to do. */
-  --rule:#b6bec9;
+     is drawn. Use this where a rule has a job to do: it passes 3:1. */
+  --rule:#8f897d;
   --ai:#23407a; --ai-soft:#e8eef8; --paper:#fbfaf7; --radius:9px;
   /* Zone colours, one per area, so the areas read as one tool instead of five
      themes. A zone shows in three places only: the tab underline, the rule
      under the area head, and the single primary button. All five are shades
      of the college palette deep enough to carry white text: azure, gold, grey,
      navy (the Assistant, via --ai) and a teal-azure for the Record. */
-  --a11y:#00609a; --a11y-soft:#e3f1fa; --build:#7a5600; --build-soft:#ffefce;
-  --tools:#4a5868; --tools-soft:#eceff2;
+  --a11y:#00609a; --a11y-soft:#fdf2d9; --build:#7a5600; --build-soft:#ffefce;
+  --tools:#4f4d48; --tools-soft:#efede8;
   /* Record: the account of what was done. Its own colour so the area
      bar does not light Tools up when the Record tab is open. */
   --record:#00687a; --record-soft:#e0f2f3;
   /* The neutral default, for the picker, the schedule and the hub: no area is
      open there, so nothing should be wearing an area's colour. */
-  --zone:#041E41; --zone-soft:#e3f3fa;
+  --zone:#041E41; --zone-soft:#fdf2d9;
   /* Which theme the browser's own controls belong to: selects, checkboxes,
      scrollbars, date pickers. Without it they render light whatever the page
      does, so an unstyled <select> in dark mode is a white bar with the page's
@@ -38,19 +41,21 @@
   --sans:Arial,"Helvetica Neue",Helvetica,sans-serif;
   --serif:Georgia,"Iowan Old Style",Cambria,"Times New Roman",serif;
 }
-/* Dark: navy surfaces, azure accent, gold rules. Filled buttons carry the
-   page colour as text (see "Filled buttons" below). */
+/* Dark: warm charcoal surfaces, gold accent, azure links. Navy stays the
+   header and the hub bands, where it is the brand; as the colour of every
+   surface it made the whole app read blue. Filled buttons carry the page
+   colour as text (see "Filled buttons" below). */
 @media (prefers-color-scheme:dark){
   :root{
-    --bg:#06142a; --panel:#0b1f3d; --ink:#e8eef5; --muted:#a6b6cb; --line:#1e3457;
-    --accent:#57C1E8; --accent-soft:#0f2f4e; --warn:#FFB819; --warn-soft:#2a2413;
-    --danger:#ff8f86; --danger-soft:#35192a; --edit:#7ccff0; --edit-soft:#0f2a45;
-    --rule:#5a76a3;
-    --ai:#a9c4f2; --ai-soft:#15294a; --paper:#091a33;
-    --a11y:#6cc8f0; --a11y-soft:#0f2f4e; --build:#FFB819; --build-soft:#2a2413;
-    --tools:#b7c3d1; --tools-soft:#172a45;
-    --record:#7fd9d3; --record-soft:#0e2f3a;
-    --zone:#57C1E8; --zone-soft:#0f2f4e;
+    --bg:#131416; --panel:#1c1d20; --ink:#ecebe8; --muted:#b3afa7; --line:#303237;
+    --accent:#FFB819; --accent-soft:#2c2614; --warn:#FFB819; --warn-soft:#2c2614;
+    --danger:#ff8f86; --danger-soft:#3a1f22; --edit:#7ccff0; --edit-soft:#1d2a31;
+    --rule:#7a766e;
+    --ai:#a9c4f2; --ai-soft:#1f2633; --paper:#18191b;
+    --a11y:#6cc8f0; --a11y-soft:#2c2614; --build:#FFB819; --build-soft:#2c2614;
+    --tools:#c9c5bd; --tools-soft:#26272a;
+    --record:#7fd9d3; --record-soft:#1b2b2a;
+    --zone:#FFB819; --zone-soft:#2c2614;
     color-scheme:dark;
   }
 }
@@ -316,7 +321,7 @@ figure.chart.scrollX svg{min-width:520px}
   /* Force the light palette: a dark UI prints as a wall of ink. */
   :root{
     --bg:#fff; --panel:#fff; --paper:#fff; --ink:#111; --muted:#555; --line:#c9ced6;
-    --accent:#041E41; --accent-soft:#e3f3fa; --ai:#23407a; --ai-soft:#e8eef8;
+    --accent:#041E41; --accent-soft:#fdf2d9; --ai:#23407a; --ai-soft:#e8eef8;
     --warn:#7a4f00; --warn-soft:#fdf5e6; --danger:#93302a; --danger-soft:#fbeeed;
   }
   body{display:block;overflow:visible;height:auto}
@@ -344,7 +349,7 @@ figure.chart.scrollX svg{min-width:520px}
 }
 @media (prefers-color-scheme:dark){
   :root{
-    --code-bg:#08182f; --code-kw:#c396f0; --code-str:#8fd6a8; --code-num:#8ab6f0;
+    --code-bg:#161719; --code-kw:#c396f0; --code-str:#8fd6a8; --code-num:#8ab6f0;
     --code-com:#7f8a99; --code-fn:#b79ae0; --code-type:#e0a878; --code-attr:#8ab6f0;
   }
 }
@@ -1397,6 +1402,9 @@ body>header{border-top:3px solid var(--gold)}
    and a gold rule above it, whatever the area. */
 .bandHead{background:var(--navy);color:#fff;border-top:5px solid var(--gold);
   padding:22px 0 18px;margin-bottom:18px}
+/* .wrap's 70px foot is for the end of a page. Inside the band it was a slab
+   of empty navy under the stats, the biggest block of blue in the app. */
+.bandHead .wrap,.schedHead .wrap{padding-top:0;padding-bottom:0}
 .bandHead h1{margin:0 0 3px;font:700 26px/1.2 var(--serif);color:#fff}
 .bandHead h1:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .bandSub{margin:0;font-size:13px;color:#cfdcec}
