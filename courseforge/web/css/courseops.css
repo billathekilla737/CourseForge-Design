@@ -31,7 +31,7 @@
 .toolsInline input,.toolsInline select{width:auto;min-width:180px}
 .toolsField .toolsHint{display:block;margin-top:4px}
 .toolsField input:focus-visible,.toolsField select:focus-visible{
-  outline:2px solid var(--zone,#4a5568);outline-offset:1px}
+  outline:2px solid var(--zone,#4a5868);outline-offset:1px}
 /* A fact Canvas could not answer: tinted, and the hint says "Tell me:". */
 .toolsAsk input{border-color:var(--warn,#8a5a00);background:var(--warn-soft,#fdf3e0)}
 .toolsAsk .toolsLbl,.toolsAsk .toolsHint{color:var(--warn,#8a5a00)}
@@ -43,9 +43,9 @@
   border-radius:var(--radius,8px);padding:11px 13px}
 .toolsMode b{display:block;font-size:13.5px;margin-bottom:3px}
 .toolsMode .toolsHint{display:block}
-.toolsMode[aria-checked="true"]{border-color:var(--zone,#4a5568);
-  box-shadow:inset 0 0 0 1px var(--zone,#4a5568);background:var(--zone-soft,#eceff3)}
-.toolsMode:focus-visible{outline:2px solid var(--zone,#4a5568);outline-offset:2px}
+.toolsMode[aria-checked="true"]{border-color:var(--zone,#4a5868);
+  box-shadow:inset 0 0 0 1px var(--zone,#4a5868);background:var(--zone-soft,#eceff2)}
+.toolsMode:focus-visible{outline:2px solid var(--zone,#4a5868);outline-offset:2px}
 
 .toolsPair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:10px 0}
 .toolsPair>div{padding:10px 12px;border:1px solid var(--line,#dfe3e9);
@@ -67,29 +67,29 @@
 .toolsNoteCell{font-size:12.5px;color:var(--muted,#5b6472);max-width:30ch}
 .toolsTable input[type="datetime-local"]{padding:5px 7px;font:inherit;color:inherit;
   border:1px solid var(--line,#dfe3e9);border-radius:var(--radius,8px);background:var(--bg,#f6f7f9)}
-.toolsTable input[type="datetime-local"]:focus-visible{outline:2px solid var(--zone,#4a5568);outline-offset:1px}
+.toolsTable input[type="datetime-local"]:focus-visible{outline:2px solid var(--zone,#4a5868);outline-offset:1px}
 
 /* ------------------------------------------------------- outcome steps */
 .sloSteps{list-style:none;display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;padding:0}
 .sloStep{display:flex;align-items:center;gap:7px;font-size:12.5px;padding:6px 11px;
   border:1px solid var(--line,#dfe3e9);border-radius:99px;background:var(--panel,#fff);
   color:var(--muted,#5b6472)}
-.sloStep.now{border-color:var(--zone,#4a5568);color:inherit;font-weight:600}
+.sloStep.now{border-color:var(--zone,#4a5868);color:inherit;font-weight:600}
 .sloStep.done{color:inherit}
 .sloStepN{display:inline-flex;width:19px;height:19px;align-items:center;justify-content:center;
   border-radius:99px;background:var(--bg,#f6f7f9);border:1px solid var(--line,#dfe3e9);
   font-size:11px;font-weight:600}
-.sloStep.now .sloStepN{background:var(--zone-soft,#eceff3);border-color:var(--zone,#4a5568)}
+.sloStep.now .sloStepN{background:var(--zone-soft,#eceff2);border-color:var(--zone,#4a5868)}
 
 .sloChoices{display:grid;gap:6px;margin:10px 0}
 .sloChoice{display:flex;gap:8px;align-items:baseline;font-size:13.5px;padding:7px 10px;
   border:1px solid var(--line,#dfe3e9);border-radius:var(--radius,8px);background:var(--panel,#fff)}
-.sloChoice:focus-within{border-color:var(--zone,#4a5568)}
+.sloChoice:focus-within{border-color:var(--zone,#4a5868)}
 .sloFix{margin-top:5px;font-size:12.5px}
 
 /* Verdict pills carry the word; the tint only repeats it. */
-.pill.slo-assessed{border-color:var(--accent,#2f6f4f);color:var(--accent,#2f6f4f);
-  background:var(--accent-soft,#e8f2ec)}
+.pill.slo-assessed{border-color:var(--accent,#041E41);color:var(--accent,#041E41);
+  background:var(--accent-soft,#e3f3fa)}
 .pill.slo-partially-assessed,.pill.slo-ungraded-only{border-color:var(--warn,#8a5a00);
   color:var(--warn,#8a5a00);background:var(--warn-soft,#fdf3e0)}
 .pill.slo-not-assessed{border-color:var(--danger,#a3282f);color:var(--danger,#a3282f)}

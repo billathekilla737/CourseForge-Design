@@ -236,6 +236,43 @@ The repository must never carry student data or a token, and neither must
 its history. `config.json`, `data/` and every token are gitignored, which is what
 keeps that true.
 
+## Colours
+
+The UI wears Mississippi Gulf Coast Community College's colours, taken from the
+[MGCCC Graphic Standards](https://mgccc.edu/wp-content/uploads/2026/07/GRAPHIC-STANDARDS-MGCCC.pdf),
+page 8. Every token lives in the top `:root` block of `courseforge/web/style.css`
+and its `prefers-color-scheme:dark` twin.
+
+| Token | Value | Source |
+|---|---|---|
+| `--navy` | `#041E41` | MGCCC Navy, PANTONE 282 (official) |
+| `--gold` | `#FFB819` | MGCCC Gold, PANTONE 1235 (official) |
+| `--azure` | `#57C1E8` | Azure Blue, PANTONE 2985 (secondary) |
+| `--grey` | `#C1C6C8` | Grey, PANTONE 428 (secondary) |
+| `--edit` (links) | `#006BA6` | the college site's link blue `#007BBB`, one step darker |
+| `--sans` / `--serif` | Arial / Georgia | the standards' web fonts |
+
+How they're used:
+
+- **Light:** navy is `--accent`, so primary buttons are navy with white text,
+  on a pale azure tint (`--accent-soft` `#E3F3FA`). The header is navy with
+  white text and a 3px gold rule; inside it the tokens take dark values so every
+  child reads light-on-navy.
+- **Dark:** navy surfaces (`--bg` `#06142A`, `--panel` `#0B1F3D`), azure accent,
+  filled buttons carry navy text.
+- **Gold is a rule, never a fill and never text on a light surface.** It is
+  1.7:1 on white; azure is 2.1:1. Both pass 8:1 on navy, so they appear as text
+  only on the navy bands. A gold fill under navy text (the resume button) is fine.
+- **Zones** are shades of the palette deep enough for white text in light mode:
+  Accessibility `#00609A` (azure), Build `#7A5600` (gold), Tools `#4A5868`
+  (grey), Assistant `#23407A` (navy), Record `#00687A` (teal-azure). In dark
+  mode they are `#6CC8F0`, `#FFB819`, `#B7C3D1`, `#A9C4F2` and `#7FD9D3`.
+
+Every text pair meets WCAG AA (4.5:1) and every tab underline, focus ring and
+button edge meets 3:1, in both themes and inside the navy header. Check a new
+colour against `--bg` and `--panel` before adding it. The college logo and sun
+icon are not drawn anywhere: the standards forbid recreating them.
+
 ## Layout
 
 ```

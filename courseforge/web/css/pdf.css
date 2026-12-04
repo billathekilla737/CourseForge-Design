@@ -12,8 +12,8 @@
   border-bottom:1px solid var(--line,#d7dce3)}
 .pdfSub .subTab{text-decoration:none}
 .pdfSub .subTab[aria-current="page"]{color:var(--ink,#111827);font-weight:650;
-  border-bottom-color:var(--zone,#0f766e)}
-.pdfSub .subTab:focus-visible{outline:2px solid var(--zone,#0f766e);outline-offset:2px}
+  border-bottom-color:var(--zone,#00609a)}
+.pdfSub .subTab:focus-visible{outline:2px solid var(--zone,#00609a);outline-offset:2px}
 
 .pdfChips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
 

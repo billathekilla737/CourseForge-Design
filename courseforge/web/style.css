@@ -1,23 +1,32 @@
 :root{
+  /* MGCCC colours, from the college's Graphic Standards (page 8). Navy and
+     gold are the official pair; azure and grey are the secondary palette.
+     See docs/ADVANCED.md, "Colours", for where each value came from. */
+  --navy:#041E41; --gold:#FFB819; --azure:#57C1E8; --grey:#C1C6C8;
   --bg:#f6f7f9; --panel:#fff; --ink:#16191d; --muted:#5b6472; --line:#dfe3e9;
-  --accent:#2f6f4f; --accent-soft:#e8f2ec; --warn:#8a5a00; --warn-soft:#fdf3e0;
-  --danger:#a3342b; --danger-soft:#fbeceb; --edit:#1f5c8b; --edit-soft:#e7f0f8;
+  /* Navy is the accent: primary buttons are navy with white text. */
+  --accent:#041E41; --accent-soft:#e3f3fa; --warn:#8a5a00; --warn-soft:#fdf3e0;
+  /* --edit is the link colour: the college site's link blue (#007BBB) one
+     step darker, because #007BBB is 4.3:1 on the page grey. */
+  --danger:#a3342b; --danger-soft:#fbeceb; --edit:#006ba6; --edit-soft:#e3f1fa;
   /* Between --line and --muted. --line disappears at any width, which is not a
      thickness problem: 1.2:1 against the page cannot be seen however thick it
      is drawn. Use this where a rule has a job to do. */
   --rule:#b6bec9;
-  --ai:#6b4c9a; --ai-soft:#f0eaf8; --gold:#E9A821; --navy:#061E3F; --paper:#fbfaf7; --radius:9px;
+  --ai:#23407a; --ai-soft:#e8eef8; --paper:#fbfaf7; --radius:9px;
   /* Zone colours, one per area, so the areas read as one tool instead of five
      themes. A zone shows in three places only: the tab underline, the rule
-     under the area head, and the single primary button. */
-  --a11y:#0f766e; --a11y-soft:#e2f3f0; --build:#8a4b2a; --build-soft:#f6ece5;
-  --tools:#4a5568; --tools-soft:#eceff3;
+     under the area head, and the single primary button. All five are shades
+     of the college palette deep enough to carry white text: azure, gold, grey,
+     navy (the Assistant, via --ai) and a teal-azure for the Record. */
+  --a11y:#00609a; --a11y-soft:#e3f1fa; --build:#7a5600; --build-soft:#ffefce;
+  --tools:#4a5868; --tools-soft:#eceff2;
   /* Record: the account of what was done. Its own colour so the area
      bar does not light Tools up when the Record tab is open. */
-  --record:#6b5e2f; --record-soft:#f4efdd;
+  --record:#00687a; --record-soft:#e0f2f3;
   /* The neutral default, for the picker, the schedule and the hub: no area is
      open there, so nothing should be wearing an area's colour. */
-  --zone:#4a5568; --zone-soft:#eceff3;
+  --zone:#041E41; --zone-soft:#e3f3fa;
   /* Which theme the browser's own controls belong to: selects, checkboxes,
      scrollbars, date pickers. Without it they render light whatever the page
      does, so an unstyled <select> in dark mode is a white bar with the page's
@@ -25,20 +34,23 @@
      the one control somebody forgot to style. */
   color-scheme:light;
   --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
-  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  /* The standards' web fonts: Arial for text, Georgia for headings. */
+  --sans:Arial,"Helvetica Neue",Helvetica,sans-serif;
   --serif:Georgia,"Iowan Old Style",Cambria,"Times New Roman",serif;
 }
+/* Dark: navy surfaces, azure accent, gold rules. Filled buttons carry the
+   page colour as text (see "Filled buttons" below). */
 @media (prefers-color-scheme:dark){
   :root{
-    --bg:#14171b; --panel:#1c2026; --ink:#e7eaee; --muted:#98a2b1; --line:#2c323a;
-    --accent:#6fbf95; --accent-soft:#1e2f27; --warn:#d9a441; --warn-soft:#2e2718;
-    --danger:#e08078; --danger-soft:#31201e; --edit:#78b4e6; --edit-soft:#1a2632;
-    --rule:#525b66;
-    --ai:#b79ae0; --ai-soft:#241d31; --gold:#E9A821; --navy:#061E3F; --paper:#191d22;
-    --a11y:#6fd3c7; --a11y-soft:#14302c; --build:#e0a37e; --build-soft:#2f2119;
-    --tools:#a7b3c4; --tools-soft:#23282f;
-    --record:#cfbb72; --record-soft:#2b2718;
-    --zone:#a7b3c4; --zone-soft:#23282f;
+    --bg:#06142a; --panel:#0b1f3d; --ink:#e8eef5; --muted:#a6b6cb; --line:#1e3457;
+    --accent:#57C1E8; --accent-soft:#0f2f4e; --warn:#FFB819; --warn-soft:#2a2413;
+    --danger:#ff8f86; --danger-soft:#35192a; --edit:#7ccff0; --edit-soft:#0f2a45;
+    --rule:#5a76a3;
+    --ai:#a9c4f2; --ai-soft:#15294a; --paper:#091a33;
+    --a11y:#6cc8f0; --a11y-soft:#0f2f4e; --build:#FFB819; --build-soft:#2a2413;
+    --tools:#b7c3d1; --tools-soft:#172a45;
+    --record:#7fd9d3; --record-soft:#0e2f3a;
+    --zone:#57C1E8; --zone-soft:#0f2f4e;
     color-scheme:dark;
   }
 }
@@ -54,8 +66,23 @@ h1,h2,h3,h4{letter-spacing:-.01em}
 .spacer{flex:1}
 
 /* ---------------- chrome ---------------- */
-header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 18px;
-  background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:40}
+/* The app header is navy in both themes, with the gold rule above it. Rather
+   than restyle every child, it re-points the palette: inside the header the
+   tokens take their dark-theme values, so the brand, crumbs, buttons, model
+   picker and job chips all come out light-on-navy. --line is raised to pass
+   3:1 against navy because here it is the only edge a button has. Scoped to
+   body>header so a <header> inside a card (the Assistant's drafts) keeps the
+   page palette. */
+body>header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 18px;
+  position:sticky;top:0;z-index:40;
+  --bg:#031631; --panel:#0b2a55; --ink:#fff; --muted:#c3d3e6; --line:#6f88ad;
+  --accent:#57C1E8; --accent-soft:#0f2f4e; --edit:#7ccff0; --edit-soft:#0f2a45;
+  --ai:#57C1E8; --ai-soft:#0f2f4e; --warn:#FFB819; --warn-soft:#2a2413;
+  --danger:#ff8f86; --danger-soft:#35192a; --zone:var(--gold); --zone-soft:#2a2413;
+  color-scheme:dark;
+  background:var(--navy);color:var(--ink);border-bottom:1px solid var(--navy)}
+/* Filled buttons in the header are azure, so their text is navy. */
+body>header .btn.primary,body>header .btn.ai{color:var(--navy)}
 header .brand{font-size:14.5px;font-weight:650}
 header .brand a.brandHome{color:inherit;text-decoration:none}
 header .brand a.brandHome:hover{text-decoration:underline;text-underline-offset:3px}
@@ -289,7 +316,7 @@ figure.chart.scrollX svg{min-width:520px}
   /* Force the light palette: a dark UI prints as a wall of ink. */
   :root{
     --bg:#fff; --panel:#fff; --paper:#fff; --ink:#111; --muted:#555; --line:#c9ced6;
-    --accent:#2f6f4f; --accent-soft:#eaf3ee; --ai:#5a3f86; --ai-soft:#f1ecf8;
+    --accent:#041E41; --accent-soft:#e3f3fa; --ai:#23407a; --ai-soft:#e8eef8;
     --warn:#7a4f00; --warn-soft:#fdf5e6; --danger:#93302a; --danger-soft:#fbeeed;
   }
   body{display:block;overflow:visible;height:auto}
@@ -317,7 +344,7 @@ figure.chart.scrollX svg{min-width:520px}
 }
 @media (prefers-color-scheme:dark){
   :root{
-    --code-bg:#16191e; --code-kw:#c396f0; --code-str:#8fd6a8; --code-num:#8ab6f0;
+    --code-bg:#08182f; --code-kw:#c396f0; --code-str:#8fd6a8; --code-num:#8ab6f0;
     --code-com:#7f8a99; --code-fn:#b79ae0; --code-type:#e0a878; --code-attr:#8ab6f0;
   }
 }
@@ -525,10 +552,10 @@ html.busy .btn, html.busy button{cursor:progress}
   padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius);
   background:var(--bg);color:var(--ink);font:13px/1.65 var(--sans)}
 .cmpText.code{font:12.5px/1.55 var(--mono);white-space:pre;overflow-wrap:normal}
-mark.ovHit{background:rgba(233,168,33,.38);color:inherit;border-radius:2px;
+mark.ovHit{background:rgba(255,184,25,.38);color:inherit;border-radius:2px;
   box-shadow:inset 0 -2px 0 var(--gold);cursor:pointer}
 mark.ovHit:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
-mark.ovHit.flash{background:rgba(233,168,33,.75);outline:2px solid var(--gold)}
+mark.ovHit.flash{background:rgba(255,184,25,.75);outline:2px solid var(--gold)}
 mark.ovSim{background:rgba(90,160,220,.30);color:inherit;border-radius:2px;
   box-shadow:inset 0 -2px 0 var(--edit);cursor:pointer}
 mark.ovSim:focus-visible{outline:2px solid var(--edit);outline-offset:1px}
@@ -959,7 +986,7 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
 .annPanes{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;margin:12px 0}
 @media (max-width:900px){.annPanes{grid-template-columns:1fr}}
 .annPanes .paperFrame{max-height:min(52vh,420px)}
-.annCanvasTitle{font:700 22px Georgia,'Times New Roman',serif;color:#061E3F;margin:0 0 14px;
+.annCanvasTitle{font:700 22px Georgia,'Times New Roman',serif;color:var(--navy);margin:0 0 14px;
   padding-bottom:10px;border-bottom:1px solid #d7dce3}
 .bdAnnPrev{max-height:220px;margin-top:8px}
 
@@ -1101,7 +1128,7 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
 .schedSub{margin:0;font-size:13px;color:#cfdcec}
 .schedStats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
   gap:10px;margin-top:15px}
-.schedStat{background:rgba(255,255,255,.08);border:1px solid rgba(233,168,33,.35);
+.schedStat{background:rgba(255,255,255,.08);border:1px solid rgba(255,184,25,.35);
   border-radius:9px;padding:10px 12px}
 .schedStat b{display:block;font:700 23px/1.1 var(--mono);color:var(--gold)}
 .schedStat span{font-size:11px;color:#cfdcec;text-transform:uppercase;letter-spacing:.05em}
@@ -1126,7 +1153,7 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
 
 .week{background:var(--panel);border:1px solid var(--line);border-radius:11px;
   margin-bottom:14px;overflow:hidden}
-.week.now{border-color:var(--gold);box-shadow:0 0 0 2px rgba(233,168,33,.22)}
+.week.now{border-color:var(--gold);box-shadow:0 0 0 2px rgba(255,184,25,.22)}
 .whead{display:flex;justify-content:space-between;align-items:center;gap:12px;
   padding:10px 15px;background:var(--bg);border-bottom:1px solid var(--line)}
 .week.now .whead{background:var(--warn-soft)}
@@ -1179,17 +1206,17 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
 .kind-test{background:#fff3e0;border-color:#ffcc80;color:#E65100}
 .kind-quiz{background:#eef4fa;border-color:#cfdcec;color:#236192}
 .kind-prac{background:#f5f5f5;border-color:#ddd;color:#6b7684}
-.kind-disc{background:#f3e5f5;border-color:#e1bee7;color:#6A1B9A}
+.kind-disc{background:#ffefce;border-color:#f2d48f;color:#6b4a00}
 .kind-ung{background:#f1f3f5;border-color:#dde1e6;color:#5f6b7a}
-.kind-asn{background:#e8f5e9;border-color:#c8e6c9;color:#2E7D32}
+.kind-asn{background:#e3f3fa;border-color:#b5dcec;color:#041E41}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .kind-exam{background:#3a1c20;border-color:#6d2b33;color:#ff9aa5}
   :root:not([data-theme="light"]) .kind-test{background:#3a2a14;border-color:#6d4d1f;color:#ffc07a}
   :root:not([data-theme="light"]) .kind-quiz{background:#16283a;border-color:#2b4a6d;color:#8fc4f5}
   :root:not([data-theme="light"]) .kind-prac{background:#26292e;border-color:#3d4249;color:#9aa4b0}
-  :root:not([data-theme="light"]) .kind-disc{background:#2c1c3a;border-color:#4f2b6d;color:#d0a4f0}
+  :root:not([data-theme="light"]) .kind-disc{background:#2a2413;border-color:#5c4a1a;color:#FFB819}
   :root:not([data-theme="light"]) .kind-ung{background:#25282c;border-color:#3a3f45;color:#98a2b3}
-  :root:not([data-theme="light"]) .kind-asn{background:#152a1b;border-color:#2a5233;color:#8fd8a0}
+  :root:not([data-theme="light"]) .kind-asn{background:#0f2f4e;border-color:#2b5378;color:#96d8f1}
 }
 #schedBody .flag{font:700 10px var(--sans);color:var(--danger);margin-left:5px}
 .schedNote{padding:24px;text-align:center;color:var(--muted);font-size:13px}
@@ -1319,7 +1346,7 @@ body[data-area="record"]{--zone:var(--record);--zone-soft:var(--record-soft)}
 body[data-area="grade"]{--zone:var(--accent);--zone-soft:var(--accent-soft)}
 
 /* Gold is a rule, never a fill and never text on a light surface. */
-header{border-top:3px solid var(--gold)}
+body>header{border-top:3px solid var(--gold)}
 
 /* One focus ring for the whole app, in whatever colour the current area wears.
    Offset outwards so it is visible on a filled button as well as a link. */
@@ -1330,6 +1357,10 @@ header{border-top:3px solid var(--gold)}
 @media (prefers-color-scheme:dark){
   .btn.primary,.btn.ai{color:var(--bg)}
 }
+
+/* On a navy band the zone colour can vanish (an area's navy on navy), so
+   focus rings there are gold. */
+.bandHead,.resumeBand,.schedHead{--zone:var(--gold)}
 
 /* The hub and the area shell scroll on their own, like the picker does. */
 #viewHub,#viewArea{flex:1 1 auto;min-height:0;overflow-y:auto}
@@ -1379,7 +1410,7 @@ header{border-top:3px solid var(--gold)}
 .stat span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
 .stat.warn b{color:var(--warn)}
 .stat.bad b{color:var(--danger)}
-.bandHead .stat{background:rgba(255,255,255,.08);border-color:rgba(233,168,33,.35)}
+.bandHead .stat{background:rgba(255,255,255,.08);border-color:rgba(255,184,25,.35)}
 .bandHead .stat b{color:var(--gold)}
 .bandHead .stat span{color:#cfdcec}
 
@@ -1418,6 +1449,7 @@ header{border-top:3px solid var(--gold)}
 .hubCard[data-zone="build"]{border-top-color:var(--build)}
 .hubCard[data-zone="tools"]{border-top-color:var(--tools)}
 .hubCard[data-zone="ai"]{border-top-color:var(--ai)}
+.hubCard[data-zone="record"]{border-top-color:var(--record)}
 .hubCard[data-zone="grade"]{border-top-color:var(--accent)}
 .hubCard.off{opacity:.62}
 .hubCard h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}
@@ -1678,8 +1710,8 @@ a.card,a.card:visited{color:var(--ink);text-decoration:none}
 .resumeBand .resumeName{min-width:0;overflow:hidden;text-overflow:ellipsis;
   white-space:nowrap;font-size:15.5px;font-weight:650}
 .resumeBand .btn.primary{background:var(--gold);border-color:var(--gold);
-  color:#231a04;font-weight:650}
-.resumeBand .btn.primary:hover{background:#f2b53d}
+  color:var(--navy);font-weight:650}
+.resumeBand .btn.primary:hover{background:#ffc640;border-color:#ffc640}
 
 /* The other courses: one row each, not a card each. */
 .pickList{display:flex;flex-direction:column;border:1px solid var(--line);
@@ -1760,7 +1792,7 @@ a.behindItem,a.behindItem:visited{color:var(--ink)}
   background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.22);
   color:#fff;padding:4px 9px;border-radius:7px;font-size:12px}
 .inboxBtn:hover{background:rgba(255,255,255,.16)}
-.inboxBtn.lit{background:var(--gold);border-color:var(--gold);color:#231a04;font-weight:650}
+.inboxBtn.lit{background:var(--gold);border-color:var(--gold);color:var(--navy);font-weight:650}
 .inboxBtn .n{padding:0 6px;border-radius:999px;background:rgba(255,255,255,.22);
   font-size:11px;font-weight:700}
 .inboxBtn.lit .n{background:rgba(0,0,0,.18)}
