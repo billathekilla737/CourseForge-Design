@@ -1,6 +1,6 @@
 # CourseForge Design: cut list
 
-Draft, 2026-12-04. What comes out of the Studio copy, what stays, and what has
+Draft, 2026-12-04. Decisions added the same day. What comes out of the Studio copy, what stays, and what has
 to change, for a version instructional designers run with an instructor sitting
 beside them.
 
@@ -34,7 +34,7 @@ it touches.
 | Canvas Inbox and drafted replies | `inbox.py`, `inboxarea/`, `web/js/inbox.js` |
 | Attendance | `attendance/`, `web/js/attendance.js` |
 | Deadline extensions | `extend.py`, `extendarea/`, `web/js/extend.js` |
-| Testing accommodations | `accommodations.py`, plus the accommodation screens in `grade.js` |
+| Testing accommodations | `accommodations.py`, plus the accommodation screens in `grade.js`. Quiz settings themselves stay (see "Keep, but change") |
 | One student's page, risk score | `studentsarea/`, `web/js/student.js`, `students.py` |
 | Nicknames, name hiding | `nicknames.py`, `identity.py`, `pseudonym.py`, `docs/NAMES.md` |
 | "Remind missing" messages | `remind_missing`, `remind_one_student`, `missing_for` in `server.py` |
@@ -61,6 +61,7 @@ a calendar is the course calendar in Course tools (kept below).
 | Accessibility score, syllabus check | `reports/`, `score.py`, `policies.py`, `knowledge/syllabus-policies.json` | A before/after the instructor can take away |
 | Content generation | `content/`, `web/js/content.js` | Pages, syllabus, assignments, rubrics, project courses |
 | Humanizer | `humanize.py`, `knowledge/humanizer.md` | Every generated piece already goes through it |
+| Quizzes and tests | `canvas_content.py` (create quizzes and questions), `content/check_quiz.py` | Build quizzes and tests as course content |
 | Course tools | `courseops/`, `web/js/courseops.js` | Due-date rollover onto the term calendar, nav trimming, export/import/clone, SLO alignment, quiz backup |
 | Typed instructions | `instruct.py`, `openInstruct`/`showPlan` in `grade.js` | "Move week 3's quiz after the reading", shown as a plan to approve |
 | Record of changes | `audit.py`, `record/`, `ledger.py`, `web/js/record.js` | What Design changed in someone's course, in plain sentences |
@@ -80,16 +81,30 @@ step becomes "make this course look like the college theme without changing the
 words". `content/diff_content.py` already checks that wording survived a
 restyle, which is the guarantee you promise instructors.
 
-**Course roles** (`config.py` `enrollment_types`). Studio lists courses where
-you're a teacher or TA. A designer is usually enrolled as Canvas's "Designer"
-role, or has admin access to the subaccount. Add `designer`, and decide whether
-Design also browses by subaccount.
+**Getting into courses** (`config.py` `enrollment_types`, `canvas.py`
+`courses()`). Each designer signs in with their own Canvas token and their own
+Claude subscription. Their account already reaches the instructors' courses,
+so no instructor hands over a key. Studio only lists courses where you're
+enrolled as teacher or TA, which would miss most of an instructor's courses.
+Design needs two ways in: courses the designer is enrolled in (add `designer`
+to the roles), and a search for any course their account can open, by name,
+course number or instructor, which is what they'll use when someone walks in.
+If their access comes from subaccount admin rights, the search uses Canvas's
+account course list. If it comes from enrollment, the enrolled list covers it.
+Build both and let the first real token show which one applies.
 
-**Moving state between PCs** (`statesync.py`). It keeps state in the
-instructor's own Canvas user files and carries nicknames, attendance and
-accommodations. Strip those three. Then decide where a designer's work lives:
-in the designer's user files, per course, or on a shared drive the design
-office owns.
+**Moving state between PCs** (`statesync.py`, `content/sync.py`,
+`assistant/sync.py`). It carries nicknames, attendance and accommodations;
+strip those three. Work stays in the designer's own Canvas user files, which is
+already how Studio saves (it writes to whoever owns the token), so the design
+office only has to raise the designers' Canvas storage quota. Change the folder
+layout so each instructor's course gets its own folder there, since one
+designer will hold work for many instructors' courses.
+
+**Quiz settings** (`quizedit.py`, `quiz_admin`/`quiz_settings_save` in
+`server.py`). Keep the settings editor and its checks (time limit, attempts,
+availability dates, shuffle). Remove the parts that list students and grant
+extra time, which belong to accommodations.
 
 **The course hub** (`hub/`, `web/js/hub.js`). It shows "graded" figures and
 attendance. Remove both. The hub becomes the session screen: this course, its
@@ -132,22 +147,22 @@ check) and `__main__` imports `students`. Remove those lines.
 - **Session view.** Who is in the office, which course, what was changed, and a
   printable summary to hand the instructor at the end. Built on `ledger.py`.
 
-## Open questions for you
+## Decisions
 
-1. How do designers get into courses: enrolled as Designer, or subaccount admin?
-   It changes how the course list is read.
-2. One Canvas token per designer, or a shared office account? A shared one
-   makes the record of changes useless.
-3. Do quiz edits stay? `quizedit.py` and the quiz settings screen are mostly for
-   accommodations, but checking quiz settings could still be useful to a
-   designer.
-4. Where does a designer's work live between sessions, if not in the
-   instructor's Canvas files?
+1. **Access:** each designer uses their own Claude subscription and their own
+   Canvas account, which already reaches instructors' courses. Instructors never
+   hand over keys.
+2. **Tokens:** one per designer, so the record of changes names who did what.
+3. **Quizzes:** stay. Designers build quizzes and tests as course content and
+   edit their settings. Only the accommodation pieces go.
+4. **Saved work:** lives in each designer's Canvas user files. The college will
+   raise designers' storage quota.
 
 ## Order of work
 
 1. Rename to CourseForge Design, point the updater at this repo.
 2. Split `grade.js` and `server.py`, delete the grading and student code, get
    the tests passing.
-3. Strip names out of the Assistant and `statesync.py`, add the Designer role.
+3. Strip names out of the Assistant and `statesync.py`. Add the Designer role
+   and the course search, and lay out saved work one folder per course.
 4. Then the new work: college theme, template course, session view.
