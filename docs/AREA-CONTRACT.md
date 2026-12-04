@@ -1,6 +1,6 @@
 # Area contract
 
-How an area plugs into CourseForge Studio. Follow this and the area works with
+How an area plugs into CourseForge Design. Follow this and the area works with
 the shell, the jobs, the confirm gate, the hub and the CLI without touching any
 shared file.
 

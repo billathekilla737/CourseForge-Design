@@ -1,4 +1,4 @@
-"""Is there a newer CourseForge Studio, and can this copy fetch it itself.
+"""Is there a newer CourseForge Design, and can this copy fetch it itself.
 
 The tool is installed by cloning a repository, which is fine for the person who
 wrote it and a wall for everybody else. An instructor who was handed a folder
@@ -51,22 +51,28 @@ from . import __version__
 API = "https://api.github.com"
 # The only repository this copy will fetch. A config.json that names anything
 # else is refused, not followed: the updater overwrites the install.
-ALLOWED_REPO = "billathekilla737/CourseForge-Studio-app"
-# The private repo this app replaced. A config.json or an old default that
-# still names it must follow the public one, not the archived repository,
-# or the launcher says "up to date" forever.
-LEGACY_REPOS = {"billathekilla737/courseforge-studio"}
+ALLOWED_REPO = "billathekilla737/CourseForge-Design"
+# Earlier names of this repository, followed to ALLOWED_REPO. Design has had
+# only the one name so far.
+LEGACY_REPOS: set[str] = set()
+# CourseForge Studio, which Design was copied from. A config.json carried over
+# from a Studio install names it, and following it would lay the grading app
+# over this one. Refused by name, so the message says what happened.
+STUDIO_REPOS = {"billathekilla737/courseforge-studio-app",
+                "billathekilla737/courseforge-studio"}
 # Written into the install directory whenever an update is applied, so a folder
 # that was never a git checkout still knows which revision it is running.
 STAMP = "installed.json"
-UA = "CourseForge-Studio-Updater"
+UA = "CourseForge-Design-Updater"
 TIMEOUT = 20
 # Anything bigger than this is not our repository and will not be unpacked.
 MAX_ZIP_BYTES = 120 * 1024 * 1024
 # Files that must exist in a downloaded archive before it is allowed to
 # overwrite a working install.
 MUST_CONTAIN = ("courseforge/__init__.py", "courseforge/server.py",
-                "courseforge/launcher.py")
+                "courseforge/launcher.py",
+                # Studio has every file above too. This one is Design's alone.
+                "CourseForge Design.vbs")
 
 
 @dataclass
@@ -188,6 +194,10 @@ def _repo(cfg) -> str:
     got = got[:-4] if got.lower().endswith(".git") else got
     if got.lower() in LEGACY_REPOS or got.lower() == ALLOWED_REPO.lower():
         return ALLOWED_REPO
+    if got.lower() in STUDIO_REPOS:
+        raise ValueError(
+            f"This copy names {got}, which is CourseForge Studio. Design only "
+            f"updates from {ALLOWED_REPO}: remove update_repo from config.json.")
     raise ValueError(
         f"Updates are pinned to {ALLOWED_REPO}. This copy names {got}, "
         "which will not be fetched.")
@@ -393,7 +403,7 @@ def apply(cfg, status: Status, root: Path | None = None,
                 if missing:
                     return {"ok": False, "restart": False,
                             "message": f"The archive is missing {missing[0]}, so "
-                                       f"it is not CourseForge Studio. Nothing "
+                                       f"it is not CourseForge Design. Nothing "
                                        f"was changed."}
                 zf.extractall(tmpdir)
         except (zipfile.BadZipFile, OSError) as exc:

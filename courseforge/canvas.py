@@ -28,7 +28,7 @@ from .canvas_content import ContentOps
 from .canvas_course import CourseOps
 from .canvas_files import FilesOps
 
-USER_AGENT = "courseforge-studio/2.0 (+local instructor tool)"
+USER_AGENT = "courseforge-design/2.0 (+local instructor tool)"
 _NEXT_LINK = re.compile(r'<([^>]+)>;\s*rel="next"')
 _FILE_IN_URL = re.compile(r"/files/(\d+)(?:/|$)")
 # Same cap as extract.expand_archive: a student file is not allowed to fill the disk.
@@ -613,7 +613,7 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
 
         Which section somebody is in decides which of an assignment's dates
         they are actually held to, so an extension cannot be measured from the
-        right date without this. It is one extra include on a call the Studio
+        right date without this. It is one extra include on a call CourseForge
         already makes, not an extra round trip per student.
         """
         return list(self.paged(
@@ -1010,7 +1010,7 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
         """Bytes allowed and bytes used in your own file area."""
         return self.get("/users/self/files/quota") or {}
 
-    def user_file_named(self, name: str, folder: str = "courseforge-studio/state") -> dict | None:
+    def user_file_named(self, name: str, folder: str = "courseforge-design/state") -> dict | None:
         """One file in a user-files folder, matched on display_name. None if missing."""
         want = str(name)
         for f in self.user_folder_files(folder):
@@ -1018,7 +1018,7 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
                 return f
         return None
 
-    def read_user_named(self, name: str, folder: str = "courseforge-studio/state") -> bytes | None:
+    def read_user_named(self, name: str, folder: str = "courseforge-design/state") -> bytes | None:
         found = self.user_file_named(name, folder)
         if not found:
             return None

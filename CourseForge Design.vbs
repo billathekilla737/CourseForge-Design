@@ -1,4 +1,4 @@
-' CourseForge Studio - double-click launcher.
+' CourseForge Design - double-click launcher.
 '
 ' Starts the GUI with pythonw.exe so no console window ever appears.
 ' Window style 0 = hidden; the tkinter window is the only thing you see.
@@ -46,5 +46,5 @@ If Not ok Then
            "    pip install -e .[pdf]" & vbCrLf & vbCrLf & _
            "You can still start the tool from a terminal with:" & vbCrLf & _
            "    python -m courseforge gui", _
-           vbExclamation, "CourseForge Studio"
+           vbExclamation, "CourseForge Design"
 End If

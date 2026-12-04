@@ -1,4 +1,4 @@
-"""An accessibility score for a course, before and after the Studio touched it.
+"""An accessibility score for a course, before and after CourseForge touched it.
 
 The point of this is a sentence somebody can say to a dean. "I fixed the PDFs"
 is a description of effort; "this course went from 61 to 94" is a result, and
@@ -17,7 +17,7 @@ the weights written down below and printed on the report.
 Expect it to move in the same direction as Ally and by a similar amount. Do not
 expect the two numbers to match.
 
-**Before is not a guess either.** The Studio keeps every original, so "before"
+**Before is not a guess either.** CourseForge keeps every original, so "before"
 is measured from the file as it arrived, not modelled from what was wrong with
 it. That is the part of this worth trusting most.
 
@@ -153,7 +153,7 @@ def _ua_is_comparable(result: dict) -> bool:
 
 
 def pdfs(app, course_id) -> dict:
-    """Before and after for every PDF the Studio has actually looked at."""
+    """Before and after for every PDF CourseForge has actually looked at."""
     from .pdf import course_pdfs as core
     wd = core.workdir(app, course_id)
     has_listing = (wd / "files.json").is_file()
@@ -339,7 +339,7 @@ _KIND_ID = {"PDFs": "pdf", "PowerPoint": "pptx", "Word": "docx"}
 
 
 def forecast(app, course_id) -> dict:
-    """Every kind the Studio has looked at, before and after, plus what it has
+    """Every kind CourseForge has looked at, before and after, plus what it has
     not looked at -- which is the half of this report that keeps it honest."""
     jobs = [("PDFs", pdfs), ("PowerPoint", lambda a, c: office(a, c, "pptx")),
             ("Word", lambda a, c: office(a, c, "docx")), ("Pages", html)]
@@ -376,7 +376,7 @@ def forecast(app, course_id) -> dict:
                                 for p in scannable if p["listed"]))
     elif after > before:
         headline = ("By the measures Ally uses, this course scores %.0f where it "
-                    "scored %.0f before the Studio touched it, across %d file%s."
+                    "scored %.0f before CourseForge touched it, across %d file%s."
                     % (after, before, len(every), "" if len(every) == 1 else "s"))
     elif any(r.get("fixed") for r in every):
         fixed_n = sum(1 for r in every if r.get("fixed"))
@@ -407,7 +407,7 @@ def forecast(app, course_id) -> dict:
         "waiting": [{"kind": p["kind"], "listed": p["listed"],
                      "state": p["state"], "note": p["note"]} for p in waiting],
         "headline": headline,
-        "method": ("The Studio's own score, not Anthology's. It counts the same "
+        "method": ("CourseForge's own score, not Anthology's. It counts the same "
                    "defects Ally penalises -- a scanned PDF with no text layer, a "
                    "picture with no alt text, a page with no headings, a table "
                    "with no header row -- using the weights in courseforge/"

@@ -87,7 +87,7 @@ class _FakeApp:
         )
 
     def health(self):
-        return {"app": "CourseForge Studio"}
+        return {"app": "CourseForge Design"}
 
     def courses(self, refresh=False):
         return [{"id": 1, "name": "Demo"}]
@@ -154,7 +154,7 @@ class LiveApiGuard(unittest.TestCase):
     def test_health_is_open(self):
         status, headers, raw = self._call("GET", "/api/health")
         self.assertEqual(status, 200)
-        self.assertIn(b"CourseForge Studio", raw)
+        self.assertIn(b"CourseForge Design", raw)
         self.assertEqual(headers.get("x-content-type-options"), "nosniff")
         policy = headers.get("content-security-policy", "")
         self.assertIn("default-src 'self'", policy)

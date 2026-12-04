@@ -1,1 +1,1 @@
-"""CourseForge Studio: a11y area."""
+"""CourseForge Design: a11y area."""

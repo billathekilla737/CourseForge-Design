@@ -51,7 +51,7 @@ to Claude.
 ## Where the result is saved
 
 `data/risk-index.json` on this computer, and a copy in your Canvas user files
-at `courseforge-studio/state/risk-index.json`. Both hold the last scanned
+at `courseforge-design/state/risk-index.json`. Both hold the last scanned
 date, which assignments were already included, the scores, and the last few
 scans. The Canvas copy is loaded before a scan if it is newer, so another
 computer does not read those assignments again. Deleting both forgets the
@@ -77,7 +77,7 @@ the Students page.
 7. In `courseforge/web/css/student.css`, remove `.stRiskBox`, `.stRisk`,
    `.stScore`, `.stKey`, `.stHint`, `.stBar`, and `.riskChip`.
 8. Delete `data/risk-index.json` if it is there, and
-   `Files → courseforge-studio → state → risk-index.json` in Canvas.
+   `Files → courseforge-design → state → risk-index.json` in Canvas.
 9. The `student.js` and `student.css` lines in `courseforge/web/index.html`
    can stay; they load the rest of the Students page.
 

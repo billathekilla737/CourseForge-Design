@@ -106,7 +106,7 @@ class TheShellNamesWhereYouAre(unittest.TestCase):
     def test_every_route_resets_the_tab_title(self):
         """Leaving a course for the list kept the course name in the tab."""
         src = (WEB / "js" / "core.js").read_text(encoding="utf-8")
-        self.assertIn("document.title = TITLES[parts[0]] || 'CourseForge Studio';", src)
+        self.assertIn("document.title = TITLES[parts[0]] || 'CourseForge Design';", src)
 
     def test_the_inbox_view_has_a_heading_to_land_on(self):
         """Skip to content and the after-route focus knew every view but the

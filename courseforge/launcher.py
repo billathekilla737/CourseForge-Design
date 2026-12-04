@@ -1,4 +1,4 @@
-"""Tiny desktop launcher for CourseForge Studio.
+"""Tiny desktop launcher for CourseForge Design.
 
 Double-click, get a small window that says the server is running and offers a
 button to open it. Close the window and everything stops: the HTTP server, its
@@ -49,7 +49,7 @@ class Launcher:
         self.update_status = update.Status()
 
         self.root = tk.Tk()
-        self.root.title("CourseForge Studio")
+        self.root.title("CourseForge Design")
         self.root.configure(bg=BG)
         self.root.resizable(False, False)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -78,7 +78,7 @@ class Launcher:
 
         head = tk.Frame(self.root, bg=BG)
         head.pack(fill="x", anchor="w", pady=(18, 0), **pad)
-        tk.Label(head, text="CourseForge Studio", font=self.f_title,
+        tk.Label(head, text="CourseForge Design", font=self.f_title,
                  bg=BG, fg=INK).pack(side="left")
 
         # Hidden until there is something to say. A badge that is always there
@@ -114,7 +114,7 @@ class Launcher:
         self.where.pack(anchor="w", pady=(1, 0), **pad)
 
         self.open_btn = tk.Button(
-            self.root, text="Open CourseForge Studio", font=self.f_btn, command=self.open_browser,
+            self.root, text="Open CourseForge Design", font=self.f_btn, command=self.open_browser,
             bg="#2f6f4f", fg="white", activebackground="#3d8a63", activeforeground="white",
             relief="flat", cursor="hand2", padx=14, pady=9, state="disabled",
             disabledforeground="#8fa39a",
@@ -168,7 +168,7 @@ class Launcher:
         if port_in_use(self.cfg.port):
             self._set_state(WARN, f"Already running on port {self.cfg.port}")
             self.open_btn.config(state="normal")
-            self.canvas_lbl.config(text="Another copy of CourseForge Studio is already running.\n"
+            self.canvas_lbl.config(text="Another copy of CourseForge Design is already running.\n"
                                         "This window will just open it.", fg=WARN)
             self.claude_lbl.config(text="Quit the other window to shut the server down.", fg=MUTED)
             return
@@ -202,7 +202,7 @@ class Launcher:
             # rather than repeating the whole list of paths it looked in.
             note = str(exc)
             if "token" in note.lower():
-                note = ("no token yet — click Open CourseForge Studio and paste "
+                note = ("no token yet — click Open CourseForge Design and paste "
                         "one on the setup screen")
             self.events.put(("canvas", BAD, f"Canvas   {note}"))
 
@@ -268,7 +268,7 @@ class Launcher:
         """
         status = self.update_status
         win = tk.Toplevel(self.root)
-        win.title("Update CourseForge Studio")
+        win.title("Update CourseForge Design")
         win.configure(bg=BG)
         win.resizable(False, False)
         win.transient(self.root)
@@ -366,9 +366,9 @@ class Launcher:
                              cwd=str(update.install_dir()), close_fds=True)
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(
-                "CourseForge Studio",
+                "CourseForge Design",
                 f"Could not start the new copy automatically:\n\n{exc}\n\n"
-                f"Close this window and open CourseForge Studio again.")
+                f"Close this window and open CourseForge Design again.")
             return
         self.on_close()
 
@@ -418,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg = Config.load()
     except Exception as exc:  # noqa: BLE001
         root = tk.Tk(); root.withdraw()
-        messagebox.showerror("CourseForge Studio", f"Could not load configuration:\n\n{exc}")
+        messagebox.showerror("CourseForge Design", f"Could not load configuration:\n\n{exc}")
         return 1
     Launcher(cfg).run()
     return 0

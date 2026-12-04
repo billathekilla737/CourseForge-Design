@@ -1,4 +1,4 @@
-"""Configuration loading for CourseForge Studio.
+"""Configuration loading for CourseForge Design.
 
 Resolution order for every value: explicit config.json -> environment -> default.
 The Canvas token is never stored in config.json; it is read from a token file or
@@ -26,9 +26,9 @@ def user_dir() -> Path:
     """
     base = os.environ.get("APPDATA")
     if base:
-        return Path(base) / "CourseForge-Studio"
+        return Path(base) / "CourseForge-Design"
     return Path(os.environ.get("XDG_CONFIG_HOME")
-                or (Path.home() / ".config")) / "courseforge-studio"
+                or (Path.home() / ".config")) / "courseforge-design"
 
 
 @dataclass
@@ -36,7 +36,7 @@ class Config:
     base_url: str = "https://mgccc.instructure.com"
     token_path: str = ""
     data_dir: str = ""
-    port: int = 8900
+    port: int = 8910
 
     # Which Canvas enrollment types to list courses for.
     enrollment_types: list[str] = field(default_factory=lambda: ["teacher", "ta"])
@@ -110,7 +110,7 @@ class Config:
     # timer off; the pull on opening an assignment still happens.
     pull_interval_s: int = 120
 
-    # ------------------------------------------------ CourseForge Studio areas
+    # ------------------------------------------------ CourseForge Design areas
     # Which backend answers llm.run(): "cli" (Claude Code, signed in on this
     # machine) or "api" (ANTHROPIC_API_KEY in the environment; the hosted build).
     llm_backend: str = "cli"
@@ -159,7 +159,7 @@ class Config:
     audit_to_canvas: bool = True
     audit_sync_s: int = 180
     # Standing roster, student notes and other small JSON blobs, kept in your
-    # own Canvas user files (Files → courseforge-studio → state) so a second
+    # own Canvas user files (Files → courseforge-design → state) so a second
     # computer signed into the same account can pick them up. Hydrate still
     # runs when allow_canvas_writes is false; upload does not.
     state_to_canvas: bool = True
@@ -168,7 +168,7 @@ class Config:
     # all. The updater refuses any update_repo other than the public app
     # source. A GitHub token is never stored here; the public source needs none.
     check_updates: bool = True
-    update_repo: str = "billathekilla737/CourseForge-Studio-app"
+    update_repo: str = "billathekilla737/CourseForge-Design"
     update_branch: str = "main"
     update_token: str = ""
     # The Assistant: a Claude Code session per course with an Allow/Deny gate.
@@ -276,7 +276,7 @@ class Config:
         looked = "\n".join(f"    {path}" for path in self.token_candidates())
         raise RuntimeError(
             "No Canvas API token found.\n\n"
-            "Fix it in one step: open CourseForge Studio in your browser and paste\n"
+            "Fix it in one step: open CourseForge Design in your browser and paste\n"
             "the token on the setup screen. It saves to\n"
             f"    {user_dir() / 'canvas.token'}\n"
             "which every copy of this app on this machine reads, so you only\n"

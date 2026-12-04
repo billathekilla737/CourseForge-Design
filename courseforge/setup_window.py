@@ -40,7 +40,7 @@ class SetupWindow:
         self.busy = False
 
         self.root = tk.Toplevel(parent) if parent else tk.Tk()
-        self.root.title("CourseForge Studio setup")
+        self.root.title("CourseForge Design setup")
         self.root.configure(bg=BG)
         # Resizable, and never fixed to a guessed height. A hardcoded size is a
         # bet that three tool names, a font and a screen's scaling all render
@@ -96,7 +96,7 @@ class SetupWindow:
         tk.Label(self.root, text=heading, font=self.f_title,
                  bg=BG, fg=INK).pack(anchor="w", pady=(18, 0), **pad)
         tk.Label(self.root,
-                 text="CourseForge Studio works without them. They add OCR for scanned\n"
+                 text="CourseForge Design works without them. They add OCR for scanned\n"
                       "PDFs and the PDF/UA compliance proof. You can do this later from\n"
                       "a terminal instead.",
                  font=self.f_body, bg=BG, fg=MUTED, justify="left").pack(anchor="w", pady=(6, 0), **pad)
@@ -218,7 +218,7 @@ class SetupWindow:
         self._say("")
         if out.get("installed"):
             self._say("Done. A tool installed just now is on the PATH of new programs "
-                      "only, so close this window and start CourseForge Studio again "
+                      "only, so close this window and start CourseForge Design again "
                       "for it to be seen.")
         else:
             self._say("Nothing was installed. The app works without these; the "

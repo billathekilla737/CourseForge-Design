@@ -382,7 +382,7 @@ def _record_uploads(ctx, cid, kind_id: str, res: dict) -> None:
     """One ledger line per course and kind, the same line the per-course
     screens write. The per-course routes record their own uploads; this path
     calls the pipelines directly, so until now a batch upload changed live
-    courses and left nothing in the course's record of what the Studio did."""
+    courses and left nothing in the course's record of what CourseForge did."""
     from .. import ledger
     n = len(res.get("uploaded") or [])
     sentence = res.get("sentence_done") or (

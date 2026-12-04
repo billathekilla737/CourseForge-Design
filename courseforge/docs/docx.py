@@ -35,7 +35,7 @@ fixes.json (agent-written or Studio-written, in workdir):
     "table_headers": true
   }
 
-Library surface (what the Studio's gateway calls; nothing here prints):
+Library surface (what CourseForge's gateway calls; nothing here prints):
   scan_report(path, workdir) -> dict
   apply(path, fixes, out)    -> dict
   verify(original, fixed, fixes, workdir=None) -> dict

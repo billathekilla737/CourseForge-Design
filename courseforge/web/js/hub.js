@@ -1,7 +1,7 @@
-/* CourseForge Studio - the course hub. One screen per course: a navy band with
+/* CourseForge Design - the course hub. One screen per course: a navy band with
    the name and a few figures, five cards saying where each area stands (from
    local state only, so it paints at once), the install cards for anything
-   missing, and the last eight things the Studio wrote to Canvas here. Also the
+   missing, and the last eight things CourseForge wrote to Canvas here. Also the
    picker's "Across your courses" strip. */
 (function () {
   'use strict';
@@ -22,7 +22,7 @@
     { id: 'assistant', label: 'Assistant', zone: 'ai', href: cid => `#/c/${cid}/assistant`,
       blurb: 'Ask for work in plain words. Every Canvas write stops for your Allow, with the exact command shown.' },
     { id: 'record', label: 'Record', zone: 'record', href: cid => `#/c/${cid}/record`,
-      blurb: 'Every change the Studio makes in this course, written down as it happens and accommodations named by student. Kept in your own Canvas files, so it outlives this PC.' },
+      blurb: 'Every change CourseForge makes in this course, written down as it happens and accommodations named by student. Kept in your own Canvas files, so it outlives this PC.' },
     { id: 'attendance', label: 'Attendance', zone: 'record', href: cid => `#/c/${cid}/attendance`,
       blurb: 'Mark who was here, tardy, or absent, and see it on the term calendar. Nothing is written to the gradebook.' },
   ];
@@ -47,7 +47,7 @@
     crumbs([{ label: 'Courses', href: '#/' }, { label: courseTitle(course) }]);
     $('#hubTitle').textContent = courseTitle(course);
     $('#hubTitle').title = course.name || '';
-    document.title = `${courseTitle(course)} · CourseForge Studio`;
+    document.title = `${courseTitle(course)} · CourseForge Design`;
 
     let hub;
     try { hub = await api(`/courses/${courseId}/hub`); }
@@ -92,7 +92,7 @@
       <div id="hubNeeds" class="hubSection"></div>
       <section class="hubSection" aria-labelledby="hubLedgerH">
         <div class="sectionHead"><h2 id="hubLedgerH">What changed in this course</h2>
-          <span class="hint">The last eight Canvas writes from the Studio, every area.</span></div>
+          <span class="hint">The last eight Canvas writes from CourseForge, every area.</span></div>
         <div id="hubLedger"></div>
       </section>`;
 

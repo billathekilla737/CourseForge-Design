@@ -1,5 +1,5 @@
 @echo off
-REM Start CourseForge Studio and open it in the default browser.
+REM Start CourseForge Design and open it in the default browser.
 REM Run this from a NORMAL terminal, not from inside a Claude Code session,
 REM so the Claude CLI can see your login.
 

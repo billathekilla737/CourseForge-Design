@@ -426,7 +426,7 @@ def wrap_body(h, title, eyebrow, look):
 
 def resolve_path(workdir, p):
     """Manifest paths may be absolute (the old PowerShell dump) or relative to
-    the workdir (the Studio dump, so a data folder can move between machines)."""
+    the workdir (CourseForge dump, so a data folder can move between machines)."""
     p = str(p)
     return p if os.path.isabs(p) else os.path.join(str(workdir), p)
 

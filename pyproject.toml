@@ -3,14 +3,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "courseforge-studio"
+name = "courseforge-design"
 version = "2.0.0a1"
-description = "CourseForge Studio: one local web app for Canvas instructors. Grading, ADA remediation, content building and course tools, driven by the Claude CLI."
+description = "CourseForge Design: a local web app for instructional designers working on Canvas courses with instructors. ADA remediation, content building and course tools, driven by the Claude CLI."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Zachary Garris" }]
-keywords = ["canvas", "lms", "grading", "accessibility", "ada", "pdf/ua", "claude", "education"]
+keywords = ["canvas", "lms", "instructional design", "accessibility", "ada", "pdf/ua", "claude", "education"]
 classifiers = [
   "Environment :: Web Environment",
   "Intended Audience :: Education",
@@ -42,8 +42,8 @@ dev = ["pytest>=8.0"]
 courseforge = "courseforge.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/billathekilla737/CourseForge-Studio-app"
-Issues = "https://github.com/billathekilla737/CourseForge-Studio-app/issues"
+Homepage = "https://github.com/billathekilla737/CourseForge-Design"
+Issues = "https://github.com/billathekilla737/CourseForge-Design/issues"
 
 [tool.setuptools.packages.find]
 include = ["courseforge*"]

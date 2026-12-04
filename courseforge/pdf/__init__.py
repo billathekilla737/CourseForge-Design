@@ -1,1 +1,1 @@
-"""CourseForge Studio: pdf area."""
+"""CourseForge Design: pdf area."""

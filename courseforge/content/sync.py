@@ -1,6 +1,6 @@
 """Pack unpublished Build drafts into Canvas user files, and hydrate them.
 
-The replica is `courseforge-studio/state/build-<cid>.json`. It carries
+The replica is `courseforge-design/state/build-<cid>.json`. It carries
 `drafts/*.json`, `state.json`, `manifest.json` and `rubrics.json`. It does not
 carry `backups/` (the previous syllabus body) or `last_push.json` (a local job
 result). Nothing here is student data.

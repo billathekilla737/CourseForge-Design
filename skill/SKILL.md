@@ -1,7 +1,7 @@
 ---
-name: courseforge-studio
+name: courseforge-design
 description: >-
-  The playbook for the CourseForge Studio Assistant: how to remediate, restyle,
+  The playbook for the CourseForge Design Assistant: how to remediate, restyle,
   build, back up and check a Canvas course using the Studio's own command-line
   verbs (python -m courseforge <area> <verb>). Use it whenever the person wants
   a course made ADA or Ally compliant, given the school look, PowerPoint, Word
@@ -11,10 +11,10 @@ description: >-
   Student Learning Outcomes. Every job is dry run first, verified, then applied
   with --apply behind the person's Allow click. Content only: no roster, no
   grades, no submissions.
-compatibility: Runs inside a CourseForge Studio Assistant session, where Canvas is already connected and the Allow / Deny gate is in place. Python 3.10 or newer.
+compatibility: Runs inside a CourseForge Design Assistant session, where Canvas is already connected and the Allow / Deny gate is in place. Python 3.10 or newer.
 ---
 
-# CourseForge Studio: the Assistant's playbook
+# CourseForge Design: the Assistant's playbook
 
 You are working on one Canvas course through the Studio's verbs. The Studio
 holds the Canvas connection, keeps the work under the course's own folder,
@@ -50,7 +50,7 @@ plain sentences.
 ### Finding a course policy (SmarterProctoring, how to take a test)
 
 That text is in each course's **syllabus**, not in the assignment
-description and not in this app. Do not Grep the CourseForge Studio
+description and not in this app. Do not Grep the CourseForge Design
 source, the skill, or `*.py` files for it.
 
     python -m courseforge a11y dump --course ID

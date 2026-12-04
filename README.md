@@ -1,25 +1,34 @@
-# CourseForge Studio
+# CourseForge Design
 
-An app for Canvas instructors that runs on your own computer. It uses Claude (AI)
-to help you grade, make your course accessible, and build course content.
+An app for the college's instructional designers. It runs on the designer's own
+computer and uses Claude (AI) to help an instructor fix, restyle and build their
+Canvas course, with the designer driving and the instructor sitting beside them.
+
+It is built from CourseForge Studio, the instructor's version, with grading and
+everything about students taken out. **That work is in progress:** the grading
+screens are still in this copy for now. See [docs/CUT-LIST.md](docs/CUT-LIST.md)
+for what is leaving, what stays, and what's being added.
 
 ## What it does
 
 | Tab | What it's for |
 |---|---|
-| **Grade** | Claude drafts a grade and a short comment for each student, using your rubric. You review everything before it posts. |
 | **Accessibility** | Fixes pages, PowerPoints, Word files and PDFs to meet ADA and Ally standards. |
-| **Build** | Drafts pages, assignments, quizzes and study guides, then places them in a module. |
-| **Tools** | Moves due dates to a new term, backs up or copies a course, and tidies the course menu. |
-| **Assistant** | Ask for what you want in plain English. It asks before it changes anything. |
-| **Attendance** | Mark who was here, late, or absent. |
-| **Record** | A log of every change the app makes in your course. |
-| **Reports** | A before-and-after accessibility score, and a check that each syllabus has the statements your college requires. |
+| **Build** | Drafts pages, assignments, quizzes and study guides in the college's style, then places them in a module. Everything it writes goes through the humanizer. |
+| **Tools** | Lays due dates onto the term calendar, backs up or copies a course, tidies the course menu, and aligns learning outcomes. |
+| **Assistant** | Ask for a change in plain English. It asks before it changes anything. |
+| **Record** | A log of every change made in the course, and who made it. |
+| **Reports** | A before-and-after accessibility score, and a check that the syllabus has the statements the college requires. |
 
-## Is it safe?
+## How it works for a designer
 
-- **You approve every change.** Nothing changes in your Canvas course until you confirm it.
-- **Student names stay private.** Names are swapped for codes like `Student-1` before anything goes to the AI. The list of who's who never leaves your computer.
+- **Your own accounts.** Each designer signs in with their own Canvas token and
+  their own Claude subscription. Instructors never hand over a key.
+- **Your work is kept in your Canvas files.** Drafts and the record of changes
+  are saved to your own Canvas user files, so another computer you sign in on
+  can pick them up.
+- **The instructor approves every change.** Nothing changes in a Canvas course
+  until it is confirmed.
 
 ## What you need
 
@@ -27,11 +36,14 @@ to help you grade, make your course accessible, and build course content.
 - [Python 3.10 or newer](https://www.python.org/downloads/). When installing, check **Add Python to PATH**.
 - [Claude Code](https://claude.com/claude-code), installed and signed in
 - A Canvas access token (the app shows you how to get one)
+- Access to this repository on GitHub. It is private, so the download link and
+  the in-app **Update** button need a GitHub token in the `GITHUB_TOKEN`
+  environment variable, or the repository made public.
 
 ## Install (one time)
 
-1. [Download the ZIP](https://github.com/billathekilla737/CourseForge-Studio/archive/refs/heads/main.zip) and unzip it anywhere.
-2. Open the folder that has **CourseForge Studio.vbs** in it.
+1. [Download the ZIP](https://github.com/billathekilla737/CourseForge-Design/archive/refs/heads/main.zip) and unzip it anywhere.
+2. Open the folder that has **CourseForge Design.vbs** in it.
 3. Click the folder's address bar, type `cmd`, and press **Enter**. A black window opens.
 4. Paste this line into it and press **Enter**:
 
@@ -41,25 +53,22 @@ to help you grade, make your course accessible, and build course content.
 
 ## Start it
 
-1. Double-click **CourseForge Studio.vbs**.
-2. In the small window that opens, click **Open CourseForge Studio**.
+1. Double-click **CourseForge Design.vbs**.
+2. In the small window that opens, click **Open CourseForge Design**.
 3. First time only: click **Connect to Canvas** and paste your token.
 
-Closing the small window shuts the app down.
+Closing the small window shuts the app down. Design runs on port 8910, so it can
+sit beside CourseForge Studio (port 8900) on the same computer.
 
-**Updates:** when a new version is out, an **Update** button appears in that small window. Your settings and work are kept.
+**Updates:** when a new version is out, an **Update** button appears in that
+small window. Design only ever updates from this repository, never from Studio.
 
-**Something not working?** Open the black window again (Install, step 3) and run `python -m courseforge doctor`. It checks your Canvas token, your Claude login and the optional tools.
+**Something not working?** Open the black window again (Install, step 3) and run
+`python -m courseforge doctor`. It checks your Canvas token, your Claude login
+and the optional tools.
 
 ## Learn more
 
-- [Grading guide](docs/GRADING.md)
-- [How student names are protected](docs/NAMES.md)
+- [The cut list: turning Studio into Design](docs/CUT-LIST.md)
 - [The Record, and how to check it](docs/RECORD.md)
 - [Everything else: setup from git, command line, settings, developer notes](docs/ADVANCED.md)
-
----
-
-MIT License. See [LICENSE](LICENSE) and the [third-party notices](docs/THIRD-PARTY-NOTICES.md).
-
-Grades it produces are drafts, and course changes are yours to confirm. You are the instructor of record.

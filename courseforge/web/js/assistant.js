@@ -884,7 +884,7 @@
 
   function asstRestartHint(err, prefix) {
     if (err && err.status === 404) {
-      return prefix + ': close the CourseForge Studio window and open it again so this control can talk to the server.';
+      return prefix + ': close the CourseForge Design window and open it again so this control can talk to the server.';
     }
     return prefix + ': ' + firstLine(err && err.message);
   }

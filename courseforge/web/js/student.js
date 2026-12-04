@@ -155,7 +155,7 @@ function openStudents() {
       <p class="muted" id="stSearchNote">Loading this term’s students…</p>
       <div id="stResults"></div>
     </div>`;
-  document.title = 'Students · CourseForge Studio';
+  document.title = 'Students · CourseForge Design';
   crumbs([{ label: 'Courses', href: '#/' }, { label: 'Students' }]);
 
   let master = [];
@@ -461,7 +461,7 @@ async function openStudent(userId, courseId) {
   $('#areaTabs').hidden = true;
   $('#areaTabs').innerHTML = '';
   $('#areaBody').innerHTML = '<p class="muted">Loading what this machine and Canvas already know…</p>';
-  document.title = 'Student · CourseForge Studio';
+  document.title = 'Student · CourseForge Design';
   crumbs([
     { label: 'Courses', href: '#/' },
     { label: 'Students', href: '#/students' },
@@ -482,7 +482,7 @@ async function openStudent(userId, courseId) {
   latePageStudent = { id: String(userId), name: data.name || shown || '' };
   if (data.nickname) nickById[String(userId)] = data.nickname;
   $('#areaTitle').textContent = shown || ('Student ' + userId);
-  document.title = (shown || 'Student') + ' · CourseForge Studio';
+  document.title = (shown || 'Student') + ' · CourseForge Design';
   crumbs([
     { label: 'Courses', href: '#/' },
     { label: 'Students', href: '#/students' },
@@ -634,7 +634,7 @@ async function openStudent(userId, courseId) {
       data.nickname = saved.nickname || '';
       data.display_name = saved.display_name || formatNick(data.name || '', data.nickname);
       $('#areaTitle').textContent = data.display_name || data.name || ('Student ' + userId);
-      document.title = ($('#areaTitle').textContent) + ' · CourseForge Studio';
+      document.title = ($('#areaTitle').textContent) + ' · CourseForge Design';
       if (nickPreview) nickPreview.textContent = data.nickname
         ? ('Saved. Shows as ' + (data.display_name || data.name))
         : 'Cleared. The Canvas name is used as it is.';
@@ -921,7 +921,7 @@ function paintCourseWork(live) {
   const work = live && live.work;
   if (!Array.isArray(work)) {
     finishCourseRead(
-      'The read finished, and this Studio window does not have the late and missing list yet. Close CourseForge Studio and open it again, then reload this page.',
+      'The read finished, and this Studio window does not have the late and missing list yet. Close CourseForge Design and open it again, then reload this page.',
       'Needs a restart');
     return;
   }
@@ -1146,7 +1146,7 @@ async function loadStudentLate(userId) {
   } catch (err) {
     if (!still()) return;
     const message = err && err.status === 404
-      ? 'Close CourseForge Studio and open it again, then reload this page.'
+      ? 'Close CourseForge Design and open it again, then reload this page.'
       : ((err && err.message) || 'Could not read late and missing work.');
     if (note) note.textContent = err && err.status === 404 ? 'Needs a restart' : 'Could not read';
     body.innerHTML = `<p class="muted">${esc(message)}</p>`;

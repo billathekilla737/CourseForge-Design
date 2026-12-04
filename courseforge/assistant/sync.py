@@ -1,6 +1,6 @@
 """Pack this course's Assistant chat into Canvas user files, and hydrate it.
 
-The replica is `courseforge-studio/state/assistant-<cid>.json`. It carries the
+The replica is `courseforge-design/state/assistant-<cid>.json`. It carries the
 transcript (`conversation.txt`), the redacted event log, mode and model. It
 does not carry `settings.json` (the hook path is this machine's), the system
 prompt (rewritten on launch), or `names.json` (rebuilt from the live roster).

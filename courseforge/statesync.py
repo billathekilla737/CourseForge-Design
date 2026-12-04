@@ -2,12 +2,12 @@
 
 The standing roster, instructor notes, Assistant chats and unpublished Build
 drafts live on this computer under data/. They also live in the instructor's
-own Canvas user files under courseforge-studio/state/, which no course copy
+own Canvas user files under courseforge-design/state/, which no course copy
 or term rollover touches. A second computer signed into the same Canvas
 account hydrates from that folder on startup (and when you open Assistant or
 Build) and pushes when the local copy changes.
 
-This is not the audit chain (courseforge-studio/record) and not the grading
+This is not the audit chain (courseforge-design/record) and not the grading
 handoff (canvas-grader/). Those stay as they are.
 
 Envelope (one Canvas file per key)::
@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 SCHEMA = 1
-FOLDER = "courseforge-studio/state"
+FOLDER = "courseforge-design/state"
 SIDECAR_DIR = ".statesync"
 KEY_ROSTER = "accommodations.json"
 ROSTER_KEY = KEY_ROSTER
@@ -128,9 +128,9 @@ def unwrap(raw: bytes | str | dict) -> dict:
         text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
         env = json.loads(text)
     if not isinstance(env, dict) or "payload" not in env:
-        raise ValueError("that Canvas file is not a Studio state envelope")
+        raise ValueError("that Canvas file is not a CourseForge state envelope")
     if int(env.get("schema") or 0) > SCHEMA:
-        raise ValueError("that state file was written by a newer Studio; update this copy")
+        raise ValueError("that state file was written by a newer CourseForge; update this copy")
     return env
 
 

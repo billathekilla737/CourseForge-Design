@@ -5,7 +5,7 @@ Assistant session.
     python -m courseforge.assistant.hook        (or:  python <this file>)
 
 Reads the hook JSON on stdin, asks gate.classify() whether the call may run,
-and for an "ask" verdict POSTs the question to the Studio at
+and for an "ask" verdict POSTs the question to CourseForge at
 
     http://127.0.0.1:<CF_STUDIO_PORT>/api/assistant/permission
 
@@ -17,7 +17,7 @@ Code as hookSpecificOutput.permissionDecision.
 Environment set by the session: CF_STUDIO_PORT, CF_STUDIO_SECRET,
 CF_STUDIO_COURSE, CF_ASSISTANT_CANVAS_HOST, CF_ASSISTANT_ASK_TIMEOUT.
 
-Fail closed on every path: no port or secret -> deny; the Studio unreachable
+Fail closed on every path: no port or secret -> deny; CourseForge unreachable
 -> deny; no answer within ASK_TIMEOUT -> deny; any exception -> deny with exit
 0 (Claude Code treats a hook that exits non-zero, other than 2, as "proceed",
 so a crash would be a bypass). The hook's own timeout stays SHORTER than the
@@ -53,7 +53,7 @@ def _emit(decision, reason):
 
 
 def ask_studio(payload, port, timeout_s=None):
-    """POST one question to the Studio and wait for the person's answer. The
+    """POST one question to CourseForge and wait for the person's answer. The
     server answers only when someone clicks (or its own timer denies), so the
     read blocks; past `timeout_s` of silence the answer is a deny, because
     Claude Code's own hook timeout would otherwise let the call through."""
@@ -62,7 +62,7 @@ def ask_studio(payload, port, timeout_s=None):
     req = urllib.request.Request(
         "http://127.0.0.1:%d%s" % (int(port), PERMISSION_PATH), data=body,
         headers={"Content-Type": "application/json",
-                 "User-Agent": "CourseForge-Studio-hook"}, method="POST")
+                 "User-Agent": "CourseForge-Design-hook"}, method="POST")
     with urllib.request.urlopen(req, timeout=wait) as resp:
         raw = resp.read().decode("utf-8", "replace")
     return json.loads(raw) if raw.strip() else {}
@@ -72,15 +72,15 @@ def _main():
     try:
         req = json.loads(sys.stdin.read() or "{}")
     except Exception:
-        _emit("deny", "CourseForge Studio could not read this request; nothing was run.")
+        _emit("deny", "CourseForge Design could not read this request; nothing was run.")
         return 0
     if not isinstance(req, dict):
-        _emit("deny", "CourseForge Studio could not read this request; nothing was run.")
+        _emit("deny", "CourseForge Design could not read this request; nothing was run.")
         return 0
     tool = req.get("tool_name")
     ti = req.get("tool_input")
     if not isinstance(tool, str) or not tool or not isinstance(ti, dict):
-        _emit("deny", "CourseForge Studio could not read this tool call; nothing was run.")
+        _emit("deny", "CourseForge Design could not read this tool call; nothing was run.")
         return 0
     cwd = str(req.get("cwd") or os.getcwd())
     v = gate.classify(tool, ti, cwd)
@@ -90,7 +90,7 @@ def _main():
     port = os.environ.get("CF_STUDIO_PORT")
     secret = os.environ.get("CF_STUDIO_SECRET")
     if not port or not secret:
-        _emit("deny", "This needs the person's approval, but CourseForge Studio "
+        _emit("deny", "This needs the person's approval, but CourseForge Design "
                       "is not running to ask them. Nothing was run.")
         return 0
     payload = {"secret": secret,
@@ -103,25 +103,25 @@ def _main():
     try:
         ans = ask_studio(payload, port)
     except (socket.timeout, TimeoutError):
-        _emit("deny", "No answer in CourseForge Studio within %d minutes, so this "
+        _emit("deny", "No answer in CourseForge Design within %d minutes, so this "
                       "was not run. Ask the person whether to try it again."
               % int(gate.ASK_TIMEOUT // 60))
         return 0
     except urllib.error.URLError as e:
         if isinstance(getattr(e, "reason", None), (socket.timeout, TimeoutError)):
-            _emit("deny", "No answer in CourseForge Studio within %d minutes, so this "
+            _emit("deny", "No answer in CourseForge Design within %d minutes, so this "
                           "was not run. Ask the person whether to try it again."
                   % int(gate.ASK_TIMEOUT // 60))
         else:
-            _emit("deny", "Could not reach CourseForge Studio to ask for approval "
+            _emit("deny", "Could not reach CourseForge Design to ask for approval "
                           "(%s). Nothing was run." % e)
         return 0
     except Exception as e:
-        _emit("deny", "Could not reach CourseForge Studio to ask for approval "
+        _emit("deny", "Could not reach CourseForge Design to ask for approval "
                       "(%s). Nothing was run." % e)
         return 0
     if isinstance(ans, dict) and ans.get("decision") == "allow":
-        _emit("allow", "approved by the person in CourseForge Studio")
+        _emit("allow", "approved by the person in CourseForge Design")
     else:
         reason = ans.get("reason") if isinstance(ans, dict) else None
         _emit("deny", reason or gate.DENY_TEXT)
@@ -135,7 +135,7 @@ def main():
         return _main()
     except Exception as e:                       # noqa: BLE001 - fail closed
         try:
-            _emit("deny", "CourseForge Studio's permission check failed (%s: %s); "
+            _emit("deny", "CourseForge Design's permission check failed (%s: %s); "
                           "nothing was run." % (type(e).__name__, e))
         except Exception:
             pass

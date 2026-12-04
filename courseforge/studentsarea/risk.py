@@ -4,7 +4,7 @@ REMOVAL: this whole file. Also remove the routes in studentsarea/routes.py
 marked RISK-INDEX, the Students-page block in web/js/student.js marked
 RISK-INDEX, the .stRisk rules in web/css/student.css, and
 docs/RISK-INDEX.md. Delete data/risk-index.json and the Canvas user file
-courseforge-studio/state/risk-index.json. Nothing here is sent to Claude.
+courseforge-design/state/risk-index.json. Nothing here is sent to Claude.
 
 The assignment list is read every time, so a new due date is noticed.
 Submissions are read only for assignments that are due and were not in the

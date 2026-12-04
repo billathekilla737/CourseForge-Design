@@ -1,4 +1,4 @@
-"""The second pass: every piece of prose the Studio writes goes through the humanizer.
+"""The second pass: every piece of prose CourseForge writes goes through the humanizer.
 
 The grader, the class summary, the teaching read, the overlap triage, an
 instructor's question answered, the announcement drafter and the inbox drafter
@@ -15,7 +15,7 @@ nothing else is considered), otherwise the NEWEST version among the copies on
 this PC, which are
 
   - the copy this app refreshes from the skill's GitHub repository on its own
-    (%APPDATA%\\CourseForge-Studio\\humanizer\\SKILL.md; see `refresh` and
+    (%APPDATA%\\CourseForge-Design\\humanizer\\SKILL.md; see `refresh` and
     `Refresher` below),
   - the person's own installed skill, ~/.claude/skills/humanizer/SKILL.md,
   - the copy bundled in courseforge/knowledge/humanizer.md.
@@ -79,7 +79,7 @@ AUTO = user_dir() / "humanizer" / "SKILL.md"
 # humanize_skill_path instead). The README of the skill names this repo as
 # its home.
 UPSTREAM_URL = "https://raw.githubusercontent.com/blader/humanizer/main/SKILL.md"
-UA = "CourseForge-Studio-Humanizer"
+UA = "CourseForge-Design-Humanizer"
 TIMEOUT = 20
 # The skill is about 30 KB. Outside this band it is not the skill: an error
 # page, an empty file, or something that grew a hundredfold.
@@ -223,9 +223,9 @@ def _describe(kind: str, path: Path) -> dict | None:
         return None
     tag = f" v{version}" if version else ""
     label = {"configured": f"the pinned humanizer file {path}{tag}",
-             "auto": f"the humanizer copy the Studio keeps current from GitHub{tag}",
+             "auto": f"the humanizer copy CourseForge keeps current from GitHub{tag}",
              "installed": f"your installed /humanizer skill{tag}",
-             "bundled": f"the humanizer copy bundled with the Studio{tag}"}[kind]
+             "bundled": f"the humanizer copy bundled with CourseForge{tag}"}[kind]
     return {"path": str(path), "kind": kind, "version": version,
             "label": label, "ok": True, "mtime": mtime}
 

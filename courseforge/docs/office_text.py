@@ -34,7 +34,7 @@ USAGE
         map.json: [ {"find": "Jane Smith", "replace": "John Doe"}, ... ]
         options: --set-author X  --set-lastmodifiedby X  [--json report]
 
-Library surface (what the Studio's gateway calls; nothing here prints):
+Library surface (what CourseForge's gateway calls; nothing here prints):
   scan_file(path, pattern) -> dict         {"kind", "hits", "unsupported", "parts"}
   apply_map(path, mappings, out, set_author=None, set_lastmodifiedby=None) -> dict
   verify_file(out, mappings) -> dict       {"ok", "residual", "zip_ok"}

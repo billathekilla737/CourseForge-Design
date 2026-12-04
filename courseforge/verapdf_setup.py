@@ -1,6 +1,6 @@
 """Install veraPDF without anyone clicking through a wizard.
 
-veraPDF is the only tool the Studio needs that no package manager carries. It
+veraPDF is the only tool CourseForge needs that no package manager carries. It
 ships as an IzPack installer -- a signed jar that normally opens a five-screen
 wizard -- and for a long time this was left as a manual step on the grounds
 that a tool which downloads and runs binaries is a worse thing to own than the
@@ -75,7 +75,7 @@ def default_dir() -> Path:
 
     Not Program Files: installing there needs administrator rights, and asking
     an instructor on a managed laptop for those is how this ends up not
-    happening at all. Per-user is the right scope anyway -- the Studio is the
+    happening at all. Per-user is the right scope anyway -- CourseForge is the
     only thing that runs it.
     """
     if sys.platform == "win32":
@@ -165,7 +165,7 @@ def _download(dest: Path, say) -> Path:
     step = 8 * 1024 * 1024
     next_note = step
     digest = hashlib.sha256()
-    req = urllib.request.Request(URL, headers={"User-Agent": "CourseForge-Studio"})
+    req = urllib.request.Request(URL, headers={"User-Agent": "CourseForge-Design"})
     with urllib.request.urlopen(req, timeout=120) as resp, open(zip_path, "wb") as fh:
         while True:
             chunk = resp.read(256 * 1024)
@@ -208,7 +208,7 @@ def install(cfg=None, on_line=None, dest: Path | str | None = None) -> dict:
     """Fetch, check and run the installer unattended. Never raises.
 
     Returns {"ok", "path", "detail", "dir"}. A failure is a sentence, because
-    every caller of this shows it to a person and carries on: the Studio works
+    every caller of this shows it to a person and carries on: CourseForge works
     without veraPDF, minus the PDF/UA proof.
     """
     say = on_line or (lambda _t: None)

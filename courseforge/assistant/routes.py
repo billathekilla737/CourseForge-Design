@@ -13,7 +13,7 @@
 
 The permission route is the one the hook process calls from inside the Claude
 session. It carries no Origin header, so the server's same-origin check lets
-it through; the per-launch secret is what proves it came from this Studio's
+it through; the per-launch secret is what proves it came from this CourseForge's
 own session and not from another local process.
 """
 from __future__ import annotations

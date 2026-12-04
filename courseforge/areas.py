@@ -1,4 +1,4 @@
-"""The areas of CourseForge Studio, and how they attach to the server.
+"""The areas of CourseForge Design, and how they attach to the server.
 
 An area is a subpackage with a `routes.py` exposing `install(app)`. Installing
 imports the module (which registers its routes with `routing.ROUTER`) and lets

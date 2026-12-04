@@ -19,7 +19,7 @@ from courseforge import update
 
 
 class Cfg:
-    update_repo = "billathekilla737/CourseForge-Studio-app"
+    update_repo = "billathekilla737/CourseForge-Design"
     update_branch = "main"
     update_token = ""
     check_updates = True
@@ -40,6 +40,7 @@ def archive(top="repo-abc123", files=None, extra=None) -> bytes:
         "courseforge/__init__.py": '__version__ = "9.9.9"\n',
         "courseforge/server.py": "# new server\n",
         "courseforge/launcher.py": "# new launcher\n",
+        "CourseForge Design.vbs": "' launcher\n",
         "README.md": "# new readme\n",
     }
     buf = io.BytesIO()
@@ -81,7 +82,7 @@ class WhatItRefusesToOverwrite(Base):
         self.serve(archive(files={"README.md": "# something else\n"}))
         out = update.apply(self.cfg, self.ready(), root=self.tmp)
         self.assertFalse(out["ok"])
-        self.assertIn("not CourseForge Studio", out["message"])
+        self.assertIn("not CourseForge Design", out["message"])
         self.assertEqual((self.tmp / "courseforge" / "server.py").read_text(), "# old\n")
 
     def test_an_archive_that_writes_outside_the_folder(self):
@@ -157,7 +158,7 @@ class WhatSurvivesAnUpdate(Base):
         (self.tmp / "canvas.token").write_text("mine", encoding="utf-8")
         self.serve(archive(files={
             "courseforge/__init__.py": "x\n", "courseforge/server.py": "x\n",
-            "courseforge/launcher.py": "x\n", "canvas.token": "theirs"}))
+            "courseforge/launcher.py": "x\n", "CourseForge Design.vbs": "x\n", "canvas.token": "theirs"}))
         out = update.apply(self.cfg, self.ready(), root=self.tmp)
         self.assertTrue(out["ok"], out["message"])
         self.assertEqual((self.tmp / "canvas.token").read_text(), "mine")
@@ -166,7 +167,7 @@ class WhatSurvivesAnUpdate(Base):
         (self.tmp / "config.json").write_text('{"port": 8900}', encoding="utf-8")
         self.serve(archive(files={
             "courseforge/__init__.py": "x\n", "courseforge/server.py": "x\n",
-            "courseforge/launcher.py": "x\n", "config.json": '{"port": 1}'}))
+            "courseforge/launcher.py": "x\n", "CourseForge Design.vbs": "x\n", "config.json": '{"port": 1}'}))
         out = update.apply(self.cfg, self.ready(), root=self.tmp)
         self.assertTrue(out["ok"], out["message"])
         self.assertEqual(json.loads((self.tmp / "config.json").read_text())["port"], 8900)
@@ -176,7 +177,7 @@ class WhatSurvivesAnUpdate(Base):
         (self.tmp / "data" / "734975" / "draft.json").write_text("mine", encoding="utf-8")
         self.serve(archive(files={
             "courseforge/__init__.py": "x\n", "courseforge/server.py": "x\n",
-            "courseforge/launcher.py": "x\n", "data/734975/draft.json": "theirs"}))
+            "courseforge/launcher.py": "x\n", "CourseForge Design.vbs": "x\n", "data/734975/draft.json": "theirs"}))
         out = update.apply(self.cfg, self.ready(), root=self.tmp)
         self.assertTrue(out["ok"], out["message"])
         self.assertEqual((self.tmp / "data" / "734975" / "draft.json").read_text(), "mine")
@@ -186,7 +187,7 @@ class WhatSurvivesAnUpdate(Base):
         (self.tmp / ".git" / "HEAD").write_text("ref: refs/heads/main", encoding="utf-8")
         self.serve(archive(files={
             "courseforge/__init__.py": "x\n", "courseforge/server.py": "x\n",
-            "courseforge/launcher.py": "x\n", ".git/HEAD": "clobbered"}))
+            "courseforge/launcher.py": "x\n", "CourseForge Design.vbs": "x\n", ".git/HEAD": "clobbered"}))
         update.apply(self.cfg, self.ready(), root=self.tmp)
         self.assertEqual((self.tmp / ".git" / "HEAD").read_text(), "ref: refs/heads/main")
 
@@ -274,22 +275,34 @@ class TheSourceIsPinned(Base):
         self.assertIn("pinned", out["message"].lower())
         self.assertEqual((self.tmp / "courseforge" / "server.py").read_text(), "# old\n")
 
-    def test_the_old_private_repo_name_follows_the_public_one(self):
-        self.cfg.update_repo = "billathekilla737/CourseForge-Studio"
-        called = []
+    def test_a_studio_repo_is_refused_by_name(self):
+        for name in ("billathekilla737/CourseForge-Studio-app",
+                     "billathekilla737/CourseForge-Studio"):
+            self.cfg.update_repo = name
+            called = []
 
-        def fake(url, token="", accept=""):
-            called.append(url)
-            return FakeResponse(json.dumps({"sha": "abcdef0aaaa"}).encode())
+            def fake(url, token="", accept=""):
+                called.append(url)
+                return FakeResponse(json.dumps({"sha": "abcdef0aaaa"}).encode())
 
-        self.addCleanup(setattr, update, "_get", update._get)
-        update._get = fake
-        status = update.check(self.cfg, root=self.tmp)
-        self.assertTrue(status.checked)
-        self.assertTrue(any("CourseForge-Studio-app" in url for url in called))
-        self.assertFalse(any(url.rstrip("/").endswith("CourseForge-Studio/commits/main")
-                             for url in called))
-        self.assertTrue(status.available)
+            self.addCleanup(setattr, update, "_get", update._get)
+            update._get = fake
+            status = update.check(self.cfg, root=self.tmp)
+            self.assertIn("CourseForge Studio", status.error)
+            self.assertEqual(called, [], "nothing is fetched from Studio")
+
+    def test_a_studio_archive_is_not_this_app(self):
+        """Studio has every other file Design checks for."""
+        self.serve(archive(files={
+            "courseforge/__init__.py": '__version__ = "9.9.9"\n',
+            "courseforge/server.py": "# studio server\n",
+            "courseforge/launcher.py": "# studio launcher\n",
+            "CourseForge Studio.vbs": "' launcher\n",
+        }))
+        out = update.apply(self.cfg, self.ready(), root=self.tmp)
+        self.assertFalse(out["ok"])
+        self.assertIn("not CourseForge Design", out["message"])
+        self.assertEqual((self.tmp / "courseforge" / "server.py").read_text(), "# old\n")
 
     def test_a_copy_that_does_not_know_its_version_offers_an_update(self):
         def fake(url, token="", accept=""):
@@ -517,7 +530,7 @@ class AGitCheckout(unittest.TestCase):
 class TheFetchUrl(unittest.TestCase):
     def test_it_is_the_public_repo(self):
         self.assertEqual(update._fetch_url(update.ALLOWED_REPO),
-                         "https://github.com/billathekilla737/CourseForge-Studio-app.git")
+                         "https://github.com/billathekilla737/CourseForge-Design.git")
 
 
 class TheLauncherShowsIt(unittest.TestCase):

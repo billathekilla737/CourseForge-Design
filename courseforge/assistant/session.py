@@ -1,10 +1,10 @@
-"""One Claude Code session per course, driving the Studio's own verbs.
+"""One Claude Code session per course, driving CourseForge's own verbs.
 
 A `Session` is one long-lived `claude -p` in bidirectional stream-json mode.
 The person's messages go in on stdin one JSON line at a time; every line that
 comes back on stdout is parsed by `handle_line` into a small event dict for
 the transcript. Before it starts, the permission gate is proven to fail closed
-(`verify_hook_gate`), the Studio's skill is installed for Claude Code
+(`verify_hook_gate`), CourseForge's skill is installed for Claude Code
 (`ensure_skill_installed`), and the launch files are written under
 `data/<cid>/assistant/`:
 
@@ -40,9 +40,9 @@ from urllib.parse import urlparse
 from .. import claude_cli
 from . import gate
 
-APP_TITLE = "CourseForge Studio"
-SKILL_NAME = "courseforge-studio"
-MARKER_NAME = ".installed-by-courseforge-studio.json"
+APP_TITLE = "CourseForge Design"
+SKILL_NAME = "courseforge-design"
+MARKER_NAME = ".installed-by-courseforge-design.json"
 # Claude Code's own limit on the hook; the hook itself gives up earlier
 # (gate.ASK_TIMEOUT), because when THIS one fires the tool call proceeds.
 HOOK_TIMEOUT = 1800
@@ -60,7 +60,7 @@ def skill_source() -> Path:
 # ------------------------------------------------------------- the hook command
 
 def _python_for_hook() -> str:
-    """The interpreter that runs the hook: the one running the Studio. A GUI
+    """The interpreter that runs the hook: the one running CourseForge. A GUI
     launcher may be pythonw.exe; the console twin next to it is the same
     Python and keeps stdout behaving like a pipe."""
     exe = sys.executable or shutil.which("python") or "python"
@@ -170,7 +170,7 @@ def skill_manifest_hash(folder: Path) -> str:
 def ensure_skill_installed(say: Callable[[str], None] = lambda *_: None,
                            source: Path | None = None,
                            home: Path | None = None) -> Path:
-    """Keep ~/.claude/skills/courseforge-studio equal to the repo's skill/
+    """Keep ~/.claude/skills/courseforge-design equal to the repo's skill/
     folder: installed when absent, refreshed when the repo copy changes,
     tracked by a marker file. A skill folder WITHOUT the marker belongs to a
     person who edits it live; it is used as-is and never overwritten."""
@@ -183,7 +183,7 @@ def ensure_skill_installed(say: Callable[[str], None] = lambda *_: None,
         return target
     want = skill_manifest_hash(source)
     if target.is_dir() and not marker.is_file():
-        say("Using the %s skill already on this PC (managed by you, not by the Studio)."
+        say("Using the %s skill already on this PC (managed by you, not by CourseForge)."
             % SKILL_NAME)
         return target
     if marker.is_file():
@@ -210,9 +210,9 @@ def ensure_skill_installed(say: Callable[[str], None] = lambda *_: None,
 
 # ---------------------------------------------------------- the system prompt
 
-SYSTEM_PROMPT = """# CourseForge Studio Assistant session
+SYSTEM_PROMPT = """# CourseForge Design Assistant session
 
-You are running inside CourseForge Studio, a local web app an instructor or
+You are running inside CourseForge Design, a local web app an instructor or
 instructional designer uses to work on their own Canvas course. The person
 reading you is not a programmer. They see your text, one short line per tool
 call, and an Allow / Deny card whenever something is about to change in Canvas.
@@ -220,12 +220,12 @@ call, and an Allow / Deny card whenever something is about to change in Canvas.
 ## The connected course
 - Course: {name} (Canvas id {cid}) at {base_url}
 - Working folder (your current directory): {folder}
-- Canvas is ALREADY connected. The Studio holds the connection; there is no
+- Canvas is ALREADY connected. CourseForge holds the connection; there is no
   token in any folder you can see and you never need one. Never print, copy,
   look for or move a token, and never ask for one.
 
 ## How to work here
-- Every Canvas job is a Studio verb, run from a shell exactly like this:
+- Every Canvas job is a CourseForge verb, run from a shell exactly like this:
       {prefix} <area> <verb> --course {cid} [options]
   Areas: a11y, docs, pdf, content, course. `--help` on any of them lists the
   options. Never write your own script for something a verb does.
@@ -240,10 +240,10 @@ call, and an Allow / Deny card whenever something is about to change in Canvas.
 - This is a non-interactive session. Nothing can answer a console prompt.
   Run every verb with arguments only and never open windows or a browser.
 - Keep every working file inside the working folder (subfolders are fine).
-  The folders next to it belong to other parts of the Studio; do not read
+  The folders next to it belong to other parts of CourseForge; do not read
   them. Do not edit the skill.
 - Course policy lives in Canvas, not in this app. Never search the
-  CourseForge-Studio-app source, the skill, or Python files for
+  CourseForge-Design source, the skill, or Python files for
   SmarterProctoring, a test policy, or a page the person wrote. In this
   instructor's courses the testing instructions are in the syllabus.
   Dump the course HTML first:
@@ -254,7 +254,7 @@ call, and an Allow / Deny card whenever something is about to change in Canvas.
 ## Students are tags, never names
 - {students}
 - Students reach you as Student-1, Student-2 and so on. The person typed real
-  names; the Studio swapped them before the message left their computer, and
+  names; CourseForge swapped them before the message left their computer, and
   swaps your tags back into names on the screen they read. The tags are the
   whole conversation as far as you are concerned. Use them, write them back,
   and never guess at or ask for a real name.
@@ -264,7 +264,7 @@ call, and an Allow / Deny card whenever something is about to change in Canvas.
   out which student it is, or name the file and leave it at that.
 
 ## Asking about a student
-- You CAN answer questions about a student. Two verbs read what the Studio
+- You CAN answer questions about a student. Two verbs read what CourseForge
   already knows, on this computer, and hand it back by tag:
       {prefix} students list --course {cid}
       {prefix} students show --course {cid} --who Student-14
@@ -275,17 +275,17 @@ call, and an Allow / Deny card whenever something is about to change in Canvas.
 - Run one of these before saying you cannot help with a student. "I have no
   access to students" is wrong here and has been since these verbs existed.
 - They make no Canvas request and they cannot print a name, so they need no
-  Allow click. What they cannot tell you is anything the Studio has not done:
+  Allow click. What they cannot tell you is anything CourseForge has not done:
   if an assignment was never graded here, it is not in the answer, and that is
   not the same as the student having submitted nothing. Say which it is.
 - Canvas itself still refuses you the roster, submissions, grades and
   analytics -- that is enforced in the client, not here, and asking differently
   will not change it. Go through these verbs instead.
-- Grading itself is the Studio's own screens. You can read and discuss what
+- Grading itself is CourseForge's own screens. You can read and discuss what
   was graded; you cannot mark anything.
 
 ## Permissions
-- The Studio approves reads, dumps, transforms and dry runs on its own: Studio
+- CourseForge approves reads, dumps, transforms and dry runs on its own: Studio
   verbs without --apply, read-only commands, and files inside the working
   folder. Everything else shows the person an Allow / Deny card naming the
   exact command: a verb with --apply, a direct web request that changes data,
@@ -697,7 +697,7 @@ class Session:
 
 QUICK_JOBS = [
     {"label": "How is the class doing",
-     "prompt": "Give me a read on this class from what the Studio has graded so far: "
+     "prompt": "Give me a read on this class from what CourseForge has graded so far: "
                "who is behind, who is flagged for a person, and anything that looks "
                "like a pattern rather than one bad week. Use the tags."},
     {"label": "ADA compliance",

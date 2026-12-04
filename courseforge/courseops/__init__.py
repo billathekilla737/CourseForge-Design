@@ -1,1 +1,1 @@
-"""CourseForge Studio: courseops area."""
+"""CourseForge Design: courseops area."""

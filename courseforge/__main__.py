@@ -4,7 +4,7 @@
     python -m courseforge doctor      check Canvas token and Claude login
     python -m courseforge courses     list your courses
     python -m courseforge tools       the optional tools, and install them
-    python -m courseforge record      what the Studio did, and whether it adds up
+    python -m courseforge record      what CourseForge did, and whether it adds up
     python -m courseforge students    what it knows about a student, by tag
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ def _indent(text, pad: str = "                 ") -> str:
 
 def cmd_doctor(cfg: Config) -> int:
     ok = True
-    print("CourseForge Studio doctor\n")
+    print("CourseForge Design doctor\n")
 
     print(f"Canvas host    : {cfg.base_url}")
     token = None
@@ -170,7 +170,7 @@ def cmd_tools(cfg: Config, install: bool = False, yes: bool = False,
         return _tools.install(cfg, yes=yes)
     found = _tools.detect(cfg)
     plan = _tools.install_plan(cfg)
-    print("CourseForge Studio tools\n")
+    print("CourseForge Design tools\n")
     for name, info in found.items():
         mark = "OK " if info.get("ok") else "-- "
         extra = info.get("version") or info.get("path") or ""
@@ -192,7 +192,7 @@ def cmd_tools(cfg: Config, install: bool = False, yes: bool = False,
 
 def cmd_record(cfg: Config, course: str, verify: bool, sync: bool,
                student: str = "", limit: int = 30) -> int:
-    """The account of what the Studio did, from a terminal.
+    """The account of what CourseForge did, from a terminal.
 
     Deliberately usable without the web UI: the person who needs this a year
     from now may be an administrator with the data folder and no Studio.
@@ -202,7 +202,7 @@ def cmd_record(cfg: Config, course: str, verify: bool, sync: bool,
     root = (Path(cfg.data) if course in ("", "account")
             else Path(cfg.data) / str(course))
     where = "the account-wide record" if course in ("", "account") else f"course {course}"
-    print(f"CourseForge Studio record -- {where}\n")
+    print(f"CourseForge Design record -- {where}\n")
     info = audit.summary(root)
     if not info["entries"]:
         print(f"Nothing recorded yet. Looked in {audit.folder(root)}")
@@ -248,7 +248,7 @@ def cmd_record(cfg: Config, course: str, verify: bool, sync: bool,
 
 
 def cmd_students(cfg: Config, course: str, who: str = "") -> int:
-    """What the Studio knows about a student, by tag, with the name taken out.
+    """What CourseForge knows about a student, by tag, with the name taken out.
 
     The Assistant runs this instead of reading Canvas, which it cannot do. The
     pseudonymising happens inside `students.py`, so there is no form of this
@@ -273,7 +273,7 @@ def cmd_folders(cfg: Config, apply: bool = False, undo: bool = False) -> int:
     from . import folder_migration as fm
     root = Path(cfg.data)
     if (apply or undo) and fm.app_running(cfg.port):
-        print(f"The Studio is running on port {cfg.port}. Close it first: a folder renamed "
+        print(f"CourseForge is running on port {cfg.port}. Close it first: a folder renamed "
               "under a running job would make it write to the old name.")
         return 2
     if undo:
@@ -298,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="courseforge",
-        description="CourseForge Studio: grading, accessibility, content and course tools for Canvas. "
+        description="CourseForge Design: grading, accessibility, content and course tools for Canvas. "
                     "With no command it starts the local web UI.")
     parser.add_argument("--config", help="path to config.json")
     parser.add_argument("--port", type=int, help="override the listen port (serve)")
@@ -316,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     p_tools.add_argument("--ask-again", action="store_true",
                          help="forget the saved answer so the first-run offer returns")
     p_students = sub.add_parser(
-        "students", help="what the Studio knows about a student, by tag")
+        "students", help="what CourseForge knows about a student, by tag")
     sv = p_students.add_subparsers(dest="verb", required=True)
     sl = sv.add_parser("list", help="every student in the course as a tag and a line of state")
     sl.add_argument("--course", required=True, help="Canvas course id")
@@ -324,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     ss.add_argument("--course", required=True, help="Canvas course id")
     ss.add_argument("--who", required=True, help="a tag, for example Student-14")
 
-    p_record = sub.add_parser("record", help="the account of what the Studio did")
+    p_record = sub.add_parser("record", help="the account of what CourseForge did")
     p_record.add_argument("--course", default="account",
                           help="Canvas course id, or 'account' for what belongs to no course")
     p_record.add_argument("--verify", action="store_true",
@@ -337,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     p_folders = sub.add_parser(
         "folders", help="rename data folders to '<id> - <name>' (shows the plan unless --apply)")
     p_folders.add_argument("--apply", action="store_true",
-                           help="make the renames; close the Studio first")
+                           help="make the renames; close CourseForge first")
     p_folders.add_argument("--undo", action="store_true",
                            help="put every renamed folder back, from data/renames.json")
     area_cli.register_all(sub)

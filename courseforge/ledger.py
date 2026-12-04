@@ -1,4 +1,4 @@
-"""What the Studio changed in a course, in plain sentences.
+"""What CourseForge changed in a course, in plain sentences.
 
 Every area appends one line here after a Canvas write succeeds. The course hub
 shows the last few; the Assistant's rail shows them all. It is an append-only

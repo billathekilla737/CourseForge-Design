@@ -391,7 +391,7 @@ class LaunchFilesTests(unittest.TestCase):
         self.assertNotIn("canvasgrader", text)
 
     def test_vbs_launches_the_launcher_module(self):
-        text = (ROOT / "CourseForge Studio.vbs").read_text(encoding="utf-8", errors="replace")
+        text = (ROOT / "CourseForge Design.vbs").read_text(encoding="utf-8", errors="replace")
         self.assertIn("-m courseforge.launcher", text)
         self.assertIn("config.example.json", text)
         self.assertIn("courseforge gui", text)

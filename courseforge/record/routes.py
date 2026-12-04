@@ -125,7 +125,7 @@ def hub_status(app, course_id) -> dict:
     n = info["entries"]
     if not n:
         return {"lines": ["Nothing recorded in this course yet. Every Canvas "
-                          "change the Studio makes is written down here."],
+                          "change CourseForge makes is written down here."],
                 "badge": None, "needs": [],
                 "actions": [{"label": "Open the record", "href": f"#/c/{course_id}/record"}]}
     unsaved = [m for m in info["months"]

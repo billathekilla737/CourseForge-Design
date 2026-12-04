@@ -1,4 +1,4 @@
-# CourseForge Studio: hosting it on the school network
+# CourseForge Design: hosting it on the school network
 
 Status: design for a future phase. The local single-instructor build is what
 exists today. Nothing here changes the local build except the seams in

@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# CourseForge Studio .gitignore
+# CourseForge Design .gitignore
 #   1. NEVER commit credentials or anything derived from student data.
 #      Everything the tool downloads or produces lives under data/ by design.
 #   2. NEVER commit build output.

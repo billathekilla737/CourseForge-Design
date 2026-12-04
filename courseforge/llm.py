@@ -1,4 +1,4 @@
-"""One seam for every model call in CourseForge Studio.
+"""One seam for every model call in CourseForge Design.
 
 Everything that talks to Claude goes through `run()`. Two backends sit behind it:
 

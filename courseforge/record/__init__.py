@@ -1,1 +1,1 @@
-"""The account of what the Studio did: routes over courseforge/audit.py."""
+"""The account of what CourseForge did: routes over courseforge/audit.py."""

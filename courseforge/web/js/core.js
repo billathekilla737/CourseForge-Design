@@ -1,4 +1,4 @@
-/* CourseForge Studio - the shell. Talks only to the Python server on 127.0.0.1.
+/* CourseForge Design - the shell. Talks only to the Python server on 127.0.0.1.
    Shared state, the API call, jobs and their dock, the confirm dialog, banners,
    the router, the views and the area registry. Every area script loads after
    this and before boot.js, which makes the first route. */
@@ -41,14 +41,14 @@ async function api(path, opts = {}) {
     });
   } catch (err) {
     // The browser could not reach 127.0.0.1 at all. That is not Canvas and not
-    // a bug in the page: the little CourseForge Studio window that owns the
+    // a bug in the page: the little CourseForge Design window that owns the
     // server has been closed, or the server it was pointing at has gone. The
     // browser's own words for this are "Failed to fetch", which reads as a
     // Canvas problem and sends people off to check their token.
     if (err && err.name === 'AbortError') throw err;
     noticeServerDown();
-    const down = new Error('CourseForge Studio is not running on this computer. '
-      + 'Open CourseForge Studio again (the small window) and keep it open, then reload this page.');
+    const down = new Error('CourseForge Design is not running on this computer. '
+      + 'Open CourseForge Design again (the small window) and keep it open, then reload this page.');
     down.serverDown = true;
     throw down;
   }
@@ -83,9 +83,9 @@ function noticeServerDown() {
   const bar = document.createElement('div');
   bar.id = 'downBar';
   bar.className = 'staleBar';
-  bar.innerHTML = `<b>CourseForge Studio is not running.</b> This page cannot
-    reach the app on this computer. The small CourseForge Studio window that
-    runs it has been closed, or was never opened. Open CourseForge Studio again,
+  bar.innerHTML = `<b>CourseForge Design is not running.</b> This page cannot
+    reach the app on this computer. The small CourseForge Design window that
+    runs it has been closed, or was never opened. Open CourseForge Design again,
     keep that window open, then reload this page. Nothing here is a Canvas or
     token problem.
     <button class="btn" onclick="location.reload()">Reload</button>`;
@@ -97,7 +97,7 @@ function noticeKeyStale() {
   const bar = document.createElement('div');
   bar.id = 'keyBar';
   bar.className = 'staleBar';
-  bar.innerHTML = `<b>Reload this page.</b> Studio was restarted, so this tab's
+  bar.innerHTML = `<b>Reload this page.</b> CourseForge was restarted, so this tab's
     key no longer matches. Refresh from Canvas cannot work until you reload.
     <button class="btn sm" id="keyReload" type="button">Reload now</button>`;
   document.body.prepend(bar);
@@ -385,13 +385,13 @@ function missingOpener(label) {
   return openCourses();
 }
 const TITLES = {
-  schedule: 'Term schedule · CourseForge Studio', inbox: 'Inbox · CourseForge Studio',
-  reports: 'Reports · CourseForge Studio', batch: 'Batch Course Restyle · CourseForge Studio',
-  files: 'ADA file compliance · CourseForge Studio',
-  extensions: 'Deadline extensions · CourseForge Studio',
-  roster: 'Accommodation roster · CourseForge Studio',
-  students: 'Students · CourseForge Studio',
-  student: 'Student · CourseForge Studio',
+  schedule: 'Term schedule · CourseForge Design', inbox: 'Inbox · CourseForge Design',
+  reports: 'Reports · CourseForge Design', batch: 'Batch Course Restyle · CourseForge Design',
+  files: 'ADA file compliance · CourseForge Design',
+  extensions: 'Deadline extensions · CourseForge Design',
+  roster: 'Accommodation roster · CourseForge Design',
+  students: 'Students · CourseForge Design',
+  student: 'Student · CourseForge Design',
 };
 function route() {
   const r = parseRoute();
@@ -400,7 +400,7 @@ function route() {
   // The tab title is whatever the last screen wrote there, so leaving a
   // course for the list kept the course's name in the tab. Reset it first;
   // the hub and the areas write their own name over this once they paint.
-  document.title = TITLES[parts[0]] || 'CourseForge Studio';
+  document.title = TITLES[parts[0]] || 'CourseForge Design';
   let opened;
   if (parts[0] === 'schedule') opened = openSchedule();
   else if (parts[0] === 'batch') {
@@ -901,7 +901,7 @@ async function sendQueuedStop(J) {
     // once, and keep the request in case the run is restarted on a new one.
     if (!J.stopOldServer) {
       J.stopOldServer = true;
-      setStatus('Stop needs the updated Studio: close the small Studio window, '
+      setStatus('Stop needs the updated app: close the small CourseForge window, '
         + 'open it again, then reload this page', 'err');
     }
     return;

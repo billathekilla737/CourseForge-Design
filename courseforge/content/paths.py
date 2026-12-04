@@ -12,7 +12,7 @@
     backups/          the syllabus body before it was replaced
 
 Drafts, state, manifest and rubrics also copy to Canvas user files
-(courseforge-studio/state/build-<cid>.json) so another PC can pick them up.
+(courseforge-design/state/build-<cid>.json) so another PC can pick them up.
 backups/ and last_push.json stay on this computer. Nothing here is student data.
 """
 from __future__ import annotations

@@ -51,7 +51,7 @@ class FakeClient:
     def user_quota(self):
         return dict(self.quota)
 
-    def read_user_named(self, name, folder="courseforge-studio/state"):
+    def read_user_named(self, name, folder="courseforge-design/state"):
         return self.files.get((folder, name))
 
     def quota_headroom(self, need=0):
@@ -83,7 +83,7 @@ class StateSyncerTests(unittest.TestCase):
         a.roster.save([row])
         result = a.state_sync.hydrate(statesync.ROSTER_KEY)
         self.assertIn(result["did"], ("seeded", "sent", "push"))
-        self.assertIn(("courseforge-studio/state", "accommodations.json"), a.client.files)
+        self.assertIn(("courseforge-design/state", "accommodations.json"), a.client.files)
 
         picked = b.state_sync.hydrate(statesync.ROSTER_KEY)
         self.assertEqual(picked["did"], "picked_up")

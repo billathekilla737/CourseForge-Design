@@ -1,4 +1,4 @@
-/* CourseForge Studio - the record of actions.
+/* CourseForge Design - the record of actions.
 
    One screen per course, and the same screen for the account-level things that
    belong to no single course. It answers one question: what did this tool do,
@@ -30,7 +30,7 @@
     if (String(S.record.cid) !== cid) return;
     $('#headerActions').innerHTML = '';
     areaHead('Record of actions',
-      'What the Studio did in this course, written down as it happened. '
+      'What CourseForge did in this course, written down as it happened. '
       + 'Accommodations and grades name the student; everything else names the page or file.');
     areaTabs([], null, null);
 
@@ -142,7 +142,7 @@
         .catch(err => setStatus(firstLine(err.message), 'err'));
       if (want) { change(); return; }
       /* The shell's own dialog, not the browser's: it is the one the rest of
-         the Studio asks with, and it says what does and does not stop. */
+         CourseForge asks with, and it says what does and does not stop. */
       askConfirm({
         summary: 'Stop keeping this record in Canvas. It carries on being written on '
           + 'this PC. What stops is the copy that survives this PC being replaced.',
@@ -167,7 +167,7 @@
           }>${esc(studentLabel(p))}</option>`).join('')}
         </select>
       </label>
-      <label>Part of the Studio
+      <label>Part of CourseForge
         <select class="termSel" id="recArea">
           <option value="">all of it</option>
           ${areas.map(a => `<option value="${esc(a)}"${f.area === a ? ' selected' : ''}>${
@@ -204,7 +204,7 @@
          was showing where the empty state should have been. */
       host.replaceChildren(emptyState(d.entries
         ? 'Nothing in the record matches those filters.'
-        : 'Nothing has been recorded in this course yet. Every change the Studio '
+        : 'Nothing has been recorded in this course yet. Every change CourseForge '
           + 'pushes to Canvas is written here as it happens.'));
       return;
     }

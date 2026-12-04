@@ -1,11 +1,11 @@
-# CourseForge Studio: technical details
+# CourseForge Design: technical details
 
 The [README](../README.md) is the short version for instructors. This page
 keeps everything else: each area in full, the safety rules, what follows you
 to another PC, setup from git, the command line, configuration, updates and
 the repository layout.
 
-CourseForge Studio grew out of two tools by the same author: **canvas-grader** (the review UI
+CourseForge Design grew out of two tools by the same author: **canvas-grader** (the review UI
 and the safety model) and **CourseForge** (the ADA remediation toolkit, the
 PDF/UA engine, the content builder, the Assistant). Both are superseded by this
 repository. See [MIGRATION.md](MIGRATION.md) for what moved where.
@@ -59,7 +59,7 @@ signed in.
 | Follows you | How |
 |---|---|
 | Posted grades, applied quiz extras, deadline overrides, Inbox threads, pushed pages | Live Canvas |
-| Standing accommodations roster | Copied to **Files → courseforge-studio → state** |
+| Standing accommodations roster | Copied to **Files → courseforge-design → state** |
 | Instructor notes on a student | Same folder, `students-<id>.json` |
 | Assistant chats | Same folder, `assistant-<course>.json` (tags, not names). The transcript follows you; Claude's session id does not resume on another PC |
 | Unpublished Build drafts | Same folder, `build-<course>.json` |
@@ -89,8 +89,8 @@ signed in.
 ## Setup
 
 ```bash
-git clone https://github.com/billathekilla737/CourseForge-Studio-app
-cd CourseForge-Studio-app
+git clone https://github.com/billathekilla737/CourseForge-Design
+cd CourseForge-Design
 pip install -r requirements.lock
 pip install -e .
 ```
@@ -98,8 +98,8 @@ pip install -e .
 `requirements.lock` pins hashes for the libraries that parse student files. Re-check with `python -m pip_audit -r requirements.lock` when you bump them.
 
 Someone who does not use git can instead take
-[the latest zip](https://github.com/billathekilla737/CourseForge-Studio-app/archive/refs/heads/main.zip),
-unpack it anywhere, and run `CourseForge Studio.vbs`. Every update after that
+[the latest zip](https://github.com/billathekilla737/CourseForge-Design/archive/refs/heads/main.zip),
+unpack it anywhere, and run `CourseForge Design.vbs`. Every update after that
 is the button in the launcher window.
 
 Copy the example config (only `base_url` needs changing if you are not at MGCCC):
@@ -113,7 +113,7 @@ On Windows PowerShell: `Copy-Item config.example.json config.json`
 Your Canvas token does **not** go in that file. Start the app and it will show a
 **Connect to Canvas** button; paste the token there. It is checked against
 Canvas, then stored encrypted under your user profile
-(`%APPDATA%\CourseForge-Studio\canvas.token.enc`, readable only by your Windows
+(`%APPDATA%\CourseForge-Design\canvas.token.enc`, readable only by your Windows
 account on this machine). A token saved by the old canvas-grader or CourseForge
 tools is found and migrated the first time you save.
 
@@ -130,7 +130,7 @@ area with what each step should show.
 
 ## Running it
 
-**Windows, no terminal:** double-click **`CourseForge Studio.vbs`**. A small
+**Windows, no terminal:** double-click **`CourseForge Design.vbs`**. A small
 window says it is running, with a button that opens the app in your browser.
 Closing that window stops the server and any Claude work in flight.
 
@@ -217,7 +217,7 @@ carries on. The check never blocks startup and never raises.
 | Key | Default | What it does |
 |---|---|---|
 | `check_updates` | `true` | Whether the launcher looks at all |
-| `update_repo` | `billathekilla737/CourseForge-Studio-app` | Pinned. Any other value is refused |
+| `update_repo` | `billathekilla737/CourseForge-Design` | Pinned. Any other value is refused |
 | `update_branch` | `main` | Which branch counts as current |
 
 A colleague who was handed a folder needs none of this: the source is public,
@@ -226,7 +226,7 @@ so the button works with no GitHub account, no git, and no terminal.
 ### Publishing a new version
 
 The source is the public repository at
-[billathekilla737/CourseForge-Studio-app](https://github.com/billathekilla737/CourseForge-Studio-app).
+[billathekilla737/CourseForge-Design](https://github.com/billathekilla737/CourseForge-Design).
 That is what every install checks. Pushing `main` publishes:
 
 ```bash
@@ -243,7 +243,7 @@ keeps that true.
 ## Layout
 
 ```
-CourseForge Studio.vbs   double-click launcher (hidden console)
+CourseForge Design.vbs   double-click launcher (hidden console)
 run.cmd                  terminal launcher
 courseforge/             the app
   server.py              local HTTP API, background jobs, the confirm gate

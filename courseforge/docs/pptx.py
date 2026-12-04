@@ -21,7 +21,7 @@ Usage:
   python -m courseforge.docs.pptx apply  deck.pptx --workdir W --out fixed.pptx
   python -m courseforge.docs.pptx verify fixed.pptx [--original deck.pptx --workdir W]
 
-fixes.json (written by the agent or the Studio into workdir):
+fixes.json (written by the agent or CourseForge into workdir):
   {
     "alts":   { "<imageKey>": "concise description (<=110 chars)" | "" },   # "" = decorative
     "sources": { "<imageKey>": "model" | "human" },                           # who wrote it
@@ -29,7 +29,7 @@ fixes.json (written by the agent or the Studio into workdir):
     "table_headers": true
   }
 
-Library surface (what the Studio's gateway calls; nothing here prints):
+Library surface (what CourseForge's gateway calls; nothing here prints):
   scan_report(path, workdir) -> dict          the report, also written to report.json
   apply(path, fixes, out)    -> dict          counts of what was written
   verify(original, fixed, fixes, workdir=None) -> dict   {"ok", "checks", "remaining", ...}

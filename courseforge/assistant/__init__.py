@@ -1,1 +1,1 @@
-"""CourseForge Studio: assistant area."""
+"""CourseForge Design: assistant area."""

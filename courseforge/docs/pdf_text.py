@@ -54,7 +54,7 @@ USAGE
   overlap another placement, or run off the page. Underscore/dot leader runs are
   treated as the blank being filled, not as a collision.
 
-Library surface (what the Studio's gateway calls; nothing here prints):
+Library surface (what CourseForge's gateway calls; nothing here prints):
   scan_file(path, pattern) -> dict
   apply_map(path, mappings, out, set_author=None, set_title=None, update_toc=False,
             allow_signed=False, strip_signature=False) -> dict

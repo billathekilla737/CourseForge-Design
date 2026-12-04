@@ -1,35 +1,35 @@
 """
-gate.py - the permission gate for the CourseForge Studio Assistant.
+gate.py - the permission gate for the CourseForge Design Assistant.
 
 Claude Code runs this (through hook.py, wired in with --settings) as a
 PreToolUse hook before EVERY tool call in an Assistant session. It lets reads,
 searches, dumps, dry runs and local transforms proceed on their own, and it
-asks the person - through the Allow / Deny card in the Studio's browser page -
+asks the person - through the Allow / Deny card in CourseForge's browser page -
 before anything else.
 
 The gate is an ALLOW-LIST, not a deny-list. The first version keyed on write
 verbs and let anything that matched no pattern run; a two-step "write a script
 into the folder, then run it" walked straight past it, and so did an encoded
 command. A shell command runs unasked only when every piece of it is one of:
-  - a Studio verb, `python -m courseforge <area> <verb> ...`, WITHOUT --apply
+  - a CourseForge verb, `python -m courseforge <area> <verb> ...`, WITHOUT --apply
     (every writing verb is a dry run without it)
   - a read-only cmdlet or alias from a short list, with any literal URL on the
     connected Canvas host
   - a local file operation whose every path is inside the workspace folder and
-    is not a script, a Claude Code config file, or the Studio's own assistant\\
+    is not a script, a Claude Code config file, or CourseForge's own assistant\\
     folder
-Anything else - a Studio verb WITH --apply, an unknown command, a one-liner,
+Anything else - a CourseForge verb WITH --apply, an unknown command, a one-liner,
 python -c, a PowerShell script, an encoded command, a .NET call, a web request
 elsewhere, anything that touches grading data - is a question for the person.
 File writes get the same treatment: a script file or a config file written into
 the workspace is a question, because the next step could run or load it.
 
 Two halves:
-  classify()   the pure rules. The Studio imports them to label activity in the
+  classify()   the pure rules. CourseForge imports them to label activity in the
                transcript and the tests exercise them directly; nothing in here
                touches the network.
   main()       the hook process, which lives in hook.py: stdin JSON ->
-               classify -> allow, or ask the Studio over localhost HTTP and
+               classify -> allow, or ask CourseForge over localhost HTTP and
                relay the person's answer. gate.main() delegates to it.
 
 Fail closed, for real: any exception, no Studio to ask, an unreachable port, or
@@ -430,7 +430,7 @@ def _local_path_problem(path, cwd):
         pass
     for d in rel_parts[:-1]:
         if d in _CONTROL_DIRS:
-            return "the %s folder, which the Studio and Claude Code read on the next session" % d
+            return "the %s folder, which CourseForge and Claude Code read on the next session" % d
     return None
 
 
@@ -532,7 +532,7 @@ def _urls_problem(seg):
 
 
 def _course_of(args):
-    """The course id a Studio verb names (--course N), else the connected one."""
+    """The course id a CourseForge verb names (--course N), else the connected one."""
     m = _COURSE_ARG.search(" ".join(args))
     if m and m.group(1):
         return m.group(1)
@@ -540,7 +540,7 @@ def _course_of(args):
 
 
 def _studio_problem(args, seg):
-    """`python -m courseforge ARGS` judged by the Studio's own table. Returns
+    """`python -m courseforge ARGS` judged by CourseForge's own table. Returns
     (problem, kind[, what]) or (None, None)."""
     args = list(args)
     # an explicit config path is fine in front of the area
@@ -554,12 +554,12 @@ def _studio_problem(args, seg):
     if head in ("serve", "gui") or head.startswith("-"):
         return ("python -m courseforge %s starts a program, not a verb" % head, "run")
     if head not in STUDIO_VERBS:
-        return ("%s is not an area of CourseForge Studio" % head, "run")
+        return ("%s is not an area of CourseForge Design" % head, "run")
     verb = args[1].strip("\"'").lower() if len(args) > 1 else ""
     if verb in ("-h", "--help"):
         return (None, None)
     if verb not in STUDIO_VERBS[head]:
-        return ("%s %s is not a verb the Studio knows" % (head, verb or "(none)"), "run")
+        return ("%s %s is not a verb CourseForge knows" % (head, verb or "(none)"), "run")
     if head == "assistant":
         return ("a nested Assistant session", "run")
     rest = args[2:]
@@ -582,7 +582,7 @@ def _studio_problem(args, seg):
             skip_value = True
             continue
         if re.search(r"[$`%()]", a):
-            return ("a built-up argument to a Studio verb that the gate cannot read", "run")
+            return ("a built-up argument to a CourseForge verb that the gate cannot read", "run")
     # --apply inside --brief "never --apply this" is prose, not a live write.
     if _APPLY.search(re.sub(r"[\"']", "", _strip_prose_args(" ".join(rest)))):
         cid = _course_of(rest)
@@ -631,7 +631,7 @@ def _segment_problem(seg, cwd):
 
     # -- PowerShell, inline or a script file: the Studio's verbs are Python
     if low in ("powershell", "powershell.exe", "pwsh", "pwsh.exe") or low.endswith(".ps1"):
-        return ("a PowerShell script or inline command; the Studio's verbs are "
+        return ("a PowerShell script or inline command; CourseForge's verbs are "
                 "python -m courseforge ...", "run")
 
     # -- python: only the Studio's own command line, never a file or a one-liner
@@ -649,7 +649,7 @@ def _segment_problem(seg, cwd):
             return ("python -m %s (a module the gate cannot inspect)" % args[1], "run")
         if args[0].startswith("-"):
             return ("python %s (inline code or a flag the gate cannot inspect)" % args[0], "run")
-        return ("%s is a python file, not the Studio's command line" % os.path.basename(args[0]), "run")
+        return ("%s is a python file, not CourseForge's command line" % os.path.basename(args[0]), "run")
 
     if low in ("claude", "claude.exe", "claude.cmd"):
         if args and args[0] in ("--version", "-v"):
@@ -737,7 +737,7 @@ def _path_like(tokens):
 
 def classify(tool_name, tool_input, cwd):
     """Pure decision: allow, or ask the person. Never deny on its own - a
-    deny is always a person's choice (or the Studio being unreachable)."""
+    deny is always a person's choice (or CourseForge being unreachable)."""
     ti = tool_input if isinstance(tool_input, dict) else {}
     summary = summarize(tool_name, ti)
     what = _what_for(tool_name, ti)
@@ -748,7 +748,7 @@ def classify(tool_name, tool_input, cwd):
             if path:
                 if _is_student_data_target(path):
                     return _verdict("ask", "student-data", summary,
-                                    "grading data; grades are the Studio's own screens and "
+                                    "grading data; grades are CourseForge's own screens and "
                                     "never go through the Assistant", what)
                 prob = _read_path_problem(path, cwd)
                 if prob:
@@ -763,7 +763,7 @@ def classify(tool_name, tool_input, cwd):
         if url.lower().startswith("https://") and host and host == _canvas_host():
             if _is_student_data_target(url):
                 return _verdict("ask", "student-data", summary,
-                                "grading data; grades are the Studio's own screens and "
+                                "grading data; grades are CourseForge's own screens and "
                                 "never go through the Assistant", what)
             return _verdict("allow", "read", summary, "a page on the connected Canvas site", what)
         return _verdict("ask", "egress", summary,
@@ -775,7 +775,7 @@ def classify(tool_name, tool_input, cwd):
         path = str(ti.get("file_path") or ti.get("notebook_path") or "")
         if path and _is_student_data_target(path):
             return _verdict("ask", "student-data", "Change grading data: %s" % path,
-                            "grading data; grades are the Studio's own screens and never "
+                            "grading data; grades are CourseForge's own screens and never "
                             "go through the Assistant", what)
         prob = _local_path_problem(path, cwd) if path else "a file with no path"
         if prob is None:
@@ -820,7 +820,7 @@ def classify(tool_name, tool_input, cwd):
                             "course export asks Canvas to build an export file; no course "
                             "content changes", what)
         return _verdict("allow", "run", summary,
-                        "reads, dumps, transforms or a dry run from the Studio's verbs", what)
+                        "reads, dumps, transforms or a dry run from CourseForge's verbs", what)
 
     # Unknown tool (an MCP server, a future built-in): a person decides.
     return _verdict("ask", "unknown", "%s (%s)" % (tool_name, summary),
@@ -829,7 +829,7 @@ def classify(tool_name, tool_input, cwd):
 
 # ------------------------------------------------------------------ the hook
 
-DENY_TEXT = ("The person clicked Deny in CourseForge Studio. Do not retry it "
+DENY_TEXT = ("The person clicked Deny in CourseForge Design. Do not retry it "
              "or work around it; tell them what you were about to do and ask "
              "what they would like instead.")
 
@@ -850,7 +850,7 @@ def main():
             out = {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                           "permissionDecision": "deny",
                                           "permissionDecisionReason":
-                                          "CourseForge Studio's permission check failed (%s: %s); "
+                                          "CourseForge Design's permission check failed (%s: %s); "
                                           "nothing was run." % (type(e).__name__, e)}}
             sys.stdout.write(json.dumps(out))
             sys.stdout.flush()

@@ -52,10 +52,10 @@ Two places, and both matter.
 month, one JSON object a line. The account-wide audit chain (every course
 together) is at `data/audit/`. That folder is **not** the standing
 accommodation roster. The roster is `data/accommodations.json`, and a copy
-is kept in your Canvas user files under `courseforge-studio/state/` so a
+is kept in your Canvas user files under `courseforge-design/state/` so a
 second computer can pick it up.
 
-**In Canvas**, in your own user files under **Files → courseforge-studio →
+**In Canvas**, in your own user files under **Files → courseforge-design →
 record**. Not the course's files: a course copy, a term rollover and a sandbox
 cleanup all leave your user files alone, and nobody enrolled in the course can
 see them. Canvas stamps its copy with a modified date that nothing here

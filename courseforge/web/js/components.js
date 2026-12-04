@@ -1,4 +1,4 @@
-/* CourseForge Studio - shared components. Everything an area draws more than
+/* CourseForge Design - shared components. Everything an area draws more than
    once lives here so the five areas look like one tool: the area head and its
    sub-tabs, the five-step gateway, the alt-text grid, install cards, the empty
    state, the ledger, the stat strip, pills and a poller. Every component is
@@ -86,7 +86,7 @@
     if (t) t.textContent = title || '';
     if (h) h.textContent = hint || '';
     if (a) a.innerHTML = actionsHtml || '';
-    if (title) document.title = `${title} · CourseForge Studio`;
+    if (title) document.title = `${title} · CourseForge Design`;
   }
 
   /* An ARIA tablist. Arrow keys move focus between tabs; Enter or Space (the
@@ -191,7 +191,7 @@
     const html = !missing.length ? '' : `<div class="needCards">${missing.map(([name, t]) => `
       <div class="needCard" role="group" aria-labelledby="need-${esc(name)}">
         <b id="need-${esc(name)}">Install ${esc(t.label || name)}</b>
-        <span class="needWhat">to enable ${esc(t.enables || 'this part of the Studio')}.</span>
+        <span class="needWhat">to enable ${esc(t.enables || 'this part of CourseForge')}.</span>
         ${t.install ? `<code class="needHow">${esc(t.install)}</code>` : ''}
         ${t.detail ? `<span class="needDetail muted">${esc(clamp(t.detail, 140))}</span>` : ''}
         <span class="needActs">
@@ -211,7 +211,7 @@
           const info = ((S.health && S.health.tools) || {})[name] || {};
           const label = info.label || name;
           /* The shell's dialog rather than the browser's own: same look as
-             every other question the Studio asks, and it cannot be suppressed
+             every other question CourseForge asks, and it cannot be suppressed
              by a "stop asking" tick the way the browser's can. */
           askConfirm({
             summary: `Install ${label} on this computer now. It is fetched from the `
@@ -258,10 +258,10 @@
       host.replaceChildren(emptyState(opts.empty || 'Nothing has been written to Canvas from here yet.'));
       return;
     }
-    host.innerHTML = `<ol class="ledger" aria-label="Canvas writes from the Studio">${rows.map((r, i) => `
+    host.innerHTML = `<ol class="ledger" aria-label="Canvas writes from CourseForge">${rows.map((r, i) => `
       <li class="ledgerRow">
         <time class="ledgerWhen" datetime="${esc(r.at || '')}">${esc(fmtDate(r.at) || '')}</time>
-        ${pill(AREA_WORDS[r.area] || r.area || 'Studio', 'area-' + esc(r.area || ''))}
+        ${pill(AREA_WORDS[r.area] || r.area || 'CourseForge', 'area-' + esc(r.area || ''))}
         <span class="ledgerWhat">${esc(r.sentence || '')}${r.count != null && r.count !== '' ?
           ` <span class="muted">(${esc(r.count)})</span>` : ''}</span>
         <span class="ledgerActs">

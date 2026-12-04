@@ -245,10 +245,10 @@ class Manager:
         "local-change": "Claude wants to change a file outside the workspace folder",
         "local-script": "Claude wants to write a script or settings file",
         "egress": "Claude wants to contact a website other than Canvas",
-        "run": "Claude wants to run a command the Studio cannot vouch for",
+        "run": "Claude wants to run a command CourseForge cannot vouch for",
         "read": "Claude wants to read a file outside the workspace folder",
         "student-data": "Claude wants to touch grading data",
-        "unknown": "Claude wants to use a tool the Studio does not know",
+        "unknown": "Claude wants to use a tool CourseForge does not know",
     }
 
     def __init__(self, app, port: int | None = None):
@@ -454,7 +454,7 @@ class Manager:
                                f"are numbered Student-1 to Student-{len(names)}."
                                if len(names) else
                                "No roster has been read for this course yet, so "
-                               "any name in a message is one the Studio could "
+                               "any name in a message is one CourseForge could "
                                "not swap. Treat every name you see as sensitive.")}
         sess = S.Session(course, self.port, self.secret,
                          sink=lambda ev, cc=c: self._on_event(cc, ev),
@@ -572,7 +572,7 @@ class Manager:
         is a deny; the hook treats anything but "allow" as a deny too."""
         if not isinstance(body, dict) or body.get("secret") != self.secret:
             return {"decision": "deny",
-                    "reason": "Request did not come from this Studio's Claude session."}
+                    "reason": "Request did not come from this CourseForge's Claude session."}
         cid = str(body.get("course") or "")
         if not cid:
             cid = self._course_for_session(body.get("session_id"), body.get("cwd"))
@@ -599,7 +599,7 @@ class Manager:
         c.push(dict(view, kind_gate=view["kind"], kind="permission"))
         if not p.event.wait(wait):
             self._settle(p, "deny",
-                         "No answer in CourseForge Studio within %d minutes, so this was not run. "
+                         "No answer in CourseForge Design within %d minutes, so this was not run. "
                          "Ask the person whether to try it again." % max(1, int(wait // 60)),
                          via="timeout")
         return {"decision": p.decision or "deny", "reason": p.reason or gate.DENY_TEXT}
@@ -742,7 +742,7 @@ class PermissionListener:
     """A tiny HTTP server answering only POST /api/assistant/permission, for
     the console mode (no Studio server running) and for the tests. `handle`
     gets the parsed body and returns {"decision", "reason"}; the connection
-    stays open while it thinks, exactly as the Studio's route does."""
+    stays open while it thinks, exactly as CourseForge's route does."""
 
     def __init__(self, handle: Callable[[dict], dict], port: int = 0):
         outer = self

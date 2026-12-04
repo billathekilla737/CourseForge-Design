@@ -1,13 +1,13 @@
 # Studio state in Canvas user files
 
-CourseForge Studio keeps a replica of its standing state in **your** Canvas
-files, under **Files → courseforge-studio → state**. A second computer signed
+CourseForge Design keeps a replica of its standing state in **your** Canvas
+files, under **Files → courseforge-design → state**. A second computer signed
 in as you hydrates from that folder on startup and after you open the
 accommodations roster.
 
 This is separate from:
 
-- `courseforge-studio/record` — the tamper-evident audit chain (upload-only)
+- `courseforge-design/record` — the tamper-evident audit chain (upload-only)
 - `canvas-grader/` — grading handoff for one assignment
 
 ## What travels

@@ -1,4 +1,4 @@
-/* CourseForge Studio - the grader. Everything here moved from app.js unchanged
+/* CourseForge Design - the grader. Everything here moved from app.js unchanged
    apart from two breadcrumb links; the shell it relies on (S, api, the jobs and
    their dock, the confirm dialog, the router) lives in core.js. */
 'use strict';
@@ -720,7 +720,7 @@ function syncBanner(sync) {
   if (state === 'picked_up' || state === 'in_sync' || state === 'sent' || state === 'seeded') {
     const rev = sync.rev != null ? ` · rev ${esc(String(sync.rev))}` : '';
     return `<div class="sub" id="roSync">Synced through your Canvas files
-      (courseforge-studio/state/accommodations.json)${rev}</div>`;
+      (courseforge-design/state/accommodations.json)${rev}</div>`;
   }
   if (state === 'empty' || !state) {
     return `<div class="sub" id="roSync">Not in Canvas yet — saving the list
@@ -826,7 +826,7 @@ async function openRoster(afterwards) {
         <div class="callout">Entered once, applied anywhere. A Canvas user id is
           the same person in every course, so a college approval set here reaches
           all of them. The list itself is kept in your Canvas files
-          (Files → courseforge-studio → state) so another computer signed in
+          (Files → courseforge-design → state) so another computer signed in
           as you can pick it up.</div>
         ${syncBanner(saved.sync)}
 
@@ -2578,7 +2578,7 @@ async function openCourse(courseId, refresh) {
   $('#headerActions').innerHTML = '';
   $('#pickerTitle').textContent = courseTitle(S.course);
   $('#pickerTitle').title = S.course.name || '';
-  document.title = courseTitle(S.course) + ' · CourseForge Studio';
+  document.title = courseTitle(S.course) + ' · CourseForge Design';
   const sb = $('#storageBar'); if (sb) sb.innerHTML = '';
   $('#pickerHint').textContent = 'Loading assignments…';
   $('#btnRefresh').onclick = () => openCourse(courseId, true);
@@ -2750,7 +2750,7 @@ async function openAssignment(courseId, assignmentId, opts = {}) {
     || ((S.assignments || []).find(row => String(row.id) === String(assignmentId)) || {}).name
     || 'Assignment';
   await courseCrumbs(courseId, [{ label: assignmentName }], '#/c/' + courseId + '/grade');
-  document.title = assignmentName + ' · ' + courseTitle(S.course) + ' · CourseForge Studio';
+  document.title = assignmentName + ' · ' + courseTitle(S.course) + ' · CourseForge Design';
   renderHeaderActions();
   S.sel = 0;
   render();
@@ -3102,7 +3102,7 @@ async function openSetup(afterwards) {
             Canvas account settings</a></li>
           <li>Scroll to <b>Approved Integrations</b> and click
             <b>+ New Access Token</b></li>
-          <li>Purpose: anything, e.g. <code>courseforge-studio</code>. Leave the
+          <li>Purpose: anything, e.g. <code>courseforge-design</code>. Leave the
             expiry blank.</li>
           <li><b>Generate Token</b>, then copy it straight away — Canvas will not
             show it again</li>

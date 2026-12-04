@@ -542,7 +542,7 @@ class App:
     def health(self) -> dict:
         from . import tools as _tools
         out = {
-            "app": "CourseForge Studio",
+            "app": "CourseForge Design",
             "tools": _tools.detect(self.cfg),
             "areas": {k: v.get("ok", False) for k, v in self.area_status.items()},
             "area_errors": {k: v.get("error") for k, v in self.area_status.items() if not v.get("ok")},
@@ -4233,7 +4233,7 @@ def serve(cfg: Config) -> None:
         except (ValueError, OSError, AttributeError):
             pass    # not the main thread, or the platform lacks this signal
 
-    print(f"CourseForge Studio  ->  http://127.0.0.1:{cfg.port}")
+    print(f"CourseForge Design  ->  http://127.0.0.1:{cfg.port}")
     print(f"  Canvas : {cfg.base_url}")
     print(f"  Data   : {cfg.data}")
     print(f"  Model  : {cfg.model}   pseudonymize={cfg.pseudonymize}   "

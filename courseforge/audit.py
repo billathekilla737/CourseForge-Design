@@ -49,7 +49,7 @@ SCHEMA = 1
 DIR = "audit"
 CHAIN = "chain.json"
 UPLOADS = "uploaded.json"
-FOLDER = "courseforge-studio/record"
+FOLDER = "courseforge-design/record"
 GENESIS = "0" * 64
 
 _LOCK = threading.RLock()
@@ -373,14 +373,14 @@ def summary(root: Path) -> dict:
 
 
 # --------------------------------------------------------------- to Canvas
-README = """CourseForge Studio: record of actions
+README = """CourseForge Design: record of actions
 
-Each file in this folder is one month of what CourseForge Studio did in a
+Each file in this folder is one month of what CourseForge Design did in a
 Canvas course, written as it happened. One line per action, in JSON.
 
 Every line carries a `hash` of itself and the `prev` hash of the line before
 it, so the file is a chain: changing, removing or inserting a line breaks
-every hash after it. The Studio checks this with
+every hash after it. CourseForge checks this with
 
     python -m courseforge record --course <id> --verify
 

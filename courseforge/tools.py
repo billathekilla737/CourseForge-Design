@@ -102,7 +102,7 @@ def detect(cfg=None) -> dict:
         "ok": bool(vera and Path(vera).exists()), "path": vera or "",
         "version": "",
         "enables": "Prove PDF/UA-1 compliance (the census by rule)",
-        "install": "The Studio fetches and installs it for you: "
+        "install": "CourseForge fetches and installs it for you: "
                    "python -m courseforge tools --install --yes",
     }
 
@@ -183,7 +183,7 @@ WINGET = {
 # be automated, saying so beside its name is the right place for it.
 MANUAL_WHY: dict[str, str] = {}
 VERAPDF_STEPS = (
-    "veraPDF has no winget package, so the Studio fetches the project's own\n"
+    "veraPDF has no winget package, so CourseForge fetches the project's own\n"
     "installer, checks it against a known hash and runs it unattended into\n"
     "%LOCALAPPDATA%\\Programs\\veraPDF. It needs Java, which installs alongside.\n"
     "To do it by hand instead: https://verapdf.org/software/ , then set\n"
@@ -238,7 +238,7 @@ def install(cfg=None, yes: bool = False, say=print) -> int:
             say(row["steps"])
             continue
         if row["how"] == "download":
-            say(f"  the Studio fetches veraPDF {row['package']} and installs it "
+            say(f"  CourseForge fetches veraPDF {row['package']} and installs it "
                 f"to {row['into']}")
             if not yes:
                 say("  (re-run this with --yes to do it now)")

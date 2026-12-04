@@ -1,6 +1,6 @@
-# Grading in CourseForge Studio
+# Grading in CourseForge Design
 
-This is the grading area's manual, carried over from canvas-grader, the tool CourseForge Studio grew out of. Paths and commands below are updated for the Studio; the behaviour is unchanged.
+This is the grading area's manual, carried over from canvas-grader, the tool CourseForge Design grew out of. Paths and commands below are updated for the Studio; the behaviour is unchanged.
 
 A local grading assistant for Canvas LMS. It pulls an assignment's rubric and
 submissions onto your machine, drafts a rubric-aligned grade for each student
@@ -78,8 +78,8 @@ Three steps. The token is the only fiddly one, so it gets its own section.
 ### 1. Get the code and the one dependency
 
 ```bash
-git clone https://github.com/billathekilla737/CourseForge-Studio-app
-cd CourseForge-Studio-app
+git clone https://github.com/billathekilla737/CourseForge-Design
+cd CourseForge-Design
 pip install -e .[pdf]
 ```
 
@@ -121,10 +121,10 @@ hand, or on a machine with no browser.
 in your per-user settings folder:**
 
 ```
-Windows   %APPDATA%\CourseForge-Studio\canvas.token.enc  (encrypted; the old canvas-grader location is still read)
+Windows   %APPDATA%\CourseForge-Design\canvas.token.enc  (encrypted; the old canvas-grader location is still read)
            (C:\Users\<you>\AppData\Roaming\canvas-grader\canvas.token)
-macOS      ~/.config/courseforge-studio/canvas.token
-Linux      ~/.config/courseforge-studio/canvas.token
+macOS      ~/.config/courseforge-design/canvas.token
+Linux      ~/.config/courseforge-design/canvas.token
 ```
 
 That is where the setup screen saves it, and it is the right place for one
@@ -239,7 +239,7 @@ The two ways it can go wrong are told apart on purpose:
 
 ## Running it
 
-**Windows, no terminal:** double-click **`CourseForge Studio.vbs`**.
+**Windows, no terminal:** double-click **`CourseForge Design.vbs`**.
 
 A small window appears saying *Running*, with a button that opens the web UI in
 your browser. It also shows whether Canvas and Claude are reachable, so a broken
@@ -266,7 +266,7 @@ build step and a large binary to a repo whose users already have Python:
 
 ```bash
 pip install pyinstaller
-pyinstaller --noconsole --onefile --name "CourseForge Studio" ^
+pyinstaller --noconsole --onefile --name "CourseForge Design" ^
   --add-data "courseforge/web;courseforge/web" ^
   -c "from canvasgrader.launcher import main; main()"
 ```
@@ -412,7 +412,7 @@ rewrite back.
 
 The brief keeps itself current with no one's attention. Once a day the Studio
 fetches the skill's `SKILL.md` from its GitHub repository into your per-user
-folder (`%APPDATA%\CourseForge-Studio\humanizer\`), keeps it only if it is a
+folder (`%APPDATA%\CourseForge-Design\humanizer\`), keeps it only if it is a
 valid skill file whose version is not older than the one already kept, and the
 next grade reads it. No click, no restart. What it fetches is checked before it
 is trusted: one fixed address over TLS, no redirects off that host, a size

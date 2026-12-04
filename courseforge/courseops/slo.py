@@ -1,7 +1,7 @@
 """Student Learning Outcome alignment, as four steps a person walks through.
 
 `slo_framework.py` is the mechanical half and keeps its own command line. This
-module is the half the Studio talks to: it hands the framework tool real file
+module is the half CourseForge talks to: it hands the framework tool real file
 paths, inventories the Canvas course, asks Claude for the judgment in between,
 refuses to believe the answer until it validates, and pushes the report as an
 unpublished page behind the confirm gate.

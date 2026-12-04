@@ -394,7 +394,7 @@ Return ONLY this JSON object:
   "message": "<the announcement itself, plain sentences>"
 }
 
-The message is plain sentences, not HTML. The Studio wraps it in the school
+The message is plain sentences, not HTML. CourseForge wraps it in the school
 look for the preview and for Canvas."""]
     return "\n".join(lines)
 

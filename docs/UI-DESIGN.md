@@ -1,4 +1,4 @@
-# CourseForge Studio: web UI and navigation
+# CourseForge Design: web UI and navigation
 
 The design contract for the Studio's front end. Every area follows it, so the
 five areas read as one tool. The grader's shell (`courseforge/web/`) is the

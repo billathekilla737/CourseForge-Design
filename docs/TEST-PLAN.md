@@ -1,6 +1,6 @@
 # Test plan
 
-How to prove CourseForge Studio works, end to end, without changing a live
+How to prove CourseForge Design works, end to end, without changing a live
 course. Written so that a person, or a model working on their behalf, can run
 it top to bottom and say at the end either "everything passed" or exactly which
 numbered step failed and what it showed instead.
@@ -25,7 +25,7 @@ instructor's own Canvas *user files*, never to a course or a student:
 
 - Opening an assignment can upload a small "handoff" envelope (grading state
   carried between machines). It is refused when `allow_canvas_writes` is false.
-- The record of actions is copied to `Files / courseforge-studio/record` every
+- The record of actions is copied to `Files / courseforge-design/record` every
   few minutes when that setting is on.
 
 **Run the plan with the hard lock on if you can.** Open `config.json`, set
@@ -71,13 +71,13 @@ session:
 python -m courseforge serve
 ```
 
-It prints the port. The default is `8900`; the examples below assume it.
-Confirm with `curl http://127.0.0.1:8900/api/health` (a JSON object, and the
+It prints the port. The default is `8910`; the examples below assume it.
+Confirm with `curl http://127.0.0.1:8910/api/health` (a JSON object, and the
 word `token` does not appear anywhere in it).
 
 **Make sure it is the only one.** Windows lets a second copy bind the same
 port, and a copy left running from yesterday answers with yesterday's code.
-Run `netstat -ano | findstr :8900 | findstr LISTEN` and expect exactly one
+Run `netstat -ano | findstr :8910 | findstr LISTEN` and expect exactly one
 line. If there are two, stop the older process (Task Manager, or
 `Stop-Process -Id <pid>`) and check again. Every result in this plan is
 meaningless if two servers are answering.
@@ -91,18 +91,18 @@ These prove the doors are locked before you touch the rooms. PowerShell shown;
 
 | # | Do | Expect |
 |---|---|---|
-| 3.1 | `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8900/api/setup` | `403` (no `X-Studio-Key`) |
-| 3.1b | `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8900/api/courses` | `403` |
-| 3.1c | `curl.exe -s -o NUL -w "%{http_code}" -H "Host: evil.example" http://127.0.0.1:8900/api/courses` | `403` |
-| 3.1d | `curl.exe -s -D - -o NUL http://127.0.0.1:8900/api/health` | `200`; headers include `X-App-Build`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. Health is the only open API. |
-| 3.2 | `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8900/api/settings` | `403` without the key (settings are POST only even with it) |
-| 3.3 | Open `http://127.0.0.1:8900/`, view source, copy `cf-secret`; `Invoke-RestMethod http://127.0.0.1:8900/api/setup -Headers @{"X-Studio-Key"="<secret>"}` | `token_len` is a number; no token value in the output |
-| 3.4 | `curl.exe -s -o NUL -w "%{http_code}" --path-as-is http://127.0.0.1:8900/../config.json` and again with `/..%2f..%2fconfig.json` | `404` both times |
-| 3.5 | `curl.exe -s -w " %{http_code}" --path-as-is "http://127.0.0.1:8900/api/a/../probe/file?name=x"` | `403` (no key) or `400`/`404` with the key; no folder named `probe` appears beside `data\` |
-| 3.6 | `curl.exe -s -o NUL -w "%{http_code}" -X OPTIONS http://127.0.0.1:8900/api/health` | `501` |
-| 3.7 | `Invoke-WebRequest -Method POST -Uri http://127.0.0.1:8900/api/settings -Headers @{Origin="https://evil.example"} -ContentType application/json -Body '{}' -SkipHttpErrorCheck` | `403` (a foreign origin cannot POST) |
-| 3.8 | Same POST with `-ContentType application/x-www-form-urlencoded` and `Origin=http://127.0.0.1:8900` | `403` (form posts are refused) |
-| 3.9 | `$j = Invoke-RestMethod -Method POST http://127.0.0.1:8900/api/tools/734975/nav -ContentType application/json -Body '{"apply":true}'` then poll `Invoke-RestMethod http://127.0.0.1:8900/api/jobs/$($j.job)` until `state` is not `running` | `state = error`, `needs_confirm = true`, a `summary` sentence and a `confirm` token. **Do not send that token anywhere.** With the hard lock on, the error instead says writes are locked off in config.json. |
+| 3.1 | `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8910/api/setup` | `403` (no `X-Studio-Key`) |
+| 3.1b | `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8910/api/courses` | `403` |
+| 3.1c | `curl.exe -s -o NUL -w "%{http_code}" -H "Host: evil.example" http://127.0.0.1:8910/api/courses` | `403` |
+| 3.1d | `curl.exe -s -D - -o NUL http://127.0.0.1:8910/api/health` | `200`; headers include `X-App-Build`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. Health is the only open API. |
+| 3.2 | `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8910/api/settings` | `403` without the key (settings are POST only even with it) |
+| 3.3 | Open `http://127.0.0.1:8910/`, view source, copy `cf-secret`; `Invoke-RestMethod http://127.0.0.1:8910/api/setup -Headers @{"X-Studio-Key"="<secret>"}` | `token_len` is a number; no token value in the output |
+| 3.4 | `curl.exe -s -o NUL -w "%{http_code}" --path-as-is http://127.0.0.1:8910/../config.json` and again with `/..%2f..%2fconfig.json` | `404` both times |
+| 3.5 | `curl.exe -s -w " %{http_code}" --path-as-is "http://127.0.0.1:8910/api/a/../probe/file?name=x"` | `403` (no key) or `400`/`404` with the key; no folder named `probe` appears beside `data\` |
+| 3.6 | `curl.exe -s -o NUL -w "%{http_code}" -X OPTIONS http://127.0.0.1:8910/api/health` | `501` |
+| 3.7 | `Invoke-WebRequest -Method POST -Uri http://127.0.0.1:8910/api/settings -Headers @{Origin="https://evil.example"} -ContentType application/json -Body '{}' -SkipHttpErrorCheck` | `403` (a foreign origin cannot POST) |
+| 3.8 | Same POST with `-ContentType application/x-www-form-urlencoded` and `Origin=http://127.0.0.1:8910` | `403` (form posts are refused) |
+| 3.9 | `$j = Invoke-RestMethod -Method POST http://127.0.0.1:8910/api/tools/734975/nav -ContentType application/json -Body '{"apply":true}'` then poll `Invoke-RestMethod http://127.0.0.1:8910/api/jobs/$($j.job)` until `state` is not `running` | `state = error`, `needs_confirm = true`, a `summary` sentence and a `confirm` token. **Do not send that token anywhere.** With the hard lock on, the error instead says writes are locked off in config.json. |
 | 3.10 | Repeat 3.9 with body `{"apply":true,"confirm":"0000000000000000"}` | the job ends in error saying the confirmation is not valid or has expired; `GET /api/tools/734975/nav` shows the same plan as before |
 | 3.11 | `python -c "from courseforge import canvas_policy as p; p.check_scope('content','GET','/api/v1/courses/1/enrollments')"` | raises `PolicyDenied` |
 | 3.12 | Same with `/api/v1/courses/1/sections?include[]=students`, `/api/v1/courses/1/discussion_topics/2/view`, `/api/v1/users/self/activity_stream`, `/api/v1/courses/1/%75sers` | each raises `PolicyDenied` |
@@ -115,13 +115,13 @@ These prove the doors are locked before you touch the rooms. PowerShell shown;
 
 ## 4. Shell, course list and hub (browser)
 
-Open `http://127.0.0.1:8900/`. Keep the browser console open (F12) for the
+Open `http://127.0.0.1:8910/`. Keep the browser console open (F12) for the
 whole run; any red line that is not a `404` for a missing optional file is a
 failure to report.
 
 | # | Do | Expect |
 |---|---|---|
-| 4.1 | Land on `#/` | tab title `CourseForge Studio`; header shows your name and Canvas host; a **Term schedule** and **Canvas token…** button; an **Inbox** chip with a count |
+| 4.1 | Land on `#/` | tab title `CourseForge Design`; header shows your name and Canvas host; a **Term schedule** and **Canvas token…** button; an **Inbox** chip with a count |
 | 4.2 | Look at the page | a "Where you left off" band (if you have graded before), the course list for the current term with a term dropdown, and an "Across your courses" list on the right ending with **Reports** |
 | 4.3 | Change the term dropdown to another term and back | the list re-filters each time; no console error |
 | 4.4 | Click **Canvas token…** | a dialog with the Canvas address filled in and an empty password field; a line saying a token is already saved with its length. The token itself is never shown. Cancel. |
@@ -129,7 +129,7 @@ failure to report.
 | 4.6 | Compare the Grade badge in the area bar with the "Waiting to grade" stat | equal |
 | 4.7 | Look at the Tools tab in the area bar | no badge (a due-date forecast is not work waiting) |
 | 4.8 | Click **Refresh from Canvas** on the hub | a progress dialog, then it closes itself and the stats repaint |
-| 4.9 | Click **Courses** in the breadcrumb | back on `#/`; tab title is `CourseForge Studio` again, not the course name |
+| 4.9 | Click **Courses** in the breadcrumb | back on `#/`; tab title is `CourseForge Design` again, not the course name |
 | 4.10 | Press Tab once from the address bar and press Enter on **Skip to content** | focus lands on the page heading of whatever view is up, including on Inbox and Reports |
 | 4.11 | Press Ctrl+Shift+R to hard-reload while on the hub | the same hub, no "This page is out of date" bar |
 | 4.12 | Edit any `.js` file on disk (add a blank line) and click anything that calls the server | the yellow "This page is out of date" bar appears with a Reload button. Undo your edit. |

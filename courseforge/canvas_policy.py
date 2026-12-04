@@ -79,7 +79,7 @@ class PolicyDenied(PermissionError):
 
 def _refuse(method: str, path: str, why: str) -> None:
     raise PolicyDenied(
-        f"Refused: {method} {path} {why}, and this part of CourseForge Studio works "
+        f"Refused: {method} {path} {why}, and this part of CourseForge Design works "
         "on course content only. Grading has its own, pseudonymised path.")
 
 

@@ -151,7 +151,7 @@ def tools_install(req):
     asked = [str(t) for t in (body.get("tools") or []) if str(t)]
     unknown = [t for t in asked if t not in INSTALL_ROW]
     if unknown:
-        raise HTTPError(400, "The Studio does not install " + ", ".join(unknown) + ".")
+        raise HTTPError(400, "CourseForge does not install " + ", ".join(unknown) + ".")
     only = sorted({INSTALL_ROW[t] for t in asked}) or None
 
     def job(log):
