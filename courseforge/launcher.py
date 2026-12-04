@@ -1,8 +1,9 @@
 """Tiny desktop launcher for CourseForge Design.
 
-Double-click, get a small window that says the server is running and offers a
-button to open it. Close the window and everything stops: the HTTP server, its
-worker threads, and any Claude subprocesses still grading.
+Double-click, get a small window that installs a newer version if there is
+one, says the server is running and offers a button to open it. Close the
+window and everything stops: the HTTP server, its worker threads, and any
+Claude calls still running.
 
 Run with pythonw.exe (or the bundled .vbs) so no console appears.
 """
@@ -32,6 +33,12 @@ WARN = "#d9a441"
 BAD = "#e08078"
 NEW = "#6f9fd8"        # "there is a newer version", which is news, not a fault
 
+# How long the launch waits for GitHub to say whether there is a newer version.
+# Past this it starts as it is: a slow network is no reason to keep someone out.
+# An install that has already begun is waited for, since stopping it halfway
+# would leave the folder half old and half new.
+AUTO_UPDATE_CHECK_S = 15
+
 
 def port_in_use(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -40,13 +47,22 @@ def port_in_use(port: int) -> bool:
 
 
 class Launcher:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, just_updated: str = ""):
         self.cfg = cfg
         self.server = None
         self.thread: threading.Thread | None = None
         self.events: queue.Queue = queue.Queue()
         self.quitting = False
         self.update_status = update.Status()
+        # Set when this process was started by an automatic update. It skips
+        # the automatic install for this one run, so an update that somehow
+        # does not stick can never turn into a restart loop.
+        self.just_updated = just_updated
+        self._launched = False
+        self._update_checked = False
+        self._applying = False
+        self._update_lock = threading.Lock()
+        self._update_cancel = threading.Event()
 
         self.root = tk.Tk()
         self.root.title("CourseForge Design")
@@ -61,8 +77,8 @@ class Launcher:
         self.f_btn = tkfont.Font(family="Segoe UI", size=10, weight="bold")
 
         self._build()
-        # The server starts first; the first-run offer, if any, opens beside it.
-        # It is an offer, not a gate: nothing waits on the answer.
+        # A newer version, if there is one, is installed before the server
+        # starts. Then the server, and the first-run offer, if any, beside it.
         self.root.after(40, self._first_run)
         self.root.after(120, self._drain)
 
@@ -145,6 +161,79 @@ class Launcher:
 
     # ----------------------------------------------------------- first run
     def _first_run(self) -> None:
+        """Take a newer version if there is one, then launch."""
+        if not self._auto_update_wanted():
+            self._launch()
+            return
+        self._set_state(WARN, "Checking for updates…")
+        self._update_checked = True
+        threading.Thread(target=self._auto_update, daemon=True,
+                         name="auto-update").start()
+        self.root.after(AUTO_UPDATE_CHECK_S * 1000, self._auto_update_overdue)
+
+    def _auto_update_wanted(self) -> bool:
+        return (bool(getattr(self.cfg, "check_updates", True))
+                and bool(getattr(self.cfg, "auto_update", True))
+                and not self.just_updated)
+
+    # ------------------------------------------------------- auto-update
+    # Before the server, because that is the one moment nothing is serving and
+    # nothing is open: no half-written draft, no browser tab on the old front
+    # end. Designers then report problems from the current version without
+    # having to notice a button, which is the point of doing it at all.
+    def _auto_update(self) -> None:
+        """Worker thread: check, and install if there is something to install."""
+        try:
+            status = update.check(self.cfg)
+        except Exception as exc:  # noqa: BLE001
+            status = update.Status(error=str(exc)[:160])
+        self.events.put(("update", "", status))
+        if not (status.available and status.can_apply and not status.error):
+            self.events.put(("auto", "launch", None))
+            return
+        with self._update_lock:
+            if self._update_cancel.is_set():
+                return                  # too late: the app already started
+            self._applying = True
+        try:
+            out = update.apply(self.cfg, status,
+                               log=lambda line, *_a, **_k: self.events.put(
+                                   ("auto", "say", str(line))))
+        except Exception as exc:  # noqa: BLE001
+            out = {"ok": False, "restart": False,
+                   "message": f"{type(exc).__name__}: {exc}"}
+        self.events.put(("auto", "done", out))
+
+    def _auto_update_overdue(self) -> None:
+        """GitHub has not answered in time: start as this copy is."""
+        with self._update_lock:
+            if self._applying:
+                return          # an install under way is waited for
+            self._update_cancel.set()
+        self._launch()
+
+    def _on_auto(self, what: str, payload) -> None:
+        if what == "launch":
+            self._launch()
+        elif what == "say":
+            self._set_state(WARN, f"Updating: {payload}"[:60])
+        elif what == "done":
+            self._applying = False
+            if payload.get("ok") and payload.get("restart"):
+                self._set_state(WARN, "Updated. Restarting…")
+                rev = self.update_status.latest or "yes"
+                self.root.after(400, lambda: self.restart(just_updated=rev))
+                return
+            if not payload.get("ok"):
+                # The Update button stays, so it can be tried again by hand.
+                self.version_lbl.config(
+                    text=f"version {__version__} \u00b7 the automatic update "
+                         f"did not install", fg=BAD)
+                self.claude_lbl.config(text=str(payload.get("message", ""))[:240],
+                                       fg=MUTED)
+            self._launch()
+
+    def _launch(self) -> None:
         """Start the server, then offer the optional tools beside it.
 
         The offer used to come first and hold the launcher until it was
@@ -158,6 +247,9 @@ class Launcher:
         that can be answered whenever. /api/health detects the tools live, so
         an answer that comes after the server starts loses nothing.
         """
+        if self._launched:
+            return
+        self._launched = True
         self._set_state(WARN, "Starting…")
         try:
             self._start_server()
@@ -228,7 +320,7 @@ class Launcher:
         self._set_state(OK, "Running")
         self.open_btn.config(state="normal")
         threading.Thread(target=self._checks, daemon=True).start()
-        if getattr(self.cfg, "check_updates", True):
+        if getattr(self.cfg, "check_updates", True) and not self._update_checked:
             threading.Thread(target=self._check_update, daemon=True).start()
 
     def _checks(self) -> None:
@@ -250,7 +342,7 @@ class Launcher:
             self.events.put(("claude", OK, f"Claude   logged in · model {self.cfg.model}"))
         else:
             self.events.put(("claude", BAD,
-                             "Claude   not logged in — auto-grading is off.\n"
+                             "Claude   not logged in — the AI features are off.\n"
                              "Run  claude  then  /login  in a terminal, then reopen this."))
 
     def _check_update(self) -> None:
@@ -263,13 +355,19 @@ class Launcher:
 
     def _show_update_badge(self, status) -> None:
         self.update_status = status
+        # The revision is shown in every case, failures included: it is what
+        # says which build someone is on when they report a problem.
+        rev = f" ({status.current})" if status.current else ""
         if status.error:
-            # Offline, or the source is private and this copy cannot see it.
-            # Not worth a badge; the version line carries it quietly.
-            self.version_lbl.config(text=f"version {__version__} \u00b7 "
+            # Offline, or GitHub could not be reached. Not worth a badge; the
+            # version line carries it quietly.
+            self.version_lbl.config(text=f"version {__version__}{rev} \u00b7 "
                                         f"update check failed", fg=MUTED)
             return
-        rev = f" ({status.current})" if status.current else ""
+        if self.just_updated and not status.available:
+            self.version_lbl.config(
+                text=f"version {__version__}{rev} \u00b7 updated just now", fg=OK)
+            return
         if status.available:
             self.update_btn.pack(side="left", padx=(10, 0))
             self.version_lbl.config(
@@ -285,6 +383,9 @@ class Launcher:
                 which, colour, text = self.events.get_nowait()
                 if which == "update":
                     self._show_update_badge(text)
+                    continue
+                if which == "auto":
+                    self._on_auto(colour, text)
                     continue
                 if which == "setup":
                     try:
@@ -393,7 +494,7 @@ class Launcher:
 
         go.config(command=start)
 
-    def restart(self) -> None:
+    def restart(self, just_updated: str = "") -> None:
         """Start a fresh copy of the launcher, then close this one.
 
         The new files are already on disk; this process is still running the
@@ -407,8 +508,10 @@ class Launcher:
             quiet = Path(exe).with_name("pythonw.exe")
             if quiet.exists():
                 exe = str(quiet)
-            subprocess.Popen([exe, "-m", "courseforge.launcher"],
-                             cwd=str(update.install_dir()), close_fds=True)
+            args = [exe, "-m", "courseforge.launcher"]
+            if just_updated:
+                args += ["--just-updated", just_updated]
+            subprocess.Popen(args, cwd=str(update.install_dir()), close_fds=True)
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(
                 "CourseForge Design",
@@ -419,6 +522,12 @@ class Launcher:
 
     def on_close(self) -> None:
         if self.quitting:
+            return
+        if self._applying and not messagebox.askokcancel(
+            "Update in progress",
+            "A new version is being installed. Quitting now can leave it half "
+            "installed.\n\nQuit anyway?",
+        ):
             return
         killed = 0
         try:
@@ -459,13 +568,18 @@ class Launcher:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    just_updated = ""
+    if "--just-updated" in argv:
+        at = argv.index("--just-updated")
+        just_updated = argv[at + 1] if at + 1 < len(argv) else "yes"
     try:
         cfg = Config.load()
     except Exception as exc:  # noqa: BLE001
         root = tk.Tk(); root.withdraw()
         messagebox.showerror("CourseForge Design", f"Could not load configuration:\n\n{exc}")
         return 1
-    Launcher(cfg).run()
+    Launcher(cfg, just_updated=just_updated).run()
     return 0
 
 

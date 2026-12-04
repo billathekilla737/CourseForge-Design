@@ -27,8 +27,12 @@ What that has to survive:
     so `config.json`, `data/` and the token are not in it and cannot be
     clobbered by copying it over the top.
 
-What it deliberately does not do: update itself without being asked, restart
-without being asked, or delete anything. Files that disappear upstream are left
+What it deliberately does not do: delete anything, or touch a checkout with
+uncommitted work in it. The launcher installs a newer version by itself at
+startup, before its server is running, and restarts into it (auto_update in
+config.json turns that off and leaves only the Update button). Nothing here
+does that on its own initiative: check() only looks, and apply() only runs
+when the launcher calls it. Files that disappear upstream are left
 behind rather than removed -- a stale module costs a few kilobytes, and a
 delete that goes wrong costs the install.
 """
@@ -241,10 +245,17 @@ def check(cfg, root: Path | None = None) -> Status:
         with _get(f"{API}/repos/{repo}/commits/{branch}", _token(cfg)) as resp:
             head = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        status.error = (
-            f"GitHub said {exc.code}. The repository {repo} is private or does "
-            f"not exist, so this copy cannot see updates."
-            if exc.code in (401, 403, 404) else f"GitHub said {exc.code}.")
+        if exc.code in (403, 429) and _rate_limited(exc):
+            # Unsigned checks are limited per network address, and a campus
+            # can share one. Nothing is wrong; the next launch asks again.
+            status.error = ("GitHub's limit on update checks from this network "
+                            "was reached. The next launch will check again.")
+        elif exc.code in (401, 403, 404):
+            status.error = (f"GitHub said {exc.code}. The repository {repo} is "
+                            f"private or does not exist, so this copy cannot "
+                            f"see updates.")
+        else:
+            status.error = f"GitHub said {exc.code}."
         return status
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         status.error = f"Could not reach GitHub: {exc}"
@@ -279,6 +290,11 @@ def check(cfg, root: Path | None = None) -> Status:
     if status.available:
         status.notes = _notes(repo, status.current, status.latest, _token(cfg))
     return status
+
+
+def _rate_limited(exc: urllib.error.HTTPError) -> bool:
+    headers = getattr(exc, "headers", None) or {}
+    return str(headers.get("x-ratelimit-remaining", "")).strip() == "0"         or exc.code == 429
 
 
 def _guard_local_edits(status: Status, root: Path) -> bool:

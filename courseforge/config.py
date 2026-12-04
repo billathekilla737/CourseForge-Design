@@ -119,6 +119,10 @@ class Config:
     # all. The updater refuses any update_repo other than the public app
     # source. A GitHub token is never stored here; the public source needs none.
     check_updates: bool = True
+    # Install a newer version by itself at launch, before the server starts,
+    # then restart into it. Off: the launcher only shows the Update button.
+    # A checkout with uncommitted changes is never updated either way.
+    auto_update: bool = True
     update_repo: str = "billathekilla737/CourseForge-Design"
     update_branch: str = "main"
     update_token: str = ""

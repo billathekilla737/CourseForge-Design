@@ -178,15 +178,34 @@ A verb that writes to Canvas does nothing without `--apply`, and prints the plan
 
 ## Updating
 
-The launcher window checks once, in the background, each time it starts. If
-there is a newer version it shows an **Update** button beside the title; if
-there is not, the version line just says *up to date*. Nothing downloads, and
-nothing changes, until that button is pressed.
+Updates install themselves. Each time the launcher window opens it asks GitHub
+for the head of `main` before it starts the server. If there is a newer
+version it says *Updating*, writes the new files into the install folder and
+restarts itself into them, usually within a few seconds. Then it starts as
+normal. It does this before the server runs because that is the one moment
+nothing is open: no draft half-written and no browser tab on the old front end.
 
-Pressing it shows what changed since your copy, and **Update now** fetches the
-new version and writes it into the install folder. Then **Restart now** starts
-a fresh copy, because the running one is still using the code it loaded at
-startup.
+The version line always shows the build, for example
+`version 2.0.0a1 (56c6def) · up to date`. The seven characters in brackets are
+the commit. When someone reports a problem, that line says exactly what they
+are running. Right after an automatic update it says *updated just now*.
+
+It never holds the launch:
+
+* If GitHub has not answered within 15 seconds, the app starts as it is and
+  tries again next launch. An install that has already started is waited for,
+  so the folder is never left half old and half new.
+* Offline, rate-limited, or any other failure: the app starts as it is and the
+  version line says *update check failed*.
+* If the install itself fails, the app starts the copy it has, the version line
+  says *the automatic update did not install*, and the **Update** button stays
+  so it can be tried again by hand.
+* A restarted copy never updates again in the same launch, so a bad update
+  cannot turn into a restart loop.
+
+With `auto_update` off, the launcher only checks and shows the **Update**
+button. Pressing it shows what changed since your copy, **Update now** fetches
+it, and **Restart now** starts the new copy.
 
 What an update never touches:
 
@@ -198,25 +217,22 @@ What an update never touches:
 It also refuses to run at all on a checkout with uncommitted changes, and says
 which files are in the way. Use `git pull` there instead.
 
-If the update source is unreachable — no network, or the repository is private
-and this copy has no credential — the window says so on the version line and
-carries on. The check never blocks startup and never raises.
-
-**The repository is private today.** Until it is made public, the Update
-button needs a GitHub token with read access in the `GITHUB_TOKEN` environment
-variable on each designer's PC.
+The repository is public, so checks need no GitHub account or token. GitHub
+allows 60 unsigned checks an hour from one network address. Each launch uses
+one or two, so a campus sharing one address has plenty, and hitting the limit
+only means that launch starts without updating.
 
 ### Settings
 
 | Key | Default | What it does |
 |---|---|---|
 | `check_updates` | `true` | Whether the launcher looks at all |
+| `auto_update` | `true` | Install a newer version at launch. `false` leaves only the **Update** button. Set it on a machine you develop on if you would rather `git pull` yourself |
 | `update_repo` | `billathekilla737/CourseForge-Design` | Pinned. Any other value is refused |
 | `update_branch` | `main` | Which branch counts as current |
 
-Once the repository is public, a colleague who was handed a folder needs none
-of this: the button works with no GitHub account, no git, and no terminal.
-Studio's repository is refused as an update source, so a Design install never
+A colleague who was handed a folder needs no GitHub account, no git and no
+terminal for any of this. Studio's repository is refused as an update source, so a Design install never
 turns into Studio.
 
 ### Publishing a new version
@@ -231,6 +247,12 @@ git push origin main
 
 Nothing else is needed -- no tags, no release notes, no uploaded files: the
 button reads the commit subjects between the user's version and the branch head.
+
+Every push to `main` reaches every designer the next time they open the
+launcher, so push only what works. Keep unfinished work on another branch until
+it is ready. The updater copies files and does not run pip, so if a change adds
+a package to `requirements.lock`, tell designers to re-run the install line
+from the README once.
 
 The repository must never carry student data or a token, and neither must
 its history. `config.json`, `data/` and every token are gitignored, which is what

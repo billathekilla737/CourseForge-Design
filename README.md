@@ -39,9 +39,6 @@ stays, what's coming next, and how to test this build.
 - [Python 3.10 or newer](https://www.python.org/downloads/). When installing, check **Add Python to PATH**.
 - [Claude Code](https://claude.com/claude-code), installed and signed in
 - A Canvas access token (the app shows you how to get one)
-- Access to this repository on GitHub. It is private, so the download link and
-  the in-app **Update** button need a GitHub token in the `GITHUB_TOKEN`
-  environment variable, or the repository made public.
 
 ## Install (one time)
 
@@ -63,8 +60,12 @@ stays, what's coming next, and how to test this build.
 Closing the small window shuts the app down. Design runs on port 8910, so it can
 sit beside CourseForge Studio (port 8900) on the same computer.
 
-**Updates:** when a new version is out, an **Update** button appears in that
-small window. Design only ever updates from this repository, never from Studio.
+**Updates:** automatic. Each time the small window opens it checks this
+repository, and if there is a newer version it installs it and restarts itself
+before anything else starts. The version line shows which build you are on
+(for example `version 2.0.0a1 (56c6def) · up to date`). Quote it when you
+report a problem. Design only ever updates from this repository, never from
+Studio.
 
 **Something not working?** Open the black window again (Install, step 3) and run
 `python -m courseforge doctor`. It checks your Canvas token, your Claude login
