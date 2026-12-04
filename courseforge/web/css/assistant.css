@@ -1,0 +1,162 @@
+/* CourseForge Studio - Assistant area. Two columns: the conversation and a
+   rail. Zone colour (--ai) appears on the Send button; the tab underline and
+   the area head rule come from body[data-area="assistant"] in style.css. */
+
+.asst{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
+@media (max-width:960px){.asst{grid-template-columns:minmax(0,1fr)}}
+
+.asstMain{display:flex;flex-direction:column;min-width:0}
+.asstChips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+.asstChips .lbl{font-size:11.5px;color:var(--muted);margin-right:2px}
+.asstChips .chip{cursor:pointer;background:var(--panel)}
+.asstChips .chip:hover:not(:disabled){border-color:var(--ai);color:var(--ai)}
+.asstChips .chip:disabled{opacity:.5;cursor:default}
+
+.asstLog{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  padding:14px 16px;min-height:320px;max-height:calc(100vh - 360px);overflow-y:auto;
+  display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){.asstLog{scroll-behavior:auto}}
+.asstEmpty{color:var(--muted);font-size:13px;line-height:1.6;max-width:560px}
+.asstHistory{white-space:pre-wrap;font-size:12px;color:var(--muted);opacity:.85;
+  border-left:2px solid var(--line);padding-left:10px}
+.asstHistory .hdr{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+
+.asstMsg{white-space:pre-wrap;line-height:1.55;font-size:13.5px;overflow-wrap:anywhere}
+.asstMsg.you{align-self:flex-end;max-width:85%;background:var(--ai-soft);color:var(--ink);
+  border:1px solid var(--ai);border-radius:12px 12px 3px 12px;padding:8px 12px}
+.asstMsg.claude{max-width:92%;padding:2px 0}
+.asstMsg.claude.live::after{content:"";display:inline-block;width:7px;height:14px;
+  margin-left:3px;vertical-align:-2px;background:var(--ai);opacity:.6;
+  animation:asstBlink 1s steps(1) infinite}
+@keyframes asstBlink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.asstMsg.claude.live::after{animation:none}}
+
+/* tool rows: collapsed by default, consecutive tools grouped */
+.asstTools{border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:12px}
+.asstTools > summary{cursor:pointer;padding:5px 10px;color:var(--muted);list-style:none;
+  display:flex;gap:8px;align-items:center}
+.asstTools > summary::-webkit-details-marker{display:none}
+.asstTools > summary::before{content:"\25B8";font-size:10px;transition:transform .12s}
+.asstTools[open] > summary::before{transform:rotate(90deg)}
+.asstTools > summary:focus-visible{outline:2px solid var(--ai);outline-offset:1px;border-radius:6px}
+.asstTools .count{font-weight:600;color:var(--ink)}
+.asstTool{padding:4px 10px 4px 26px;border-top:1px solid var(--line);display:grid;
+  grid-template-columns:auto 1fr;gap:4px 10px;align-items:baseline}
+.asstTool .name{font:600 11px var(--mono);color:var(--muted);white-space:nowrap}
+.asstTool .sum{color:var(--ink)}
+.asstTool .det{grid-column:2;font:11px var(--mono);color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.asstTool .err{grid-column:2;font:11px var(--mono);color:var(--danger);white-space:pre-wrap}
+.asstTool .pill{margin-left:4px}
+.asstTool.asking .sum::after{content:" (asking you)";color:var(--warn)}
+
+.asstNotice{font-size:12.5px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn);
+  border-radius:7px;padding:7px 11px}
+.asstNotice.err{color:var(--danger);background:var(--danger-soft);border-color:var(--danger)}
+.asstDecision{font-size:12px;color:var(--muted);padding:2px 0}
+.asstDecision b{color:var(--ink)}
+.asstDecision.deny b{color:var(--danger)}
+.asstDecision.allow b{color:var(--accent)}
+
+/* the Allow / Deny card */
+.asstPerm{border:1px solid var(--danger);border-left:5px solid var(--danger);border-radius:var(--radius);
+  background:var(--panel);padding:12px 14px;display:flex;flex-direction:column;gap:6px;
+  box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.asstPerm h3{margin:0;font-size:15px;color:var(--ink)}
+.asstPerm .what{font-size:13.5px}
+.asstPerm .what b{font-weight:700}
+.asstPerm .says,.asstPerm .why{font-size:12px;color:var(--muted)}
+.asstPerm .cmd{font:12px/1.5 var(--mono);background:var(--bg);border:1px solid var(--line);border-radius:6px;
+  padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;margin:0}
+.asstPerm .row{display:flex;gap:10px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.asstPerm .row .btn{padding:9px 18px;font-size:13.5px}
+.asstPerm .row .btn.danger{background:var(--danger);color:#fff;font-weight:600}
+.asstPerm .countdown{font-size:12px;color:var(--muted);margin-left:auto}
+.asstPerm .countdown b{font:600 12px var(--mono);color:var(--ink)}
+.asstPerm .countdown.soon b{color:var(--danger)}
+
+/* composer */
+.asstCompose{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:10px;align-items:stretch}
+.asstCompose textarea{min-height:72px;max-height:220px;resize:vertical;font:13.5px/1.5 var(--sans);margin:0}
+.asstCompose textarea:focus-visible{outline:2px solid var(--ai);outline-offset:1px}
+.asstCompose .col{display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:150px}
+.asstModes{display:flex;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel);
+  position:relative;z-index:1}
+.asstModes .chip{margin:0;border:0;border-radius:0;border-right:1px solid var(--line);background:transparent;
+  font-size:11.5px;padding:6px 10px;cursor:pointer;flex:1;color:var(--ink)}
+.asstModes .chip:last-child{border-right:0}
+.asstModes .chip[aria-checked="true"]{background:var(--ai-soft);color:var(--ai);font-weight:600}
+.asstModes .chip:hover{background:var(--bg)}
+.asstModes .chip[aria-checked="true"]:hover{background:var(--ai-soft)}
+.asstModelPick{display:block}
+.asstModelPick select{width:100%;font:12px var(--sans);padding:5px 8px;border:1px solid var(--line);
+  border-radius:8px;background:var(--panel);color:var(--ink)}
+.asstCompose .col .btn{width:100%}
+/* Below this the box and its three buttons cannot both have room, and the box
+   is the part being typed into. It was already tight; the @ picker sits over
+   the box, so a box squeezed to a few characters made the picker useless. */
+@media (max-width:620px){
+  .asstCompose{grid-template-columns:minmax(0,1fr)}
+  .asstCompose .col{flex-direction:row;flex-wrap:wrap;min-width:0}
+  .asstCompose .col .btn{width:auto;flex:1 1 auto}
+  .asstModes{flex:1 1 100%}
+}
+.asstFoot{display:flex;gap:10px;align-items:center;margin-top:8px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+.asstFoot .spacer{flex:1}
+.asstFoot .working{color:var(--ai);font-weight:600}
+.asstFoot .working::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;
+  background:var(--ai);margin-right:6px;vertical-align:1px;animation:asstBlink 1s steps(1) infinite}
+
+.asstDraft{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);
+  padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.asstDraft header{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.asstDraft header b{font-size:14px}
+.asstDraftNote{margin:0;font-size:12.5px;color:var(--muted);max-width:62ch}
+.asstDraftPaper{max-height:min(52vh,420px);overflow:auto}
+.asstDraftActs{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.asstDraftList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.asstDraftList li{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:baseline}
+.asstDraftOpen{appearance:none;background:none;border:0;padding:0;margin:0;font:inherit;
+  font-weight:650;color:var(--ink);text-align:left;cursor:pointer}
+.asstDraftOpen:hover{color:var(--ai);text-decoration:underline}
+.asstDraftList .hint{grid-column:1;font-size:11px}
+.asstDraftLinks{grid-column:2;grid-row:1 / span 2;display:flex;flex-direction:column;gap:2px;
+  font-size:11.5px;align-items:flex-end}
+.asstDraftLinks a{color:var(--ai)}
+.modal .asstDraftPaper{max-height:min(60vh,520px);margin:8px 0}
+
+/* rail */
+.asstRail{display:flex;flex-direction:column;gap:12px;min-width:0}
+.asstRail .card{cursor:default}
+.asstRail .card:hover{border-color:var(--line)}
+.asstFacts{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12px;margin:0}
+.asstFacts dt{color:var(--muted)}
+.asstFacts dd{margin:0;overflow-wrap:anywhere}
+.asstFacts dd.mono{font:11px var(--mono)}
+.asstRail .ledgerEmpty{font-size:12px;color:var(--muted)}
+.asstRail ul.ledger{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:12px}
+.asstRail ul.ledger li .when{color:var(--muted);font-size:11px}
+
+/* ------------------------------------------------- @ a student, and typos */
+/* The picker sits above the box rather than at the caret: a textarea has no
+   caret coordinates without measuring the text in a mirror element, and a
+   position that always works beats one that usually does. */
+.asstBox{position:relative;min-width:0}
+.asstBox textarea{width:100%}
+.asstMention{position:absolute;left:0;right:0;bottom:calc(100% + 6px);z-index:30;
+  margin:0;padding:4px;list-style:none;max-height:240px;overflow-y:auto;
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:0 10px 28px rgba(0,0,0,.28)}
+.asstMention li{padding:6px 10px;border-radius:calc(var(--radius) - 3px);
+  font-size:13px;color:var(--ink);cursor:pointer}
+.asstMention li[aria-selected="true"]{background:var(--zone-soft);font-weight:600}
+.asstMention li:hover{background:var(--zone-soft)}
+.asstMentionNone{color:var(--muted);cursor:default}
+.asstMention li.asstMentionNone:hover{background:none}
+
+/* A name a keystroke away from somebody real. Not an error: a question, with
+   the repair beside it. */
+.asstFix{margin:0 0 10px;padding:11px 13px;border-radius:var(--radius);
+  background:var(--warn-soft);border:1px solid var(--warn);font-size:12.5px;
+  line-height:1.6}
+.asstFix p{margin:0 0 9px;color:var(--warn)}
+.asstFix .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
