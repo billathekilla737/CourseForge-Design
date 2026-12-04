@@ -31,9 +31,11 @@ BAD = "#e08078"
 class SetupWindow:
     """Returns when the person has answered. `self.answer` says how."""
 
-    def __init__(self, cfg, plan: dict, parent: tk.Tk | None = None):
+    def __init__(self, cfg, plan: dict, parent: tk.Tk | None = None,
+                 on_done=None):
         self.cfg = cfg
         self.plan = plan
+        self.on_done = on_done
         self.answer = "skip"
         self.result: dict = {}
         self.events: queue.Queue = queue.Queue()
@@ -61,11 +63,10 @@ class SetupWindow:
     def _bring_forward(self, parent) -> None:
         """Open in front of the launcher, never behind it.
 
-        This window holds the launcher until it is answered, so if Windows
-        opens it behind the launcher (or leaves it unfocused on another
-        monitor) the launcher just sits on "Checking what this machine has"
-        with nothing to click. Tie it to the launcher, raise it, and pin it on
-        top for a moment so it surfaces even when focus-stealing rules apply.
+        The launcher no longer waits on it, but an offer that opens behind
+        the launcher (or unfocused on another monitor) is an offer nobody
+        sees. Tie it to the launcher, raise it, and pin it on top for a moment
+        so it surfaces even when focus-stealing rules apply.
         """
         try:
             if parent is not None:
@@ -124,7 +125,9 @@ class SetupWindow:
 
         card = tk.Frame(self.root, bg=CARD)
         card.pack(fill="x", pady=(14, 0), **pad)
-        found = tools.detect(self.cfg)
+        # The plan already carries what the probe found. Probing again here
+        # would run the version checks a second time on the UI thread.
+        found = self.plan.get("found") or tools.detect(self.cfg)
         for row_ in self.plan["rows"]:
             how = ("installs itself" if row_["how"] == "winget"
                    else "by hand" if row_["how"] == "manual"
@@ -173,7 +176,7 @@ class SetupWindow:
             return
         self.answer = "skip"
         tools.remember_setup(asked=True, installed=[], skipped=True)
-        self.root.destroy()
+        self._close()
 
     def _dismiss(self) -> None:
         """The titlebar X: not an answer, so nothing is written down.
@@ -188,14 +191,27 @@ class SetupWindow:
             self._say("Still installing. Let it finish, or close the window from the taskbar.")
             return
         self.answer = "dismissed"
-        self.root.destroy()
+        self._close()
 
     def _never(self) -> None:
         if self.busy:
             return
         self.answer = "never"
         tools.remember_setup(asked=True, never=True)
-        self.root.destroy()
+        self._close()
+
+    def _close(self) -> None:
+        """Every way out: close the window, then report the answer once."""
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+        done, self.on_done = self.on_done, None
+        if done is not None:
+            try:
+                done(self.answer)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _install(self) -> None:
         if self.busy:
@@ -245,25 +261,22 @@ class SetupWindow:
             self._say("Nothing was installed. The app works without these; the "
                       "accessibility area will say what is missing where it matters.")
         self.go_btn.config(state="normal", text="Continue")
-        self.go_btn.config(command=self.root.destroy)
+        self.go_btn.config(command=self._close)
         self.skip_btn.config(text="Close")
 
-    def run(self) -> str:
-        self.root.grab_set()
-        self.root.wait_window()
-        return self.answer
 
 
-def offer(cfg, parent=None) -> str | None:
-    """Show the first-run offer if there is one. None when there was nothing."""
+def show(cfg, plan: dict, parent, on_done=None) -> SetupWindow | None:
+    """Open the offer beside the launcher and return at once.
+
+    Deliberately not modal: no grab, no wait. The launcher's own window and its
+    Open button stay usable while this is up, so an offer that opens off
+    screen, behind something, or not at all can never hold the app. The
+    answer arrives through `on_done(answer)` whenever it is given. `plan` comes
+    from tools.should_offer_setup(), which the caller runs off the UI thread.
+    """
     try:
-        plan = tools.should_offer_setup(cfg)
-    except Exception:  # noqa: BLE001
-        return None
-    if not plan:
-        return None
-    try:
-        return SetupWindow(cfg, plan, parent).run()
+        return SetupWindow(cfg, plan, parent, on_done=on_done)
     except Exception:  # noqa: BLE001
         # A setup window that will not draw must never stop the app starting.
         return None

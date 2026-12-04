@@ -61,9 +61,8 @@ class Launcher:
         self.f_btn = tkfont.Font(family="Segoe UI", size=10, weight="bold")
 
         self._build()
-        # The first-run offer comes before the server, so the answer is already
-        # in when the areas first report what they can do. It is an offer, not a
-        # gate: whatever the person says, the app starts.
+        # The server starts first; the first-run offer, if any, opens beside it.
+        # It is an offer, not a gate: nothing waits on the answer.
         self.root.after(40, self._first_run)
         self.root.after(120, self._drain)
 
@@ -146,12 +145,57 @@ class Launcher:
 
     # ----------------------------------------------------------- first run
     def _first_run(self) -> None:
-        """Offer the optional tools once, then start the server either way."""
+        """Start the server, then offer the optional tools beside it.
+
+        The offer used to come first and hold the launcher until it was
+        answered, which made the launcher only as reliable as everything in
+        that path: tool probes that can each take 20 seconds on the UI thread,
+        a modal window that Windows may open behind the launcher, and a server
+        start that, when it raised, left the window on "Checking what this
+        machine has" with Open disabled and no error anywhere. Now nothing
+        stands between the launch and the Open button. The probes run on a
+        worker thread, and the offer, if there is one, opens as a plain window
+        that can be answered whenever. /api/health detects the tools live, so
+        an answer that comes after the server starts loses nothing.
+        """
+        self._set_state(WARN, "Starting…")
         try:
-            from . import setup_window
-            self._set_state(WARN, "Checking what this machine has…")
-            self.root.update_idletasks()
-            answer = setup_window.offer(self.cfg, self.root)
+            self._start_server()
+        except Exception as exc:  # noqa: BLE001
+            self._could_not_start(exc)
+            return
+        threading.Thread(target=self._probe_setup, daemon=True,
+                         name="setup-probe").start()
+
+    def _could_not_start(self, exc: BaseException) -> None:
+        """Say what broke, in the window, rather than freeze on the last state."""
+        if self.server is not None:
+            try:
+                self.server.server_close()
+            except Exception:  # noqa: BLE001
+                pass
+            self.server = None
+        self._set_state(BAD, "Could not start")
+        self.canvas_lbl.config(text=f"{type(exc).__name__}: {exc}"[:300], fg=BAD)
+        self.claude_lbl.config(text="Close this window and open CourseForge Design "
+                                    "again. If it keeps happening, run\n"
+                                    "python -m courseforge serve in a terminal "
+                                    "to see the full error.", fg=MUTED)
+
+    def _probe_setup(self) -> None:
+        """Worker thread: decide whether there is an offer. Touches no Tk."""
+        try:
+            from . import tools
+            plan = tools.should_offer_setup(self.cfg)
+        except Exception:  # noqa: BLE001
+            return          # an offer that cannot be worked out is no offer
+        if plan:
+            self.events.put(("setup", None, plan))
+
+    def _show_setup(self, plan: dict) -> None:
+        from . import setup_window
+
+        def answered(answer: str) -> None:
             if answer == "installed":
                 # winget puts a new tool on the PATH of programs started after
                 # it, so this process still cannot see it. Say so rather than
@@ -159,9 +203,8 @@ class Launcher:
                 self.canvas_lbl.config(
                     text="A tool was just installed. Restart this window for it "
                          "to be found.", fg=WARN)
-        except Exception:  # noqa: BLE001
-            pass          # never let the offer stop the app starting
-        self._start_server()
+
+        setup_window.show(self.cfg, plan, self.root, on_done=answered)
 
     # -------------------------------------------------------------- server
     def _start_server(self) -> None:
@@ -180,10 +223,6 @@ class Launcher:
             self.claude_lbl.config(text='Change "port" in config.json and try again.', fg=MUTED)
             return
 
-        # The same background pieces `serve` starts, so the window and the
-        # terminal run the same app.
-        _app.start_handoff_worker()
-        _app.start_browse_refresh()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self._set_state(OK, "Running")
@@ -246,6 +285,12 @@ class Launcher:
                 which, colour, text = self.events.get_nowait()
                 if which == "update":
                     self._show_update_badge(text)
+                    continue
+                if which == "setup":
+                    try:
+                        self._show_setup(text)
+                    except Exception:  # noqa: BLE001
+                        pass  # an offer that will not draw is no reason to stop
                     continue
                 label = self.canvas_lbl if which == "canvas" else self.claude_lbl
                 label.config(text=text, fg=colour)
@@ -381,9 +426,9 @@ class Launcher:
         except Exception:  # noqa: BLE001
             pass
         if killed and not messagebox.askokcancel(
-            "Grading in progress",
-            f"{killed} student{'s' if killed != 1 else ''} still being graded.\n\n"
-            "Quit anyway? Scores already saved are kept; the rest can be re-run.",
+            "Work in progress",
+            f"{killed} Claude call{'s' if killed != 1 else ''} still running.\n\n"
+            "Quit anyway? Work already saved is kept; the rest can be re-run.",
         ):
             return
 
