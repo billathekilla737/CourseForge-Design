@@ -78,6 +78,61 @@ class HtmlDryRunCarriesThePlan(ReviewBase):
         self.assertEqual(self.client.writes, [], "a dry run must not write")
 
 
+class HtmlPushKeepsToTheTicks(ReviewBase):
+    """Ticking three pages and pressing Apply pushed every restyled body in
+    the course: the route read only the review's exclusions, never `keys`."""
+
+    def _push(self, keys):
+        req = routing.Request(app=self.app, handler=None, method="POST",
+                              path="/api/a11y/999/html/push", params={"cid": self.cid},
+                              body={"apply": False, "keys": keys, "kind": "html"})
+        return a11y_routes.push_(req)
+
+    def setUp(self):
+        super().setUp()
+        wd = workdir(self.app.course_dir(self.cid))
+        dump.dump(self.client, self.cid, wd, course_label="Test Course", base_url="https://canvas.test")
+        restyle.transform(wd, "clean")
+        restyle.verify(wd)
+        self.everything = [r["key"] for r in self._push([])["planned"]]
+        self.assertGreater(len(self.everything), 1, "the fixture needs two pushable items")
+
+    def test_only_the_ticked_keys_are_planned(self):
+        one = self.everything[0]
+        out = self._push([one])
+        self.assertEqual([r["key"] for r in out["planned"]], [one])
+        self.assertEqual(self.client.writes, [])
+
+    def test_no_keys_still_means_the_whole_plan(self):
+        """The command line and older callers send no keys at all."""
+        req = routing.Request(app=self.app, handler=None, method="POST",
+                              path="/api/a11y/999/html/push", params={"cid": self.cid},
+                              body={"apply": False})
+        out = a11y_routes.push_(req)
+        self.assertEqual(sorted(r["key"] for r in out["planned"]), sorted(self.everything))
+
+    def test_the_confirmation_names_only_the_ticked_pages(self):
+        """What the person is asked to approve is what gets written."""
+        one = self.everything[0]
+        seen = {}
+
+        def gate(kind, payload, sentence, token, detail=None, what=None):
+            seen.update(payload=payload, detail=json.loads(detail))
+            raise Stop()
+
+        self.app._gate = gate
+        req = routing.Request(app=self.app, handler=None, method="POST",
+                              path="/api/a11y/999/html/push", params={"cid": self.cid},
+                              body={"apply": True, "keys": [one], "kind": "html"})
+        with mock.patch.object(a11y_routes, "_locked_job",
+                               lambda req, cid, name, job: job(lambda *a, **k: None)):
+            with self.assertRaises(Stop):
+                a11y_routes.push_(req)
+        self.assertEqual(seen["payload"]["keys"], [one])
+        self.assertEqual(len(seen["detail"]), 1)
+        self.assertEqual(self.client.writes, [], "nothing is written before the gate")
+
+
 # ------------------------------------------------------- confirm detail shape
 
 class ConfirmDetailIsAString(ReviewBase):

@@ -3,9 +3,10 @@
 
    a11y.js owns the area chrome (the kind tabs) and calls in here through
    Studio.a11yKinds[kind]; the same openers are registered as their own area so
-   #/c/<cid>/docs/<kind> works on its own. Every kind is the shared five-step
-   gateway: List, Scan, Review, Dry run, Apply. Nothing reaches Canvas before
-   step 5, and step 5 shows the server's own sentence before it sends.
+   #/c/<cid>/docs/<kind> works on its own. Every kind is the shared four-step
+   gateway: List, Scan, Review, Apply. Nothing reaches Canvas before step 4,
+   and step 4 shows the server's own sentence, naming each file, before it
+   sends. Only the ticked files are reviewed and uploaded.
 
    The backend (courseforge/docs/routes.py) predates the gateway component and
    speaks a slightly different dialect; docsFitGateway() below is the one place
@@ -121,7 +122,6 @@
     mem.courseId = String(courseId);
     mem.rest = rest || [];
     mem.stepped = false;
-    mem.plan = null;             // a dry run belongs to the visit that ran it
 
     host.innerHTML = `<p class="docsBlurb">${esc(kind.blurb)}</p>
       <div class="docsVerbs" id="docsVerbs"></div>
@@ -528,19 +528,16 @@
        2. `POST .../fixes` saves one file's edits and needs a file_id; it is not
           the component's "compute the fixes" step. Scanning already computed
           them, so the button only has to move to Review.
-       3. The dry run answers {rows, blocked, uploads, count}, not the
-          {planned:[...]} the component reads, so step 4 would show an empty
-          plan and a dead Apply. The dry run is re-run here and its own rows
-          are drawn, and Apply sends the push the server asked about.
+       3. Upload is the server's push with the ticked file ids. There is no
+          separate dry run: the push runs every check itself, and its confirm
+          sentence names each file it would upload before anything is sent.
 
-     Triage has neither a dry run nor a push at all: both verbs are disabled
-     with a sentence saying why. */
+     Triage has no push at all: Upload is disabled with a sentence saying why. */
   function docsFitGateway(host, courseId, kind, gw) {
     const root = host && host.querySelector('.gw');
     if (!root || !gw) return;
     const mem = docsMem(kind.id);
     const summaryNode = root.querySelector('.gwSummary');
-    const pane = root.querySelector('.gwPane');
 
     const sentence = () => {
       const c = (gw.state && gw.state.summary) || null;
@@ -556,49 +553,14 @@
       return bits.join(' · ');
     };
 
-    const drawPlan = () => {
-      if (!pane) return;
-      const plan = mem.plan;
-      const stamp = plan ? String(plan.count) + ':' + (plan.rows || []).length + ':' + (plan.at || '') : 'none';
-      const holder = pane.querySelector('[data-docs-plan]');
-      if (holder && holder.dataset.docsPlan === stamp) return;
-      const uploads = (plan && plan.uploads) || [];
-      const blocked = (plan && plan.blocked) || [];
-      const already = ((plan && plan.rows) || []).filter(r => r.already_pushed);
-      pane.innerHTML = `<div data-docs-plan="${esc(stamp)}">
-        <h3 class="gwH">Will be uploaded (${uploads.length})</h3>
-        ${uploads.length ? `<ul class="applyList">${uploads.map(r => `<li class="planned">
-            <b>${esc(r.name)}</b>${r.folder ? `<span class="muted"> · ${esc(r.folder)}</span>` : ''}
-            <span class="muted"> ${esc((r.changes || []).join(', ') || 'no change listed')}</span></li>`).join('')}</ul>`
-          : `<div class="empty"><p>${esc(plan ? 'Nothing is ready to upload. A file is uploaded only '
-            + 'once it has a fix saved and that fix passes the check against the original.'
-            : 'Run the dry run to see what would be uploaded. It changes nothing in Canvas.')}</p></div>`}
-        ${blocked.length ? `<h3 class="gwH">Will not be uploaded (${blocked.length})</h3>
-          <ul class="applyList">${blocked.map(r => `<li class="bad"><b>${esc(r.name)}</b>
-            <span class="muted"> ${esc((r.problems || []).join('; ') || 'did not pass the check against the original')}</span></li>`).join('')}</ul>` : ''}
-        ${already.length ? `<h3 class="gwH">Already on Canvas (${already.length})</h3>
-          <ul class="applyList">${already.map(r => `<li class="done"><b>${esc(r.name)}</b>
-            <span class="muted"> uploaded already, unchanged since</span></li>`).join('')}</ul>` : ''}
-        <p class="muted gwNote">A dry run. Nothing has been sent to Canvas.</p></div>`;
-    };
-
-    const dryRun = () => runJob('Dry run: applying and checking the fixes',
-      () => api(docsBase(courseId, kind.id) + '/push', { body: { apply: false } }),
-      res => {
-        mem.plan = { ...(res || {}), at: new Date().toISOString() };
-        setStatus((mem.plan.count || 0) + ' ready to upload; nothing was sent', 'ok');
-        gw.goto(4);
-        drawPlan();
-      }, { autoClose: true });
-
     const apply = () => runJobConfirmed('Uploading the fixed ' + kind.many,
-      token => api(docsBase(courseId, kind.id) + '/push', { body: { apply: true, confirm: token } }),
+      token => api(docsBase(courseId, kind.id) + '/push',
+        { body: { apply: true, confirm: token, keys: gw.picked } }),
       res => {
         const n = ((res && res.uploaded) || []).length;
         setStatus(n ? n + ' file(s) uploaded over the originals' : 'nothing was uploaded', n ? 'ok' : 'err');
         announce(n + ' file(s) uploaded to Canvas');
-        mem.plan = null;
-        gw.goto(5);
+        gw.goto(4);
         gw.refresh();
       },
       { title: 'Upload the fixed ' + kind.many + ' over the originals?', verb: 'Yes, upload them' });
@@ -610,48 +572,33 @@
       if (!mem.stepped && gw.state && (gw.state.items || []).length) {
         mem.stepped = true;
         const rows = gw.state.items;
+        // Back to the scanned list rather than straight into Review: Review
+        // shows only ticked files, and a fresh visit has nothing ticked.
         const ready = rows.some(r => /fixes ready|verified|failed|pushed/.test(r.state || ''));
         const scanned = rows.some(r => r.scanned);
-        if (ready) gw.goto(3);
-        else if (scanned) gw.goto(2);
+        if (ready || scanned) gw.goto(2);
       }
       if (summaryNode) {
         const want = sentence();
         if (want && summaryNode.textContent !== want) summaryNode.textContent = want;
       }
-      const step3 = root.querySelector('[data-act="fixes"]');
-      if (step3 && !step3.dataset.docsWired) {
-        step3.dataset.docsWired = '1';
-        step3.disabled = false;
-        step3.textContent = 'Review the fixes';
-        step3.title = 'Show what the scan found, file by file. Nothing is sent.';
-        step3.onclick = () => gw.goto(3);
-      }
-      const dry = root.querySelector('[data-act="dry"]');
-      if (dry && !dry.dataset.docsWired) {
-        dry.dataset.docsWired = '1';
-        if (kind.report) {
-          dry.disabled = true;
-          dry.title = 'PDF triage only reports; there is nothing to upload and nothing to plan.';
-        } else dry.onclick = dryRun;
-      }
+      // The component counts and enables Apply from the ticks; this names
+      // the verb for files and sends the upload. A file whose fix fails the
+      // check against its original is held back by the server and named in
+      // the confirmation, so it is never uploaded by mistake.
       const act = root.querySelector('[data-act="apply"]');
       if (act && !act.dataset.docsWired) {
         act.dataset.docsWired = '1';
         if (kind.report) {
           act.disabled = true;
+          act.textContent = 'Upload';
           act.title = 'PDF triage never uploads a file.';
         } else {
-          const n = ((mem.plan && mem.plan.uploads) || []).length;
-          act.disabled = !n;
-          act.textContent = 'Upload ' + n;
-          act.title = n ? 'Upload to Canvas. You are asked first.'
-            : mem.plan ? 'Nothing passed the check against the original, so there is nothing to upload'
-              : 'Run the dry run first';
+          const n = gw.picked.length;
+          act.textContent = n ? 'Upload ' + n : 'Upload';
           act.onclick = apply;
         }
       }
-      if (!kind.report && pane && root.querySelector('.step[data-step="4"][aria-current="step"]')) drawPlan();
     };
 
     polish();

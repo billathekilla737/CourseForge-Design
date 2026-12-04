@@ -1,11 +1,13 @@
 """Routes for the HTML remediation: `/api/a11y/{cid}/html/...` and
 `/api/batch/a11y`.
 
-The gateway on the page walks five steps: List, Scan, Review, Dry run, Apply.
-Here that is `list` (titles only), `fetch` (every body, plus the hard a11y
-scan), `transform` (restyle + verify with the chosen look), `push` with
-`apply: false` (the plan, nothing sent) and `push` with `apply: true` (the
-job that writes, after the confirm gate). `restore` is the undo. The two
+The gateway on the page walks four steps: List, Scan, Review, Apply. Here
+that is `list` (titles only), `fetch` (every body, plus the hard a11y scan),
+`transform` (restyle + verify with the chosen look), and `push` with
+`apply: true` (the job that writes, after the confirm gate, which names
+exactly what it will write). `push` with `apply: false` still answers the
+plan, for the command line and anything else that wants it. Both honour
+`keys`: only the ticked items are pushed. `restore` is the undo. The two
 sweeps, `bold-structure` and `bordered-boxes`, follow the same dry-run then
 confirm pattern.
 
@@ -337,6 +339,23 @@ def item(req):
 
 # -------------------------------------------------------------------- push
 
+def _exclude(wd, body) -> list:
+    """What the push leaves out: what the review set aside, plus, when the
+    page sends `keys`, everything that was not ticked.
+
+    Without the second half, ticking three pages and pressing Apply pushed
+    every restyled body in the course.
+    """
+    out = set(load_fixes(wd).get("excluded") or [])
+    keys = (body or {}).get("keys")
+    if isinstance(keys, list) and keys:
+        wanted = {str(k) for k in keys}
+        manifest = load_manifest(wd) or {}
+        out |= {restyle.item_key(it) for it in manifest.get("items") or []
+                if restyle.item_key(it) not in wanted}
+    return sorted(out)
+
+
 @route("POST", PREFIX + "/push", AREA)
 def push_(req):
     cid = req.params["cid"]
@@ -344,7 +363,7 @@ def push_(req):
     body = req.body or {}
     wd = _wd(app, cid)
     kinds = body.get("kinds") or None
-    exclude = load_fixes(wd).get("excluded") or []
+    exclude = _exclude(wd, body)
     try:
         p = push.plan(wd, kinds=kinds, exclude=exclude)
     except push.PushRefused as exc:
@@ -365,7 +384,7 @@ def push_(req):
 
     def job(log):
         log("checking the verify report against the styled files", 0, 3)
-        plan_now = push.plan(wd, kinds=kinds, exclude=load_fixes(wd).get("excluded") or [])
+        plan_now = push.plan(wd, kinds=kinds, exclude=_exclude(wd, body))
         manifest = load_manifest(wd)
         label = _label(app, cid, manifest)
         app._gate("a11y.push",
@@ -375,7 +394,7 @@ def push_(req):
                   detail=push.confirm_detail(plan_now), what="restyling course content")
         log("writing %s" % plan_now["phrase"], 1, 3)
         result = push.push(app.content, cid, wd, log, kinds=kinds,
-                           exclude=load_fixes(wd).get("excluded") or [])
+                           exclude=_exclude(wd, body))
         if result["written_count"]:
             ledger.record(app.course_dir(cid), AREA,
                           "Replaced the bodies of %s with restyled versions (%s look)"

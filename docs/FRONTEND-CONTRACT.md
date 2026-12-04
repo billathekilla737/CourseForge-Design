@@ -66,7 +66,7 @@ so `#/c/<cid>/pdf` also works.
 
 - `areaHead(title, hint, actionsHtml)` fills `#areaTitle`, `#areaHint`, `#areaActions`.
 - `areaTabs(items, activeId, onPick)` renders `#areaTabs` as an ARIA tablist with arrow keys; `items = [{id, label, badge}]`.
-- `renderGateway(host, spec)` the five-step List, Scan, Review, Dry run, Apply component. `spec = {kind, courseId, label, endpoints:{state, list, fetch, describe, fixes, push}, listColumns, reviewRenderer(host, state), confirmTitle, describeLabel}`. It polls `endpoints.state`, drives jobs with `runJob`/`runJobConfirmed`, and calls `reviewRenderer` for step 3.
+- `renderGateway(host, spec)` the four-step List, Scan, Review, Apply component. `spec = {kind, courseId, label, endpoints:{state, list, fetch, describe, fixes, push}, listColumns, reviewRenderer(host, state), confirmTitle, describeLabel, fetchesAll, canApply(item), notReady}`. Only ticked rows are reviewed and applied; `state.picked_keys` tells the review renderer which. It polls `endpoints.state`, drives jobs with `runJob`/`runJobConfirmed`, and calls `reviewRenderer` for step 3.
 - `AltGrid(host, items, {onChange, onDescribeAll})` cards with picture, kind pill, context, editable description with a 110-char counter, source tag, Decorative tick; plus the "No picture available" and "Left alone" sections when given.
 - `needCards(tools)` renders install cards for missing tools from `/api/health` `tools`.
 - `emptyState(text, buttonLabel, onClick)`.

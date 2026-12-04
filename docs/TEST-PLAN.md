@@ -172,7 +172,7 @@ slow but harmless.
 | # | Do | Expect |
 |---|---|---|
 | 6.1 | Area bar **Accessibility** | seven tabs in two groups: **Fix accessibility** (Pages, PowerPoint, Word, PDFs, PDF triage) and **Find and replace** (in PDFs, in Office files). The same seven on every tab. |
-| 6.2 | **Pages** | the five-step List, Scan, Review, Dry run, Apply strip; verbs "Bold used as structure", "Bordered boxes", "Restore previous bodies"; an empty state if nothing is fetched |
+| 6.2 | **Pages** | the four-step List, Scan, Review, Apply strip; Sort by, Select all, Select the N with issues, Clear; Shift- and Ctrl-click selection; Review and Apply disabled with nothing ticked; verbs "Bold used as structure", "Bordered boxes", "Restore previous bodies"; an empty state if nothing is fetched |
 | 6.3 | **Refresh list** (reads names only) then **Fetch & scan** | a job that names each page as it goes; the count of items and hard issues; nothing pushed |
 | 6.4 | Step 3 **Review**, pick a look (Clean, Hybrid, Rich) and **Transform** | a job; the review shows before and after for an item |
 | 6.5 | Step 4 **Dry run** | "Will be pushed (N)" and "Will not be pushed" lists are populated; the Apply button is enabled when N is above zero |

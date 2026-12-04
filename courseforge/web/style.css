@@ -1534,6 +1534,17 @@ a.card,a.card:visited{color:var(--ink);text-decoration:none}
 .gwTable tbody tr.picked{background:var(--zone-soft)}
 .gwTable .gwPick{width:34px;text-align:center}
 .gwTable .gwPick input{cursor:pointer}
+/* Rows select like a file list: click, Ctrl-click, Shift-click. */
+.gwSelectable tbody tr{cursor:pointer;user-select:none}
+.gwSelectable tbody tr:hover:not(.picked){background:var(--bg)}
+.gwSelBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;font-size:12.5px}
+.gwSort{display:inline-flex;align-items:center;gap:6px;color:var(--ink)}
+.gwSort select{font:12.5px/1.3 var(--sans);padding:4px 6px;border:1px solid var(--muted);
+  border-radius:var(--radius);background:var(--panel);color:var(--ink)}
+.gwSort select:focus-visible{outline:2px solid var(--zone);outline-offset:1px}
+.gwSelBtns{display:inline-flex;gap:6px;flex-wrap:wrap}
+.gwSelCount{font-weight:600;color:var(--ink)}
+.gwSelHint{font-size:11.5px}
 .gwVerify:empty{display:none}
 
 /* ---------------- the alt-text grid ---------------- */

@@ -95,6 +95,7 @@
   async function openA11y(cid, rest) {
     rest = Array.isArray(rest) ? rest : [];
     const kind = rest[0] || 'html';
+    if (S.a11y.courseId !== cid) S.a11y.reviewKeys = null;   // ticks belong to one course
     S.a11y.courseId = cid;
     showView('area');
     await courseCrumbs(cid, [{ label: 'Accessibility' }]);
@@ -168,6 +169,11 @@
       confirmTitle: 'Replace these bodies in Canvas?',
       describeLabel: null,
       fetchLabel: 'Fetch & scan',
+      // Fetch reads every body in the course whatever is ticked: say so.
+      fetchesAll: true,
+      // Only a restyled body has anything to send.
+      canApply: it => !!it.styled,
+      notReady: 'Pick a look and click Restyle & verify first',
       applyLabel: 'Apply',
       emptyText: 'Fetch reads every page, assignment, discussion and quiz body plus the syllabus '
         + 'into a local folder and scans them. Nothing is pushed.',
@@ -325,7 +331,11 @@
     S.a11y.courseLabel = state.course_label || S.a11y.courseLabel;
     const look = S.a11y.look || state.look || state.default_look || 'clean';
     S.a11y.look = look;
-    const items = (state.items || []).filter(it => it.fetched);
+    // The gateway hands over the ticked keys. Restyle and Exclude redraw this
+    // pane from the server's full state, so the keys are kept to filter by.
+    if (Array.isArray(state.picked_keys)) S.a11y.reviewKeys = new Set(state.picked_keys.map(String));
+    const only = S.a11y.reviewKeys;
+    const items = (state.items || []).filter(it => it.fetched && (!only || only.has(String(it.key))));
     const styled = items.filter(it => it.styled);
     const selectedKey = (S.a11y.selected && styled.some(i => i.key === S.a11y.selected))
       ? S.a11y.selected : (styled[0] && styled[0].key);

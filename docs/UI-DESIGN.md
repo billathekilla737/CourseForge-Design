@@ -120,15 +120,28 @@ section#viewArea.hidden
 ## 4. The gateway (specified once, used five times)
 
 `renderGateway(host, spec)` for `html`, `pptx`, `docx`, `pdf-text`,
-`office-text`, and `slo`. Five steps, one forward button each:
+`office-text`, and `slo`. Four steps, one forward button each:
 
 | Step | Pane | Button | Canvas? |
 |---|---|---|---|
-| List | table: checkbox, name, type, size, modified, state pill; chips All / Not fetched / Has issues / Verified / Pushed | Fetch & scan N | read |
-| Scan | same table plus an Issues column and a summary sentence | Review fixes; optional "Describe images with Claude" (`.btn.ai`) | no |
-| Review | `spec.reviewRenderer`; every item shows verify pills (text identical, links unchanged, images unchanged) or the failing check with "excluded from push" | Dry run | no |
-| Dry run | `.applyList .planned` rows; items that failed verify under "Will not be pushed" | Apply N (`.btn.danger`, `runJobConfirmed`) | asks first |
+| List | table: checkbox, name, type, size, modified, state pill; chips All / Not fetched / Has issues / Verified / Pushed; the sort-and-select bar | Fetch & scan N (or "all N" with nothing ticked, or when `spec.fetchesAll`) | read |
+| Scan | same table plus an Issues column and a summary sentence | Review N; optional "Describe images with Claude" (`.btn.ai`) | no |
+| Review | `spec.reviewRenderer` given only the ticked items (`state.picked_keys`); every item shows verify pills (text identical, links unchanged, images unchanged) or the failing check with "excluded from push" | Apply N to Canvas (`.btn.danger`); the confirm dialog lists each item it will write | asks first |
 | Apply | rows with the live re-verify result; "Restore previous bodies" also confirms | | writes |
+
+There is no separate dry run. The confirm dialog is the server's own plan,
+naming each item and its before and after size, so a dry-run step only showed
+the same list one click earlier.
+
+**Selection is what is ticked.** Nothing ticked means nothing is reviewed or
+applied: those buttons show the count and are disabled at zero. Rows select
+like a file list (click selects one, Ctrl-click adds or removes, Shift-click
+takes the range on screen), and Shift-click on a checkbox ticks the range too.
+The bar above the table sorts (Canvas order, name, most issues, recently
+modified, largest, type, state) and has Select all, Select the N with issues,
+and Clear. The page sends the ticked keys with every call, and the push routes
+act on those alone. `spec.canApply(item)` says which ticked rows are ready to
+send; Apply counts only those.
 
 Review renderers: html = before/after panes (`.paperFrame .canvasHtml.asIs`);
 pptx/docx = AltGrid plus a table of non-alt fixes (opt-in for anything that

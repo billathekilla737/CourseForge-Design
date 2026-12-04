@@ -306,8 +306,10 @@
   }
 
   /* ------------------------------------------------------------- gateway */
-  /* List, Scan, Review, Dry run, Apply: one component for every content kind.
-     Nothing reaches Canvas before step 5, and step 5 asks first. The state
+  /* List, Scan, Review, Apply: one component for every content kind.
+     Nothing reaches Canvas before step 4, and step 4 asks first, naming
+     exactly what it will write. What is ticked is what is acted on: Review
+     and Apply take nothing that is not ticked. The state
      comes from spec.endpoints.state and is polled while the gateway is on
      screen; the person's selection and step survive each repaint.
 
@@ -321,13 +323,15 @@
     { id: 'list', label: 'List' },
     { id: 'scan', label: 'Scan' },
     { id: 'review', label: 'Review' },
-    { id: 'dry', label: 'Dry run' },
     { id: 'apply', label: 'Apply' },
   ];
+  // Older states still name a dry-run step. There is none now: Review shows
+  // the preview, and Apply's own confirmation lists exactly what is written.
   const STEP_OF = {
     list: 1, listed: 1, scan: 2, scanned: 2, fetched: 2, review: 3, fixes: 3, fixed: 3,
-    dry: 4, 'dry-run': 4, dryrun: 4, plan: 4, planned: 4, apply: 5, applied: 5, pushed: 5,
+    dry: 3, 'dry-run': 3, dryrun: 3, plan: 3, planned: 3, apply: 4, applied: 4, pushed: 4,
   };
+  const LAST_STEP = STEPS.length;
 
   function gwItems(state) {
     if (!state) return [];
@@ -348,6 +352,15 @@
     if (typeof v === 'number') return v ? [`${v} issue${v === 1 ? '' : 's'}`] : [];
     if (v && typeof v === 'object') return Object.entries(v).map(([k, n]) => n ? `${k}: ${n}` : '').filter(Boolean);
     return v ? [String(v)] : [];
+  }
+  /* How many, for sorting. gwIssues gives "5 issues" as one entry, which
+     would sort a file with five problems level with a file with one. */
+  function gwIssueCount(it) {
+    const v = it.issues;
+    if (typeof v === 'number') return v;
+    if (Array.isArray(v)) return v.length;
+    if (v && typeof v === 'object') return Object.values(v).reduce((a, n) => a + (+n || 0), 0);
+    return v ? 1 : 0;
   }
   function verifyChecks(it) {
     const v = it.verify;
@@ -375,13 +388,28 @@
     { id: 'pushed', label: 'Pushed', test: it => /pushed|applied|uploaded/.test(gwState(it)) },
   ];
 
+  const byName = (a, b) => String(gwTitle(a)).localeCompare(String(gwTitle(b)), undefined,
+    { numeric: true, sensitivity: 'base' });
+  const when = it => { const t = Date.parse(it.modified || it.updated_at || ''); return isNaN(t) ? -Infinity : t; };
+  const sizeOf = it => (typeof it.size === 'number' ? it.size : -1);
+  const GW_SORTS = [
+    { id: 'canvas', label: 'Canvas order', cmp: null },
+    { id: 'name', label: 'Name (A to Z)', cmp: byName },
+    { id: 'issues', label: 'Most issues first', cmp: (a, b) => (gwIssueCount(b) - gwIssueCount(a)) || byName(a, b) },
+    { id: 'modified', label: 'Recently modified', cmp: (a, b) => (when(b) - when(a)) || byName(a, b) },
+    { id: 'size', label: 'Largest first', cmp: (a, b) => (sizeOf(b) - sizeOf(a)) || byName(a, b) },
+    { id: 'type', label: 'Type', cmp: (a, b) => String(a.kind || a.type || a.ext || '')
+        .localeCompare(String(b.kind || b.type || b.ext || '')) || byName(a, b) },
+    { id: 'state', label: 'State', cmp: (a, b) => gwState(a).localeCompare(gwState(b)) || byName(a, b) },
+  ];
+
   function renderGateway(host, spec) {
     host = el(host);
     if (!host) return null;
     const E = (spec && spec.endpoints) || {};
     const gw = {
       spec, host, state: null, items: [], step: 1, touched: false, picked: new Set(),
-      filter: 'all', print: '', plan: null, result: null, stop: null, error: null,
+      filter: 'all', sort: 'canvas', anchor: null, print: '', result: null, stop: null, error: null,
     };
 
     host.innerHTML = `<div class="gw" data-kind="${esc(spec.kind || '')}">
@@ -404,14 +432,16 @@
 
     const shown = () => {
       const f = GW_FILTERS.find(x => x.id === gw.filter) || GW_FILTERS[0];
-      return gw.items.filter(f.test);
+      const rows = gw.items.filter(f.test);
+      const s = GW_SORTS.find(x => x.id === gw.sort);
+      return s && s.cmp ? rows.slice().sort(s.cmp) : rows;
     };
-    const keysFor = () => {
-      const all = gw.items.map(gwKey);
-      const picked = all.filter(k => gw.picked.has(k));
-      return picked.length ? picked : shown().map(gwKey);
-    };
-    const count = () => keysFor().length;
+    /* The selection is exactly what is ticked. It used to fall back to every
+       row shown when nothing was ticked, so Review and Apply quietly took the
+       whole course while every box on screen sat empty. */
+    const keysFor = () => gw.items.map(gwKey).filter(k => gw.picked.has(k));
+    const pickedItems = () => gw.items.filter((it, i) => gw.picked.has(gwKey(it, i)));
+    const withIssues = () => gw.items.filter(it => gwIssueCount(it) > 0);
     const stepButtons = [...root.querySelectorAll('.step')];
 
     function paintSteps() {
@@ -425,20 +455,45 @@
     }
 
     function goto(n) {
-      gw.step = Math.max(1, Math.min(5, n));
+      gw.step = Math.max(1, Math.min(LAST_STEP, n));
       gw.touched = true;
       paintSteps();
-      paintPane();
+      paintPane(true);
     }
     stepButtons.forEach(b => { b.onclick = () => goto(+b.dataset.step); });
 
-    function table(withIssues) {
+    function selectBar(withIssueTools) {
+      const k = withIssues().length;
+      return `<div class="gwSelBar" role="group" aria-label="Sort and select">
+        <label class="gwSort">Sort by <select data-gw-focus="sort" id="gwSort">${GW_SORTS.map(s =>
+          `<option value="${s.id}"${s.id === gw.sort ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
+        <span class="gwSelBtns">
+          <button class="btn sm" type="button" data-sel="all" data-gw-focus="sel-all">Select all${gw.filter === 'all' ? '' : ' shown'}</button>
+          ${withIssueTools && k ? `<button class="btn sm" type="button" data-sel="issues" data-gw-focus="sel-issues">Select the ${k} with issues</button>` : ''}
+          <button class="btn sm" type="button" data-sel="none" data-gw-focus="sel-none">Clear</button>
+        </span>
+        <span class="gwSelCount" role="status" aria-live="polite"></span>
+        <span class="gwSelHint muted">Shift-click selects a range; Ctrl-click adds or removes one.</span>
+      </div>`;
+    }
+
+    function table(withIssueCol) {
       const rows = shown();
-      const cols = spec.listColumns || null;
+      let cols = spec.listColumns || null;
+      // The scan's counts belong on screen when the list is sorted by them.
+      // An area that already shows its own count column keeps it.
+      if (cols && withIssueCol && !cols.some(c => ['issues', 'hits', 'alt_todo', 'cls'].includes(c.key || c.id))) {
+        const at = cols.findIndex(c => (c.key || c.id) === 'state');
+        const col = { label: 'Issues', key: 'issues', render: it => {
+          const n = gwIssueCount(it);
+          return n ? `<span class="num">${n}</span>` : '<span class="muted">none</span>';
+        } };
+        cols = at < 0 ? [...cols, col] : [...cols.slice(0, at), col, ...cols.slice(at)];
+      }
       const allOn = rows.length && rows.every(it => gw.picked.has(gwKey(it)));
       const chips = `<div class="chips gwChips" role="group" aria-label="Show">${GW_FILTERS.map(f => {
         const n = gw.items.filter(f.test).length;
-        return `<button class="chip" type="button" data-filter="${f.id}" aria-pressed="${gw.filter === f.id}">${esc(f.label)}${
+        return `<button class="chip" type="button" data-filter="${f.id}" data-gw-focus="filter-${f.id}" aria-pressed="${gw.filter === f.id}">${esc(f.label)}${
           f.id === 'all' ? '' : ` <span class="cnum">${n}</span>`}</button>`;
       }).join('')}</div>`;
       if (!gw.items.length) {
@@ -447,7 +502,7 @@
       }
       const head = cols ? cols.map(c => `<th scope="col">${esc(c.label)}</th>`).join('')
         : `<th scope="col">Name</th><th scope="col">Type</th><th scope="col">Size</th>
-           <th scope="col">Modified</th>${withIssues ? '<th scope="col">Issues</th>' : ''}<th scope="col">State</th>`;
+           <th scope="col">Modified</th>${withIssueCol ? '<th scope="col">Issues</th>' : ''}<th scope="col">State</th>`;
       const body = rows.map((it, i) => {
         const k = gwKey(it, i);
         // `render(item)` returns markup the area built; `format(value)` returns
@@ -463,34 +518,94 @@
              <td>${esc(it.kind || it.type || '')}</td>
              <td class="num">${esc(typeof it.size === 'number' ? fmtBytes(it.size) : (it.size || ''))}</td>
              <td class="muted">${esc(fmtDate(it.modified || it.updated_at) || it.modified || '')}</td>
-             ${withIssues ? `<td>${gwIssues(it).length ? esc(gwIssues(it).join('; ')) : '<span class="muted">none</span>'}</td>` : ''}
+             ${withIssueCol ? `<td>${gwIssues(it).length ? esc(gwIssues(it).join('; ')) : '<span class="muted">none</span>'}</td>` : ''}
              <td>${statePill(gwState(it))}</td>`;
         return `<tr data-key="${esc(k)}" class="${gw.picked.has(k) ? 'picked' : ''}">
           <td class="gwPick"><input type="checkbox" data-pick="${esc(k)}" ${gw.picked.has(k) ? 'checked' : ''}
             aria-label="Include ${esc(gwTitle(it))}"></td>${cells}</tr>`;
       }).join('');
-      return chips + `<div class="gwTableWrap"><table class="gwTable">
+      return chips + selectBar(withIssueCol) + `<div class="gwTableWrap"><table class="gwTable gwSelectable">
         <caption class="srOnly">${esc(spec.label || 'Items')}: ${rows.length} shown of ${gw.items.length}</caption>
         <thead><tr><th scope="col" class="gwPick"><input type="checkbox" id="gwAll" ${allOn ? 'checked' : ''}
           aria-label="Include everything shown"></th>${head}</tr></thead>
         <tbody>${body}</tbody></table></div>`;
     }
 
+    /* Ticks change in place, never by repainting the table: a repaint would
+       throw away the scroll position and the keyboard focus mid-selection. */
+    function syncPicks() {
+      pane.querySelectorAll('tr[data-key]').forEach(tr => {
+        const on = gw.picked.has(tr.dataset.key);
+        tr.classList.toggle('picked', on);
+        const cb = tr.querySelector('[data-pick]');
+        if (cb) cb.checked = on;
+      });
+      const rows = shown();
+      const all = pane.querySelector('#gwAll');
+      if (all) all.checked = !!rows.length && rows.every(it => gw.picked.has(gwKey(it)));
+      const n = gw.picked.size;
+      const counter = pane.querySelector('.gwSelCount');
+      if (counter) counter.textContent = n ? `${n} selected` : 'Nothing selected';
+      paintFoot();
+    }
+
+    /* Shift-click: from the last row clicked to this one, in the order on
+       screen, so a sorted list selects the run you can see. */
+    function pickRange(toKey, on, replace) {
+      const keys = shown().map(gwKey);
+      const a = keys.indexOf(gw.anchor), b = keys.indexOf(toKey);
+      if (a < 0 || b < 0) { if (on) gw.picked.add(toKey); else gw.picked.delete(toKey); return; }
+      if (replace) gw.picked.clear();
+      keys.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(k => { if (on) gw.picked.add(k); else gw.picked.delete(k); });
+    }
+
     function wireTable() {
       pane.querySelectorAll('[data-filter]').forEach(b => {
-        b.onclick = () => { gw.filter = b.dataset.filter; paintPane(); };
+        b.onclick = () => { gw.filter = b.dataset.filter; paintPane(true); };
       });
-      pane.querySelectorAll('[data-pick]').forEach(cb => {
-        cb.onchange = () => {
-          if (cb.checked) gw.picked.add(cb.dataset.pick); else gw.picked.delete(cb.dataset.pick);
-          cb.closest('tr').classList.toggle('picked', cb.checked);
-          paintFoot();
+      const sort = pane.querySelector('#gwSort');
+      if (sort) sort.onchange = () => { gw.sort = sort.value; paintPane(true); };
+      pane.querySelectorAll('[data-sel]').forEach(b => {
+        b.onclick = () => {
+          const what = b.dataset.sel;
+          if (what === 'none') gw.picked.clear();
+          else if (what === 'issues') { gw.picked = new Set(withIssues().map(it => gwKey(it))); }
+          else shown().forEach(it => gw.picked.add(gwKey(it)));
+          gw.anchor = null;
+          syncPicks();
         };
       });
+      pane.querySelectorAll('[data-pick]').forEach(cb => {
+        cb.onclick = e => {
+          const k = cb.dataset.pick;
+          if (e.shiftKey && gw.anchor != null) pickRange(k, cb.checked, false);
+          else if (cb.checked) gw.picked.add(k); else gw.picked.delete(k);
+          gw.anchor = k;
+          syncPicks();
+        };
+      });
+      const tbody = pane.querySelector('.gwSelectable tbody');
+      if (tbody) {
+        // Without this a shift-click paints a text selection across the rows.
+        tbody.onmousedown = e => {
+          if ((e.shiftKey || e.ctrlKey || e.metaKey) && !e.target.closest('input, button, a, select, textarea')) e.preventDefault();
+        };
+        tbody.onclick = e => {
+          if (e.target.closest('input, button, a, select, textarea, label')) return;
+          const tr = e.target.closest('tr[data-key]');
+          if (!tr) return;
+          const k = tr.dataset.key;
+          const toggle = e.ctrlKey || e.metaKey;
+          if (e.shiftKey && gw.anchor != null) pickRange(k, true, !toggle);
+          else if (toggle) { if (gw.picked.has(k)) gw.picked.delete(k); else gw.picked.add(k); gw.anchor = k; }
+          else { gw.picked = new Set([k]); gw.anchor = k; }
+          syncPicks();
+        };
+      }
       const all = pane.querySelector('#gwAll');
       if (all) all.onchange = () => {
         shown().forEach((it, i) => { const k = gwKey(it, i); if (all.checked) gw.picked.add(k); else gw.picked.delete(k); });
-        paintPane();
+        syncPicks();
       };
     }
 
@@ -504,55 +619,45 @@
       return `${n} ${spec.label || 'items'} · ${issues} with issues · ${verified} verified · ${pushed} pushed`;
     }
 
-    function plannedRows() {
-      const fromPlan = gw.plan && (gw.plan.planned || gw.plan.items || gw.plan.plan);
-      if (Array.isArray(fromPlan) && fromPlan.length) return fromPlan;
-      return gw.items.filter(it => it.planned && !(it.verify && it.verify.ok === false)).map(it => ({
-        key: gwKey(it), title: gwTitle(it), from: it.planned.from, to: it.planned.to, label: it.planned.label,
-      }));
-    }
-    function excludedRows() {
-      const fromPlan = gw.plan && (gw.plan.excluded || gw.plan.skipped);
-      if (Array.isArray(fromPlan) && fromPlan.length) return fromPlan;
-      return gw.items.filter(it => it.verify && it.verify.ok === false).map(it => ({
-        key: gwKey(it), title: gwTitle(it), reason: (verifyChecks(it).find(c => !c.ok) || {}).label || 'verify failed',
-      }));
-    }
+    // What Apply would send: the ticked rows that are ready (spec.canApply),
+    // less any the review set aside.
+    const applicable = () => pickedItems().filter(it => it.excluded !== true
+      && (!spec.canApply || spec.canApply(it)));
 
-    function paintPane() {
-      const keep = pane.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)
+    function paintPane(force) {
+      const typing = pane.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)
         && document.activeElement.type !== 'checkbox';
-      if (keep) return;                         // never repaint under a hand that is typing
+      if (typing && !force) return;            // never repaint under a hand that is typing
+      const focusId = pane.contains(document.activeElement) && document.activeElement.dataset
+        ? document.activeElement.dataset.gwFocus : null;
       if (gw.step === 1) { pane.innerHTML = table(false); wireTable(); }
       else if (gw.step === 2) { pane.innerHTML = table(true); wireTable(); }
       else if (gw.step === 3) {
         pane.innerHTML = '<div class="gwReview"></div><div class="gwVerify"></div>';
         const rhost = pane.querySelector('.gwReview');
+        const keys = keysFor();
+        const list = pickedItems();
+        if (!list.length) {
+          const k = withIssues().length;
+          pane.innerHTML = `<div class="empty"><p>Nothing is ticked, so there is nothing to review.
+            Go back to <b>Scan</b> and tick the files to review${k ? `, or use <b>Select the ${k} with issues</b>` : ''}.</p></div>`;
+          paintFoot();
+          return;
+        }
         try {
-          if (spec.reviewRenderer) spec.reviewRenderer(rhost, gw.state || { items: gw.items });
+          // The review sees only what was ticked, and is told which keys
+          // those are so it can keep to them when it redraws itself.
+          const st = { ...(gw.state || {}), items: list, picked_keys: keys };
+          if (spec.reviewRenderer) spec.reviewRenderer(rhost, st);
           else rhost.appendChild(emptyState('This kind has no review pane yet; the verification list below is what the push will trust.'));
         } catch (err) {
           rhost.innerHTML = `<div class="callout bad">The review pane failed to draw: ${esc(err.message)}</div>`;
         }
-        const keys = new Set(keysFor());
-        const list = gw.items.filter((it, i) => keys.has(gwKey(it, i)));
         pane.querySelector('.gwVerify').innerHTML = !list.length ? '' : `<h3 class="gwH">Verification</h3>
           <table class="gwTable"><caption class="srOnly">Verification per item</caption>
           <thead><tr><th scope="col">Item</th><th scope="col">Checks</th></tr></thead>
           <tbody>${list.map(it => `<tr><td><b>${esc(gwTitle(it))}</b></td>
             <td>${verifyHtml(it) || '<span class="muted">not verified yet</span>'}</td></tr>`).join('')}</tbody></table>`;
-      } else if (gw.step === 4) {
-        const rows = plannedRows(), out = excludedRows();
-        pane.innerHTML = `<h3 class="gwH">Will be pushed (${rows.length})</h3>
-          ${rows.length ? `<ul class="applyList">${rows.map(r => `<li class="planned"><b>${esc(r.title || r.key || '')}</b>
-            ${r.label ? `<span class="muted"> ${esc(r.label)}</span>` : ''}
-            ${(r.from != null || r.to != null) ? `<span class="cfFrom">${esc(shownValue(r.from))}</span>
-            <span class="cfArrow">→</span> <span class="cfTo">${esc(shownValue(r.to))}</span>` : ''}</li>`).join('')}</ul>`
-          : '<div class="empty"><p>Nothing is planned. Run the dry run from Review, or pick items on List.</p></div>'}
-          ${out.length ? `<h3 class="gwH">Will not be pushed (${out.length})</h3>
-            <ul class="applyList">${out.map(r => `<li class="bad"><b>${esc(r.title || r.key || '')}</b>
-              <span class="muted"> ${esc(r.reason || 'excluded')}</span></li>`).join('')}</ul>` : ''}
-          <p class="muted gwNote">A dry run. Nothing has been sent to Canvas.</p>`;
       } else {
         const done = gw.result && (gw.result.items || gw.result.pushed || gw.result.applied || gw.result.results);
         const rows = Array.isArray(done) && done.length ? done
@@ -567,7 +672,11 @@
           }).join('')}</ul>`
           : '<div class="empty"><p>Nothing has been applied in this course yet.</p></div>'}`;
       }
-      paintFoot();
+      if (gw.step <= 2) syncPicks(); else paintFoot();
+      if (focusId) {
+        const back = pane.querySelector(`[data-gw-focus="${CSS.escape(focusId)}"]`);
+        if (back) back.focus();
+      }
     }
 
     function btn(label, cls, id, title) {
@@ -575,19 +684,25 @@
     }
 
     function paintFoot() {
-      const n = count();
+      const n = gw.picked.size;
+      const total = gw.items.length;
       summary.textContent = summarySentence();
       let html = '';
       if (gw.step === 1) {
+        // Fetching only reads, so with nothing ticked it reads everything, and
+        // the button says so. An area whose fetch always reads everything
+        // (spec.fetchesAll) never pretends to follow the ticks.
+        const label = !total ? 'Fetch & scan'
+          : (spec.fetchesAll || !n) ? `Fetch & scan all ${total}` : `Fetch & scan ${n}`;
         html = (E.list ? btn('Refresh list', '', 'list', 'Read the names from Canvas; nothing is written') : '')
-          + btn(`Fetch & scan ${n}`, 'primary', 'fetch', 'Download the selected items and scan them for issues');
+          + btn(label, 'primary', 'fetch', 'Download and scan for issues. Nothing is written to Canvas.');
       } else if (gw.step === 2) {
-        html = (E.describe ? btn(spec.describeLabel || 'Describe images with Claude', 'ai', 'describe') : '')
-          + btn('Review fixes', 'primary', 'fixes', 'Compute the fixes; nothing is sent');
+        html = (E.describe ? btn((spec.describeLabel || 'Describe images with Claude') + (n ? ` (${n})` : ' (all)'), 'ai', 'describe') : '')
+          + btn(n ? `Review ${n}` : 'Review', 'primary', 'fixes', 'See the fixes for the ticked files. Nothing is sent.');
       } else if (gw.step === 3) {
-        html = btn('Dry run', 'primary', 'dry', 'Plan the push and show what would change');
-      } else if (gw.step === 4) {
-        html = btn(`Apply ${plannedRows().length}`, 'danger', 'apply', 'Write to Canvas. You are asked first.');
+        const m = applicable().length;
+        html = btn('Back to the list', '', 'back2') + btn(m ? `Apply ${m} to Canvas` : 'Apply to Canvas', 'danger', 'apply',
+          'Shows exactly what will be written and asks before anything is sent');
       } else {
         html = (E.restore ? btn('Restore previous bodies', 'danger', 'restore', 'Put the saved originals back. You are asked first.') : '')
           + btn('Back to list', '', 'back');
@@ -595,9 +710,10 @@
       foot.innerHTML = html;
       foot.querySelectorAll('[data-act]').forEach(b => { b.onclick = () => act(b.dataset.act); });
       const disable = (id, why) => { const b = foot.querySelector(`[data-act="${id}"]`); if (b) { b.disabled = true; b.title = why; } };
-      if (gw.step === 1 && !n) disable('fetch', 'Nothing to fetch: refresh the list or pick items');
-      if (gw.step === 2 && !n) disable('fixes', 'Nothing scanned yet');
-      if (gw.step === 4 && !plannedRows().length) disable('apply', 'Nothing is planned');
+      if (gw.step === 1 && !total) disable('fetch', 'Nothing listed yet: refresh the list');
+      if (gw.step === 2 && !n) disable('fixes', 'Tick the files to review, or use Select the ones with issues');
+      if (gw.step === 3 && !applicable().length) disable('apply', !n ? 'Nothing is ticked: go back to the list and tick the files'
+        : (spec.notReady || 'None of the ticked files is ready to send yet'));
       if (gw.step <= 2 && !E.fetch) disable('fetch', 'This kind has no fetch endpoint yet');
     }
 
@@ -606,20 +722,20 @@
       const body = { keys, kind: spec.kind };
       const after = step => res => { refresh().then(() => goto(step)); return res; };
       if (id === 'list') runMaybeJob(`Listing ${spec.label || 'items'}`, () => api(E.list, { body: {} }), after(1), { autoClose: true });
-      else if (id === 'fetch') runMaybeJob(`Fetching and scanning ${keys.length} ${spec.label || 'items'}`, () => api(E.fetch, { body }), after(2));
+      else if (id === 'fetch') runMaybeJob(`Fetching and scanning ${keys.length && !spec.fetchesAll ? keys.length : 'all'} ${spec.label || 'items'}`,
+        () => api(E.fetch, { body }), after(2));
       else if (id === 'describe') runMaybeJob(spec.describeLabel || 'Describing images with Claude', () => api(E.describe, { body }), after(2));
-      else if (id === 'fixes') runMaybeJob('Computing fixes', () => api(E.fixes, { body }), after(3), { autoClose: true });
-      else if (id === 'dry') runMaybeJob('Dry run', () => api(E.push, { body: { ...body, apply: false } }),
-        res => { gw.plan = res || null; after(4)(res); }, { autoClose: true });
-      else if (id === 'apply') runMaybeJob(spec.confirmTitle || `Applying ${plannedRows().length} changes`,
+      else if (id === 'fixes') goto(3);
+      else if (id === 'apply') runMaybeJob(spec.confirmTitle || `Applying ${applicable().length} changes`,
         token => api(E.push, { body: { ...body, apply: true, confirm: token } }),
-        res => { gw.result = res || null; announce('Applied to Canvas'); after(5)(res); },
+        res => { gw.result = res || null; announce('Applied to Canvas'); after(4)(res); },
         { title: spec.confirmTitle || 'Send this to Canvas?', verb: 'Yes, apply it' });
       else if (id === 'restore') runMaybeJob('Restoring previous bodies',
         token => api(E.restore, { body: { ...body, confirm: token } }),
-        res => { gw.result = res || null; after(5)(res); },
+        res => { gw.result = res || null; after(4)(res); },
         { title: 'Restore the previous bodies?', verb: 'Yes, restore them' });
       else if (id === 'back') goto(1);
+      else if (id === 'back2') goto(2);
     }
 
     async function refresh() {
@@ -634,7 +750,7 @@
         if (needs.length) needCards(needs, needsBox);
         if (!gw.touched && gw.state.step != null) {
           const s = typeof gw.state.step === 'number' ? gw.state.step : STEP_OF[String(gw.state.step).toLowerCase()];
-          if (s >= 1 && s <= 5) gw.step = s;
+          if (s >= 1 && s <= LAST_STEP) gw.step = s;
         }
         const print = JSON.stringify([gw.items, gw.state.summary]);
         if (print !== gw.print) { gw.print = print; paintSteps(); paintPane(); }
