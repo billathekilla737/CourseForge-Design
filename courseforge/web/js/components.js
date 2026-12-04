@@ -247,7 +247,7 @@
   /* Rows from GET /api/courses/<cid>/ledger: when, which area, the sentence,
      a link into Canvas, and Roll back where the area left an undo. */
   const AREA_WORDS = {
-    grade: 'Grade', a11y: 'Accessibility', docs: 'Accessibility', pdf: 'Accessibility',
+    a11y: 'Accessibility', docs: 'Accessibility', pdf: 'Accessibility',
     content: 'Build', build: 'Build', courseops: 'Tools', tools: 'Tools', assistant: 'Assistant',
   };
   function renderLedger(host, rows, opts = {}) {

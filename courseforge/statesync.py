@@ -1,20 +1,23 @@
-"""Carry Studio state between machines through Canvas user files.
+"""Carry a designer's work between machines through their Canvas user files.
 
-The standing roster, instructor notes, Assistant chats and unpublished Build
-drafts live on this computer under data/. They also live in the instructor's
-own Canvas user files under courseforge-design/state/, which no course copy
-or term rollover touches. A second computer signed into the same Canvas
-account hydrates from that folder on startup (and when you open Assistant or
-Build) and pushes when the local copy changes.
+Assistant chats and unpublished Build drafts live on this computer under
+data/. They also live in the designer's own Canvas user files, one folder per
+course: courseforge-design/courses/<course id>/. No course copy or term
+rollover touches that, and one designer holds work for many instructors'
+courses, so each course keeps to its own folder. A second computer signed into
+the same Canvas account hydrates from there when Assistant or Build opens, and
+pushes when the local copy changes.
 
-This is not the audit chain (courseforge-design/record) and not the grading
-handoff (canvas-grader/). Those stay as they are.
+Nothing about students is kept here. Studio carried an accommodations roster,
+nicknames, notes and attendance this way; Design has none of them.
+
+This is not the audit chain (courseforge-design/record).
 
 Envelope (one Canvas file per key)::
 
     {
       "schema": 1,
-      "key": "accommodations.json",
+      "key": "build-12345.json",
       "rev": 4,
       "written_at": "2026-09-21T18:00:00+00:00",
       "machine": {"id": "...", "name": "..."},
@@ -30,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,9 +41,16 @@ from typing import Any, Callable
 
 SCHEMA = 1
 FOLDER = "courseforge-design/state"
+# Where one course's work goes: courseforge-design/courses/<course id>.
+COURSES_FOLDER = "courseforge-design/courses"
 SIDECAR_DIR = ".statesync"
-KEY_ROSTER = "accommodations.json"
-ROSTER_KEY = KEY_ROSTER
+_COURSE_KEY = re.compile(r"^(?:assistant|build)-(\d+)\.json$")
+
+
+def folder_for(key: str) -> str:
+    """The Canvas folder a key lives in: its course's own, or the shared one."""
+    m = _COURSE_KEY.match(str(key or ""))
+    return f"{COURSES_FOLDER}/{m.group(1)}" if m else FOLDER
 
 
 def assistant_key(course_id) -> str:
@@ -199,8 +210,6 @@ def reconcile(local_payload: Any, remote: dict | None, side: dict,
             return True
         if not isinstance(value, dict):
             return False
-        if set(value.keys()) <= {"students", "updated"}:
-            return not (value.get("students") or [])
         files = value.get("files")
         if isinstance(files, dict):
             for name, body in files.items():
@@ -294,22 +303,29 @@ class StateSyncer:
         self._stop.set()
         self._changed.set()
 
-    def mark(self, key: str = KEY_ROSTER) -> None:
+    def mark(self, key: str) -> None:
         """Call after a local save so the worker pushes soon."""
         self._changed.set()
         self.last[key] = {**(self.last.get(key) or {}), "dirty": True, "at": _now()}
 
-    def mark_dirty(self, key: str = KEY_ROSTER) -> None:
+    def mark_dirty(self, key: str) -> None:
         self.mark(key)
 
-    def status(self, key: str = KEY_ROSTER) -> dict:
+    def status(self, key: str = "") -> dict:
+        """One key's state, or with no key a summary for /api/health: whether
+        sync is on, where work goes, and which keys are waiting to upload."""
+        if not key:
+            waiting = sorted(k for k, v in self.last.items()
+                             if isinstance(v, dict) and v.get("dirty"))
+            return {"enabled": self.enabled, "folder": COURSES_FOLDER,
+                    "machine": self.machine, "waiting": waiting}
         side = load_sidecar(self.root, key)
         info = self.last.get(key) or {}
         state = info.get("did") or info.get("action") or info.get("state") or (
             "in_sync" if side.get("rev") else "empty")
         return {
             "key": _safe_key(key),
-            "folder": self.folder,
+            "folder": folder_for(key),
             "enabled": self.enabled,
             "rev": int(side.get("rev") or info.get("rev") or 0),
             "sent_at": side.get("sent_at") or "",
@@ -345,7 +361,7 @@ class StateSyncer:
         if not self.enabled:
             return info if isinstance(info, dict) else None
         try:
-            env = pull(self.app.client, key, self.folder)
+            env = pull(self.app.client, key, folder_for(key))
         except Exception:  # noqa: BLE001
             return info if isinstance(info, dict) else None
         if env:
@@ -365,7 +381,7 @@ class StateSyncer:
         return env
 
     def put(self, key: str, payload: Any, force: bool = False) -> dict:
-        """Write payload through Canvas. Used by student notes."""
+        """Write payload through Canvas, keeping a local copy."""
         with self._lock:
             try:
                 path = self._local_blob(key)
@@ -386,41 +402,21 @@ class StateSyncer:
                 self.last[key] = {**self.last.get(key, {}), **out, "payload": payload}
             return out
 
-    def push(self, key: str = KEY_ROSTER, force: bool = False) -> dict:
-        """Upload one key now. Roster payload is read from disk."""
-        if key in (KEY_ROSTER, "accommodations"):
-            key = KEY_ROSTER
-            roster = getattr(self.app, "roster", None)
-            payload = {
-                "students": [s.to_json() for s in roster.load()] if roster else [],
-                "updated": _now(),
-            }
-        else:
-            env = self.get(key)
-            payload = (env or {}).get("payload")
-            if payload is None:
-                raise ValueError(f"nothing on this computer for {key} to send")
+    def push(self, key: str, force: bool = False) -> dict:
+        """Upload one key now."""
+        env = self.get(key)
+        payload = (env or {}).get("payload")
+        if payload is None:
+            raise ValueError(f"nothing on this computer for {key} to send")
         out = self._put(key, payload, force=force)
         if isinstance(out, dict) and out.get("action") == "diverged" and not force:
             raise Conflict(key, remote=out.get("remote"),
                            reason=out.get("reason") or "")
         return out
 
-    def hydrate_roster(self) -> dict:
-        roster = getattr(self.app, "roster", None)
-        if roster is None:
-            return {"action": "empty", "did": "empty", "reason": "no roster on this app"}
-        students = [s.to_json() for s in roster.load()]
-        payload = {"students": students, "updated": _now()}
-        return self.hydrate(KEY_ROSTER, payload, apply=self._apply_roster)
-
-    def hydrate(self, key: str = KEY_ROSTER, local_payload: Any = None,
+    def hydrate(self, key: str, local_payload: Any = None,
                 apply: Callable[[Any], None] | None = None,
                 skip_pull: bool = False) -> dict:
-        if key in ("accommodations",) and key != KEY_ROSTER:
-            key = KEY_ROSTER
-        if key == KEY_ROSTER and local_payload is None and apply is None:
-            return self.hydrate_roster()
         if local_payload is None:
             got = self.get(key)
             local_payload = (got or {}).get("payload") or {}
@@ -432,7 +428,7 @@ class StateSyncer:
             return {"action": "skipped", "did": "skipped", "reason": "no Canvas client yet"}
         with self._lock:
             try:
-                remote = pull(client, key, self.folder)
+                remote = pull(client, key, folder_for(key))
             except Exception as exc:  # noqa: BLE001
                 out = {"action": "error", "did": "error",
                        "reason": f"{type(exc).__name__}: {exc}"}
@@ -506,33 +502,24 @@ class StateSyncer:
         take = (take or "").strip().lower()
         if take not in ("local", "remote"):
             raise ValueError("take must be local or remote")
-        roster = getattr(self.app, "roster", None)
-        if key in (KEY_ROSTER, "accommodations"):
-            key = KEY_ROSTER
         if local_payload is None:
-            if key == KEY_ROSTER and roster is not None:
-                local_payload = {"students": [s.to_json() for s in roster.load()],
-                                 "updated": _now()}
-            else:
-                local_payload = (self.last.get(key) or {}).get("payload")
-                if local_payload is None:
-                    path = self._local_blob(key)
-                    if path.is_file():
-                        try:
-                            local_payload = json.loads(path.read_text(encoding="utf-8"))
-                        except (OSError, ValueError):
-                            local_payload = {}
-                    else:
+            local_payload = (self.last.get(key) or {}).get("payload")
+            if local_payload is None:
+                path = self._local_blob(key)
+                if path.is_file():
+                    try:
+                        local_payload = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
                         local_payload = {}
+                else:
+                    local_payload = {}
         client = self.app.client
-        remote = pull(client, key, self.folder)
+        remote = pull(client, key, folder_for(key))
         if take == "remote":
             if remote is None:
                 raise ValueError("Canvas has no copy to take")
             payload = remote.get("payload")
-            if key == KEY_ROSTER:
-                self._apply_roster(payload)
-            elif apply:
+            if apply:
                 apply(payload)
             self._remember(key, payload)
             save_sidecar(self.root, key, {
@@ -557,7 +544,7 @@ class StateSyncer:
         side = load_sidecar(self.root, key)
         remote = None
         try:
-            remote = pull(self.app.client, key, self.folder)
+            remote = pull(self.app.client, key, folder_for(key))
         except Exception:  # noqa: BLE001
             if not force:
                 raise
@@ -575,7 +562,7 @@ class StateSyncer:
         return out
 
     def _upload(self, key: str, payload: Any, rev: int) -> dict:
-        env = push(self.app.client, key, payload, self.machine, rev=rev, folder=self.folder)
+        env = push(self.app.client, key, payload, self.machine, rev=rev, folder=folder_for(key))
         save_sidecar(self.root, key, {
             "rev": env["rev"],
             "sha256": env["sha256"],
@@ -600,8 +587,6 @@ class StateSyncer:
 
     def _flush_dirty(self) -> None:
         for key, info in list(self.last.items()):
-            if key in (KEY_ROSTER, "accommodations"):
-                continue
             if not (info or {}).get("dirty"):
                 continue
             if not self._local_blob(key).is_file():
@@ -612,20 +597,6 @@ class StateSyncer:
                 pass
             except Exception:  # noqa: BLE001
                 pass
-
-    def _apply_roster(self, payload: Any) -> None:
-        roster = self.app.roster
-        rows = (payload or {}).get("students") if isinstance(payload, dict) else payload
-        if not isinstance(rows, list):
-            raise ValueError("Canvas roster payload has no students list")
-        parsed = []
-        from . import accommodations
-        for row in rows:
-            try:
-                parsed.append(accommodations.parse_student(row))
-            except (ValueError, TypeError):
-                continue
-        roster.save(parsed)
 
     def _course_list_ready(self) -> bool:
         """The home page reads courses.json. Until it exists, leave Canvas
@@ -647,22 +618,6 @@ class StateSyncer:
                 continue
             try:
                 if self.enabled:
-                    self.hydrate_roster()
-                    try:
-                        from . import nicknames
-                        nicknames.reconcile(self.app)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    try:
-                        from . import watchnotes
-                        watchnotes.reconcile(self.app)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    try:
-                        from .attendance import book as attendance_book
-                        attendance_book.push_outstanding(self.app)
-                    except Exception:  # noqa: BLE001
-                        pass
                     self._flush_dirty()
             except Exception:  # noqa: BLE001
                 pass

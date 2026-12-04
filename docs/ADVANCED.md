@@ -1,31 +1,33 @@
 # CourseForge Design: technical details
 
-The [README](../README.md) is the short version for instructors. This page
+The [README](../README.md) is the short version for designers. This page
 keeps everything else: each area in full, the safety rules, what follows you
 to another PC, setup from git, the command line, configuration, updates and
 the repository layout.
 
-CourseForge Design grew out of two tools by the same author: **canvas-grader** (the review UI
-and the safety model) and **CourseForge** (the ADA remediation toolkit, the
-PDF/UA engine, the content builder, the Assistant). Both are superseded by this
-repository. See [MIGRATION.md](MIGRATION.md) for what moved where.
+CourseForge Design is CourseForge Studio with grading and everything about
+students taken out, for instructional designers working on someone else's
+course. What was removed and why is in [CUT-LIST.md](CUT-LIST.md).
 
 ---
 
 ## What each area does
 
-Open a course and you get these areas. Use any of them alone.
+Find a course on the home page (the courses you are enrolled in as designer,
+teacher or TA, or the search box: a name, a course code like `ENG 1113`, an
+instructor's name, or a Canvas course id), open it, and you get these areas.
+Use any of them alone. The search uses Canvas's own course search when your
+account administers a sub-account; otherwise it searches your enrolled courses
+and opens any course by id.
 
 | Area | What it is for |
 |---|---|
-| **Grade** | Pulls an assignment's rubric and submissions, drafts a rubric-aligned grade and a two-sentence comment for every student with Claude, runs every word it wrote back through the `/humanizer` skill so it reads as a person wrote it, and gives you a side-by-side review before a single point reaches Canvas. Insights, curves, overlap check, a teaching read, quiz settings and accommodations, the term schedule. The manual is [GRADING.md](GRADING.md). |
 | **Accessibility** | Brings an existing course up to ADA / Ally: restyles every page, assignment, discussion, quiz description and the syllabus with a gate that proves the visible text did not change, then pushes in place. Fixes PowerPoint and Word files (alt text, slide titles, header rows). Fixes PDFs with a PDF/UA-1 engine (OCR layer, tag tree, title and language, fonts) validated with veraPDF, describes figures with Claude, and uploads over the originals so links keep working. Edits text inside PDFs and Office files (a former instructor's name in every handout). Two jobs, named as such on the tab row: **Fix accessibility** (Pages, PowerPoint, Word, PDFs) makes a file usable by a screen reader; **Find and replace** (in PDFs, in Office files) changes the words inside one and has nothing to do with accessibility. |
 | **Build** | Drafts a page, syllabus, assignment, graded discussion, quiz or study guide in the school's Canvas-safe template, checks it against the style rules, and places it in the module you choose, unpublished by default. Project manifests for whole modules. Rubrics. |
 | **Tools** | Export a course to `.imscc`, import a cartridge, copy a course into a sandbox. Roll due dates to a new term from the academic calendar with a week-by-week table to approve. Trim the left navigation. Back up a quiz before rewriting it. Cross-reference the course against the state learning outcomes for its program. |
-| **Assistant** | A Claude Code session for the course, in the browser. Say what you want in plain English. Ask about a student by name and it answers from what the Studio has graded on this machine, by tag, without a name ever leaving it. It drives the same verbs as the buttons, and every time it wants to change Canvas a card appears asking you to Allow or Deny. No answer means no. |
-| **Attendance** | Mark who was here, tardy, or absent, and see it on the term calendar. Nothing is written to the gradebook. |
+| **Assistant** | A Claude Code session for the course, in the browser. Say what you want in plain English. It drives the same verbs as the buttons, and every time it wants to change Canvas a card appears asking you to Allow or Deny. No answer means no. It has no student verbs and cannot read a roster. |
 | **Reports** | Two things you show somebody else. An accessibility score with a before and an after, measured from the originals kept on this machine, so "this course went from 35 to 100" is a sentence you can say to a dean. And every syllabus checked against the statements your college requires -- ADA, academic integrity, attendance, Title IX -- as one table. Neither writes anything. |
-| **Record** | Every change the Studio made in the course, written down as it happened: what, when, on whose account, and for which student where a student is the point. Each entry carries the fingerprint of the one before it, so an edit after the fact shows up. Kept in your own Canvas files as well as on the PC. The manual is [RECORD.md](RECORD.md). |
+| **Record** | Every change CourseForge made in the course, written down as it happened: what, when, and on whose account. Each entry carries the fingerprint of the one before it, so an edit after the fact shows up. Kept in your own Canvas files as well as on the PC. The manual is [RECORD.md](RECORD.md). |
 
 Four rules hold everywhere:
 
@@ -36,37 +38,27 @@ Four rules hold everywhere:
   comparison; fixed PDFs must survive an independent text and render check or
   they are deleted and queued for a person; documents that fail verification
   are never uploaded.
-- **Student data stays on this machine** except the few blobs copied to your
-  own Canvas user files so a second computer can pick them up. Type a real
-  name anywhere a model is involved and it is swapped for a tag first --
-  `S-001` while grading, `Student-1` in the Assistant -- and swapped back on
-  the way to your screen. The list of who is who never leaves your computer.
-  Every area except grading works through a Canvas client that cannot reach
-  submissions, grades or rosters at all. Type `@` in the Assistant for the
-  roster, so the spelling is never yours to get wrong, and a name typed a
-  keystroke off is stopped and queried rather than sent as written. The
-  details are in [NAMES.md](NAMES.md).
+- **No students, ever.** Every Canvas call goes through one client scoped to
+  course content. It refuses submissions, grades, enrollments, users and
+  conversations before anything is sent (`canvas_policy.py`), so no screen,
+  verb or Assistant prompt can fetch a roster.
 - **What it did is written down.** Every Canvas write goes into a chained,
-  tamper-evident record kept in your own Canvas files, with accommodations and
-  grades named by student. See [RECORD.md](RECORD.md).
+  tamper-evident record kept in your own Canvas files, naming the designer
+  whose token made it. See [RECORD.md](RECORD.md).
 
 ### What follows you to another PC
 
-Logging into Canvas on a second computer is not the same as having Studio
-state. A token still has to be pasted there, and Claude still has to be
-signed in.
+Saved work goes into **your own** Canvas user files, one folder per course,
+so a second computer you sign in on can pick it up. A token still has to be
+pasted there, and Claude still has to be signed in.
 
 | Follows you | How |
 |---|---|
-| Posted grades, applied quiz extras, deadline overrides, Inbox threads, pushed pages | Live Canvas |
-| Standing accommodations roster | Copied to **Files → courseforge-design → state** |
-| Instructor notes on a student | Same folder, `students-<id>.json` |
-| Assistant chats | Same folder, `assistant-<course>.json` (tags, not names). The transcript follows you; Claude's session id does not resume on another PC |
+| Pushed pages, files, quizzes, settings | Live Canvas |
+| Assistant chats | **Files → courseforge-design → courses → `<course id>`**, `assistant-<course>.json`. The transcript follows you; Claude's session id does not resume on another PC |
 | Unpublished Build drafts | Same folder, `build-<course>.json` |
-| Grade drafts in progress | Only if you handed that assignment off (`canvas-grader/`) |
-| Identity maps (`names.json`, `map.json`) | Never. Rebuilt from the live roster |
 | Accessibility work in progress | This PC only |
-| Record / audit chain | Uploaded as evidence; the other PC does not yet boot from it |
+| Record / audit chain | **Files → courseforge-design → record**. Uploaded as evidence; the other PC does not yet boot from it |
 
 ---
 
@@ -77,7 +69,7 @@ signed in.
 - A **Canvas API token** for your own account (the setup screen walks you through it)
 - Optional, for the PDF fixer's OCR and compliance proof: **Tesseract**, **veraPDF** and a **Java** runtime.
   The first launch offers to install all three. Tesseract and Java come from
-  winget; veraPDF has no package anywhere, so the Studio fetches the project's
+  winget; veraPDF has no package anywhere, so the app fetches the project's
   own installer, checks it against a known hash and runs it unattended into
   your user folder, where no administrator rights are needed. You can decline:
   everything else works without them, and the accessibility area says what is
@@ -95,7 +87,7 @@ pip install -r requirements.lock
 pip install -e .
 ```
 
-`requirements.lock` pins hashes for the libraries that parse student files. Re-check with `python -m pip_audit -r requirements.lock` when you bump them.
+`requirements.lock` pins hashes for the libraries that parse course files. Re-check with `python -m pip_audit -r requirements.lock` when you bump them.
 
 Someone who does not use git can instead take
 [the latest zip](https://github.com/billathekilla737/CourseForge-Design/archive/refs/heads/main.zip),
@@ -123,10 +115,9 @@ Check everything:
 python -m courseforge doctor
 ```
 
-To prove the whole thing works without touching a live course, work through
-[TEST-PLAN.md](TEST-PLAN.md): preflight commands, a safety check
-that nothing writes without a confirmation, and a numbered walk through every
-area with what each step should show.
+To try it without touching a live course, follow "How to test this build" in
+[CUT-LIST.md](CUT-LIST.md). [TEST-PLAN.md](TEST-PLAN.md) is Studio's full plan
+and still has grading steps; skip those.
 
 ## Running it
 
@@ -137,7 +128,7 @@ Closing that window stops the server and any Claude work in flight.
 **From a terminal:**
 
 ```bash
-python -m courseforge serve      # http://127.0.0.1:8900
+python -m courseforge serve      # http://127.0.0.1:8910
 ```
 
 Run it from a normal terminal, not from inside a Claude Code session, so the
@@ -156,7 +147,6 @@ python -m courseforge a11y push --course 734391 --apply    # asks for a typed ye
 python -m courseforge pdf fix --course 734391
 python -m courseforge course due-dates --course 734391
 python -m courseforge record --course 734391 --verify
-python -m courseforge students show --course 734391 --who Student-14
 python -m courseforge --help
 ```
 
@@ -172,13 +162,13 @@ A verb that writes to Canvas does nothing without `--apply`, and prints the plan
 | Key | Default | Notes |
 |---|---|---|
 | `base_url` | `https://mgccc.instructure.com` | Your Canvas host |
-| `model` | `opus` | Grading model (`opus`, `sonnet`, `haiku`) |
+| `enrollment_types` | `designer, teacher, ta` | Which of your roles list a course on the home page |
+| `model` | `opus` | Model for Build and the fixers (`opus`, `sonnet`, `haiku`) |
 | `describe_model` | `sonnet` | Alt text and image descriptions |
 | `a11y_look` | `clean` | Restyle look; `clean` scores zero advisory flags in Ally |
 | `pdf_jobs` | `0` | PDF engine worker processes; 0 = CPU count minus 2 |
 | `assistant_ask_timeout_s` | `1200` | An unanswered Allow/Deny is a Deny after this long |
 | `allow_canvas_writes` | `true` | Hard read-only lock when `false` |
-| `pseudonymize` | `true` | Swap student names for tags before anything reaches a model |
 | `audit_to_canvas` | `true` | Keep the record of actions in your own Canvas user files |
 | `llm_backend` | `cli` | `api` switches to an API key (hosted build; see below) |
 
@@ -201,7 +191,7 @@ startup.
 What an update never touches:
 
 * `config.json` — your port, models and settings;
-* `data/` — every draft, extracted submission and record;
+* `data/` — every draft, backup and record;
 * your Canvas token, which lives outside the folder entirely;
 * `.git`, if this copy is a checkout.
 
@@ -212,6 +202,10 @@ If the update source is unreachable — no network, or the repository is private
 and this copy has no credential — the window says so on the version line and
 carries on. The check never blocks startup and never raises.
 
+**The repository is private today.** Until it is made public, the Update
+button needs a GitHub token with read access in the `GITHUB_TOKEN` environment
+variable on each designer's PC.
+
 ### Settings
 
 | Key | Default | What it does |
@@ -220,12 +214,14 @@ carries on. The check never blocks startup and never raises.
 | `update_repo` | `billathekilla737/CourseForge-Design` | Pinned. Any other value is refused |
 | `update_branch` | `main` | Which branch counts as current |
 
-A colleague who was handed a folder needs none of this: the source is public,
-so the button works with no GitHub account, no git, and no terminal.
+Once the repository is public, a colleague who was handed a folder needs none
+of this: the button works with no GitHub account, no git, and no terminal.
+Studio's repository is refused as an update source, so a Design install never
+turns into Studio.
 
 ### Publishing a new version
 
-The source is the public repository at
+The source is the repository at
 [billathekilla737/CourseForge-Design](https://github.com/billathekilla737/CourseForge-Design).
 That is what every install checks. Pushing `main` publishes:
 
@@ -236,8 +232,8 @@ git push origin main
 Nothing else is needed -- no tags, no release notes, no uploaded files: the
 button reads the commit subjects between the user's version and the branch head.
 
-The public repository must never carry student data, and neither must its
-history. `config.json`, `data/` and every token are gitignored, which is what
+The repository must never carry student data or a token, and neither must
+its history. `config.json`, `data/` and every token are gitignored, which is what
 keeps that true.
 
 ## Layout
@@ -251,11 +247,10 @@ courseforge/             the app
   canvas*.py             Canvas client; canvas_policy.py decides what each area may touch
   llm.py                 one seam for every model call (claude_cli.py locally, claude_api.py hosted)
   secrets.py             encrypted token storage
-  identity.py            real names in, Student-N out, for the Assistant
   audit.py               the chained record of what was done, and its Canvas copy
   a11y/ docs/ pdf/ content/ courseops/ assistant/   the areas
   record/                the record of actions
-  hub/                   the course hub
+  hub/                   the home page, course search and the course hub
   knowledge/             the remediation, style and Canvas-API knowledge the tool and the Assistant follow
   web/                   the UI (vanilla JS, no build step)
 skill/                   the Claude Code skill the Assistant loads
@@ -274,9 +269,8 @@ and a phased rollout are in [DEPLOYMENT-SCHOOL.md](DEPLOYMENT-SCHOOL.md).
 
 ## Documentation
 
-- [GRADING.md](GRADING.md): the grading manual
+- [CUT-LIST.md](CUT-LIST.md): what was taken out of Studio, and how to test this build
 - [RECORD.md](RECORD.md): the record of actions, and how to check it
-- [NAMES.md](NAMES.md): what is swapped before anything reaches a model
 - [UI-DESIGN.md](UI-DESIGN.md): how the UI is organised
 - [AREA-CONTRACT.md](AREA-CONTRACT.md) and [FRONTEND-CONTRACT.md](FRONTEND-CONTRACT.md): how to add an area
 - [MIGRATION.md](MIGRATION.md): from canvas-grader and CourseForge

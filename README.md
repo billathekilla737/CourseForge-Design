@@ -5,9 +5,9 @@ computer and uses Claude (AI) to help an instructor fix, restyle and build their
 Canvas course, with the designer driving and the instructor sitting beside them.
 
 It is built from CourseForge Studio, the instructor's version, with grading and
-everything about students taken out. **That work is in progress:** the grading
-screens are still in this copy for now. See [docs/CUT-LIST.md](docs/CUT-LIST.md)
-for what is leaving, what stays, and what's being added.
+everything about students taken out. It never downloads a roster, a submission
+or a grade. See [docs/CUT-LIST.md](docs/CUT-LIST.md) for what was removed, what
+stays, what's coming next, and how to test this build.
 
 ## What it does
 
@@ -22,6 +22,9 @@ for what is leaving, what stays, and what's being added.
 
 ## How it works for a designer
 
+- **Find the course.** The home page lists the courses you're enrolled in as
+  designer, teacher or TA. When someone walks in, type their course name, code
+  (`ENG 1113`), their name, or the Canvas course id into **Find a course**.
 - **Your own accounts.** Each designer signs in with their own Canvas token and
   their own Claude subscription. Instructors never hand over a key.
 - **Your work is kept in your Canvas files.** Drafts and the record of changes

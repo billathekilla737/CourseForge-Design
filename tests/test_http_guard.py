@@ -1,7 +1,6 @@
 """Host allow-list, per-launch API key, and student-file MIME rules."""
 from __future__ import annotations
 
-import base64
 import http.client
 import inspect
 import json
@@ -13,9 +12,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from courseforge import inbox, server
+from courseforge import server
 from courseforge.assistant import routes as _assistant_routes  # noqa: F401
-from courseforge.inboxarea import routes as _inbox_routes  # noqa: F401
 from courseforge.routing import _error_payload
 from courseforge.store import Store
 
@@ -28,49 +26,13 @@ class HostAndKeyHelpers(unittest.TestCase):
         self.assertFalse(server.api_host_allowed("127.0.0.1:8901", 8900))
         self.assertFalse(server.api_host_allowed("127.0.0.1", 8900))
 
-    def test_html_and_svg_are_attachments(self):
-        ctype, attach = server.student_file_response("x.html")
-        self.assertEqual(ctype, "application/octet-stream")
-        self.assertTrue(attach)
-        ctype, attach = server.student_file_response("icon.svg")
-        self.assertEqual(ctype, "application/octet-stream")
-        self.assertTrue(attach)
-
-    def test_images_video_glb_are_inline(self):
-        self.assertEqual(server.student_file_response("a.png"), ("image/png", False))
-        self.assertEqual(server.student_file_response("a.mp4"), ("video/mp4", False))
-        self.assertEqual(server.student_file_response("a.glb"), ("model/gltf-binary", False))
-
-    def test_download_flag_forces_octet_stream(self):
-        ctype, attach = server.student_file_response("a.png", download=True)
-        self.assertEqual(ctype, "application/octet-stream")
-        self.assertTrue(attach)
-
-    def test_a_page_image_stays_inside_the_files_folder(self):
-        """Scanned PDF pages live in <stem>-pages/. A .. segment must not
-        walk out of that folder, and a random subfolder is not a page."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            folder = root / "essay-pages"
-            folder.mkdir()
-            page = folder / "page-1.png"
-            page.write_bytes(b"\x89PNG")
-            (root / "pic.png").write_bytes(b"\x89PNG")
-            self.assertEqual(server.submission_file(root, "pic.png"),
-                             (root / "pic.png").resolve())
-            self.assertEqual(server.submission_file(root, "essay-pages/page-1.png"),
-                             page.resolve())
-            self.assertIsNone(server.submission_file(root, "essay-pages/../pic.png"))
-            self.assertIsNone(server.submission_file(root, "../pic.png"))
-            (folder / "notes.html").write_text("<script>x</script>", encoding="utf-8")
-            self.assertIsNone(server.submission_file(root, "other/page-1.png"))
-            self.assertIsNone(server.submission_file(root, "essay-pages/notes.html"))
-
     def test_set_settings_allow_list_stays_narrow(self):
+        """The page may change the model and nothing else: not the Canvas
+        address, not the update repo, not the write lock."""
         src = inspect.getsource(server.App.set_settings)
-        self.assertIn(
-            'allowed = {"model", "vision_model", "grading_concurrency", "pseudonymize"}',
-            src)
+        self.assertIn('if "model" in changes:', src)
+        for other in ("base_url", "update_repo", "allow_canvas_writes", "canvas_hosts"):
+            self.assertNotIn(f'"{other}" in changes', src)
 
 
 class _FakeApp:
@@ -108,14 +70,6 @@ class LiveApiGuard(unittest.TestCase):
         # LIFO: shutdown the loop first, then close the socket.
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
-
-        files = self.app.store.assignment_dir("1", "2") / "files"
-        files.mkdir(parents=True, exist_ok=True)
-        (files / "x.html").write_text("<script>alert(1)</script>", encoding="utf-8")
-        (files / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        page = files / "essay-pages"
-        page.mkdir()
-        (page / "page-1.png").write_bytes(b"\x89PNG\r\n\x1a\n")
 
     def _call(self, method, path, headers=None, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -164,37 +118,6 @@ class LiveApiGuard(unittest.TestCase):
         self.assertIn("worker-src 'self' blob: data:", policy)
         self.assertNotIn("unsafe-eval", policy.replace("'wasm-unsafe-eval'", ""))
 
-    def test_html_file_is_attachment_octet_stream(self):
-        status, headers, raw = self._call("GET", "/api/a/1/2/file?name=x.html", {
-            "X-Studio-Key": self.key,
-        })
-        self.assertEqual(status, 200)
-        self.assertEqual(headers.get("content-type"), "application/octet-stream")
-        self.assertIn("attachment", headers.get("content-disposition", ""))
-        self.assertEqual(headers.get("x-content-type-options"), "nosniff")
-        self.assertIn(b"<script>", raw)
-
-    def test_a_rendered_pdf_page_is_inline(self):
-        status, headers, _ = self._call(
-            "GET", "/api/a/1/2/file?name=essay-pages/page-1.png", {
-                "Cookie": f"{server.STUDIO_COOKIE}={self.key}",
-            })
-        self.assertEqual(status, 200)
-        self.assertEqual(headers.get("content-type"), "image/png")
-        status, _, _ = self._call(
-            "GET", "/api/a/1/2/file?name=essay-pages/../pic.png", {
-                "X-Studio-Key": self.key,
-            })
-        self.assertEqual(status, 404)
-
-    def test_png_is_inline(self):
-        status, headers, _ = self._call("GET", "/api/a/1/2/file?name=pic.png", {
-            "Cookie": f"{server.STUDIO_COOKIE}={self.key}",
-        })
-        self.assertEqual(status, 200)
-        self.assertEqual(headers.get("content-type"), "image/png")
-        self.assertNotIn("attachment", headers.get("content-disposition", ""))
-
     def test_permission_with_hook_secret_skips_the_browser_key(self):
         status, _, raw = self._call("POST", "/api/assistant/permission", body={
             "secret": self.hook,
@@ -215,24 +138,6 @@ class LiveApiGuard(unittest.TestCase):
             "X-Studio-Key": self.key,
             "Origin": f"http://127.0.0.1:{self.port}",
         }, body=body)
-
-    def test_a_pasted_picture_reaches_the_inbox_through_the_real_handler(self):
-        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-        status, _, raw = self._post_as_page("/api/inbox/77/attach", {
-            "name": "image.png", "type": "image/png",
-            "data": base64.b64encode(png).decode("ascii")})
-        self.assertEqual(status, 200, raw)
-        chip = json.loads(raw.decode("utf-8"))
-        self.assertEqual((self.tmp / inbox.OUTBOX / chip["id"]).read_bytes(), png)
-
-    def test_the_largest_attachment_still_fits_in_one_request(self):
-        """The server silently reads no body past MAX_BODY_BYTES. A file at the
-        attach limit, as base64 inside JSON, has to come in under it."""
-        status, _, raw = self._post_as_page("/api/inbox/77/attach", {
-            "name": "big.bin", "type": "application/octet-stream",
-            "data": base64.b64encode(b"\x00" * inbox.MAX_ATTACH_BYTES).decode("ascii")})
-        self.assertEqual(status, 200, raw[:300])
-        self.assertEqual(json.loads(raw.decode("utf-8"))["size"], inbox.MAX_ATTACH_BYTES)
 
     def test_index_carries_the_secret(self):
         status, headers, raw = self._call("GET", "/")

@@ -18,7 +18,7 @@ from pathlib import Path
 from tkinter import font as tkfont
 from tkinter import messagebox
 
-from . import __version__, blender, llm, update
+from . import __version__, llm, update
 from .canvas import CanvasClient
 from .config import APP_DIR, Config
 from .server import build_server
@@ -400,7 +400,7 @@ class Launcher:
                     pass
             if self.thread is not None:
                 self.thread.join(timeout=5)
-            for mod in (llm, blender):
+            for mod in (llm,):
                 try:
                     mod.shutdown_all()
                 except Exception:  # noqa: BLE001

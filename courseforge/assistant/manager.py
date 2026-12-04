@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 
-from .. import claude_cli, identity, ledger
+from .. import claude_cli, ledger
 from . import gate, session as S
 from . import sync as asst_sync
 
@@ -72,6 +72,48 @@ def auto_decision(mode: str, kind: str):
             return ("allow", "Plan mode: a local read.", "plan")
     return None
 
+
+
+
+class _AsTyped:
+    """A message with nothing swapped out of it."""
+    ambiguous: list = []
+    near: list = []
+
+    def __init__(self, text: str):
+        self.text = text
+
+    def sentence(self) -> str:
+        return ""
+
+    def view(self) -> dict:
+        return {"swapped": [], "ambiguous": [], "near": []}
+
+
+class _NoNames:
+    """The name map's shape, with no names in it."""
+    enabled = False
+
+    def __len__(self) -> int:
+        return 0
+
+    def mask(self, text: str, allow_near: bool = False) -> _AsTyped:  # noqa: ARG002
+        return _AsTyped(text)
+
+    def unmask(self, text: str) -> str:
+        return text
+
+    def unmask_event(self, ev: dict) -> dict:
+        return ev
+
+    def hold_len(self, text: str) -> int:  # noqa: ARG002
+        return 0
+
+    def roster_note(self) -> str:
+        return ""
+
+
+NO_NAMES = _NoNames()
 
 class NameProblem(ValueError):
     """A message stopped because of a student's name, with what to do about it.
@@ -283,17 +325,10 @@ class Manager:
                 self.courses[cid] = c
             return c
 
-    def names(self, course_id, refresh: bool = False):
-        """This course's real-name-to-tag map.
-
-        Never raises: a map with nobody in it swaps nothing, and the rail says
-        so rather than letting the composer look broken because Canvas was
-        slow.
-        """
-        try:
-            return identity.for_course(self.app, course_id, refresh=refresh)
-        except Exception:  # noqa: BLE001
-            return identity.NameMap(course_id, [], enabled=False)
+    def names(self, course_id, refresh: bool = False):  # noqa: ARG002
+        """Studio swapped student names for tags here. Design never reads a
+        roster, so there is nothing to swap: text goes out as typed."""
+        return NO_NAMES
 
     def course_name(self, course_id) -> str:
         """From the picker's cache only; never a Canvas call on this path."""

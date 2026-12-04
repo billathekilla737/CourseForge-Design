@@ -1,0 +1,32 @@
+/* CourseForge Design - the home page's course search and list groups. The
+   rest of the home layout (the two-column grid, rows, the resume band) lives
+   in style.css under #viewPicker.pickerHome. */
+
+.homeSearch{display:flex;flex-direction:column;gap:6px;margin:4px 0 16px;
+  padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius);
+  background:var(--panel)}
+.homeSearchLabel{font-size:13px;font-weight:650}
+.homeSearchRow{display:flex;gap:8px;align-items:stretch}
+.homeSearchRow input{flex:1;min-width:0;padding:9px 12px;font:inherit;font-size:14px;
+  color:var(--ink);background:var(--bg);border:1px solid var(--line);
+  border-radius:calc(var(--radius) - 2px)}
+.homeSearchRow input:focus{outline:2px solid var(--accent);outline-offset:1px}
+
+#homeSearchOut:empty{display:none}
+#homeSearchOut{margin:-6px 0 16px}
+#homeSearchOut > .hint{margin:8px 2px 0}
+.homeResults .pickRow{cursor:pointer}
+
+/* One row per course: code chip, name with its term and teacher under it,
+   and a pill on the right. */
+.pickRow.homeRow{grid-template-columns:auto minmax(0,1fr) auto;align-items:center}
+.homeRow .nm,.homeRow .sub{display:block}
+.homeRow .pickCode{min-width:5.5em;text-align:center}
+
+.homeGroup{margin:14px 0 8px;font-size:11px;font-weight:650;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--muted)}
+#pickerBody > .homeGroup:first-child{margin-top:0}
+
+@media (max-width:600px){
+  .homeSearchRow{flex-direction:column}
+}

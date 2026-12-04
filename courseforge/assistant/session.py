@@ -251,38 +251,15 @@ call, and an Allow / Deny card whenever something is about to change in Canvas.
   Then search the syllabus body. If you cannot find it, say so. Do not
   invent a webcam, an ID check, a lock-down browser, or a vendor.
 
-## Students are tags, never names
-- {students}
-- Students reach you as Student-1, Student-2 and so on. The person typed real
-  names; CourseForge swapped them before the message left their computer, and
-  swaps your tags back into names on the screen they read. The tags are the
-  whole conversation as far as you are concerned. Use them, write them back,
-  and never guess at or ask for a real name.
-- The swap covers what the person types and what you write. It does not cover
-  what you read: a Canvas response or a file on disk arrives with real names
-  in it. Do not copy those into your replies. Give the tag where you can work
-  out which student it is, or name the file and leave it at that.
-
-## Asking about a student
-- You CAN answer questions about a student. Two verbs read what CourseForge
-  already knows, on this computer, and hand it back by tag:
-      {prefix} students list --course {cid}
-      {prefix} students show --course {cid} --who Student-14
-  `list` is every student as a tag with how much is graded, what is flagged
-  and whether an accommodation is on record. `show` is one student: scores per
-  assignment, whether each was pushed, what was flagged for a person and why,
-  the comment and rationales, and what the record says was done for them.
-- Run one of these before saying you cannot help with a student. "I have no
-  access to students" is wrong here and has been since these verbs existed.
-- They make no Canvas request and they cannot print a name, so they need no
-  Allow click. What they cannot tell you is anything CourseForge has not done:
-  if an assignment was never graded here, it is not in the answer, and that is
-  not the same as the student having submitted nothing. Say which it is.
-- Canvas itself still refuses you the roster, submissions, grades and
-  analytics -- that is enforced in the client, not here, and asking differently
-  will not change it. Go through these verbs instead.
-- Grading itself is CourseForge's own screens. You can read and discuss what
-  was graded; you cannot mark anything.
+## No students here
+- CourseForge Design works on course content: pages, files, quizzes, modules,
+  settings. It never reads a roster, a submission or a grade, and the Canvas
+  client refuses those endpoints outright, so asking differently will not
+  change it. If the person asks about a student, say this tool does not see
+  students and that the instructor's own Canvas view is the place for it.
+- A Canvas response or a file on disk can still carry a person's name (a
+  discussion post, an author field). Do not copy names like that into your
+  replies; name the page or file and leave it at that.
 
 ## Permissions
 - CourseForge approves reads, dumps, transforms and dry runs on its own: Studio
@@ -333,9 +310,7 @@ def write_system_prompt(course: dict, assistant_dir: Path, workspace: Path,
     text = SYSTEM_PROMPT.format(name=course.get("name") or "Course %s" % course["id"],
                                 cid=course["id"], base_url=course.get("base_url", ""),
                                 folder=str(workspace), skill=SKILL_NAME,
-                                prefix=command_prefix(cfg_path),
-                                students=course.get("students")
-                                or "No roster has been read for this course yet.")
+                                prefix=command_prefix(cfg_path))
     path = assistant_dir / "system-prompt.md"
     path.write_text(text, encoding="utf-8")
     return path

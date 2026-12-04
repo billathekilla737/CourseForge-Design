@@ -46,14 +46,6 @@ class RegexStrings(unittest.TestCase):
     only symptom is a duplicated first name in the composer.
     """
 
-    def test_the_name_repair_joins_on_a_real_whitespace_class(self):
-        src = (WEB / "js" / "assistant.js").read_text(encoding="utf-8")
-        self.assertIn("function repairName", src, "the helper was renamed")
-        self.assertIn(r"join('\\s+')", src,
-                      r"the separator must be '\\s+' in the source, so the "
-                      r"built pattern is \s+ and not the letter s")
-        self.assertNotIn(r"join('\s+')", src.replace(r"join('\\s+')", ""))
-
     def test_no_single_backslash_escapes_survive_in_built_patterns(self):
         """Anything handed to `new RegExp` from a literal in these files has to
         survive JavaScript's own string escaping first."""
@@ -83,17 +75,11 @@ class TheShellNamesWhereYouAre(unittest.TestCase):
     def test_the_home_list_is_real_links(self):
         """Middle-click / open-in-new-tab only works if the row is an <a href>,
         not a button that assigns location.hash."""
-        grade = (WEB / "js" / "grade.js").read_text(encoding="utf-8")
-        self.assertIn('href="#/c/${esc(c.id)}"', grade)
-        self.assertNotIn(".pickRow:not(.off)", grade)
-        self.assertIn('class="asgLink"', grade)
-        self.assertIn('href="#/c/${esc(courseId)}/a/${esc(a.id)}"', grade)
-        self.assertIn('href="#/schedule"', grade)
+        home = (WEB / "js" / "home.js").read_text(encoding="utf-8")
+        self.assertIn('<a class="pickRow homeRow" href="#/c/${esc(c.id)}"', home)
         hub = (WEB / "js" / "hub.js").read_text(encoding="utf-8")
         self.assertIn('href="${href}"', hub)
-        self.assertIn("'#/roster'", hub)
-        core = (WEB / "js" / "core.js").read_text(encoding="utf-8")
-        self.assertIn("parts[0] === 'roster'", core)
+        self.assertIn("'#/batch'", hub)
 
     def test_the_wordmark_goes_home(self):
         """The product name in the header is how you leave a course for the list."""
@@ -108,12 +94,11 @@ class TheShellNamesWhereYouAre(unittest.TestCase):
         src = (WEB / "js" / "core.js").read_text(encoding="utf-8")
         self.assertIn("document.title = TITLES[parts[0]] || 'CourseForge Design';", src)
 
-    def test_the_inbox_view_has_a_heading_to_land_on(self):
-        """Skip to content and the after-route focus knew every view but the
-        one Inbox and Reports share, so neither could be reached by keyboard."""
+    def test_every_view_has_a_heading_to_land_on(self):
+        """Skip to content and the after-route focus need a heading per view."""
         src = (WEB / "js" / "core.js").read_text(encoding="utf-8")
-        self.assertIn("inbox: '#viewInbox h2'", src)
-        self.assertIn("'#viewInbox', '#viewWork'", src)
+        self.assertIn("const VIEW_HEADING = { picker: '#pickerTitle', hub: '#hubTitle', area: '#areaTitle' };", src)
+        self.assertIn("['#viewPicker', '#viewHub', '#viewArea']", src)
 
 
 class GatewayColumns(unittest.TestCase):

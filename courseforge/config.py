@@ -39,63 +39,20 @@ class Config:
     port: int = 8910
 
     # Which Canvas enrollment types to list courses for.
-    enrollment_types: list[str] = field(default_factory=lambda: ["teacher", "ta"])
+    # Designer is Canvas's own role for people who build a course without
+    # teaching it. Teacher and TA stay for a designer who is also enrolled
+    # that way, or who teaches a course of their own.
+    enrollment_types: list[str] = field(default_factory=lambda: ["designer", "teacher", "ta"])
 
-    # Courses to hide in the picker (e.g. ones whose artifacts cannot be graded
-    # from text, like Unity projects). Values may be ids or substrings of the name.
+    # Courses to hide in the course list (a sandbox, a retired shell). Values
+    # may be ids or substrings of the name.
     excluded_courses: list[str] = field(default_factory=list)
 
     # Claude CLI
     model: str = "opus"
     # Offered in the UI dropdown. Any alias the Claude CLI accepts works here.
     models: list[str] = field(default_factory=lambda: ["opus", "sonnet", "haiku"])
-    # Parallel `claude` CLI calls while grading. 8 is the ceiling enforced in
-    # grader.py; concurrency buys wall-clock only -- the token spend for a
-    # section is the same at 1 lane or 8 -- so the thing it trades against is
-    # rate limits, which show up as failures against individual students.
-    grading_concurrency: int = 8
     claude_timeout_s: int = 600
-
-    # Send pseudonyms (S-001...) instead of names to Claude. Identities stay local.
-    pseudonymize: bool = True
-
-    # Blender. blender_path empty means auto-detect (PATH, install dirs, registry).
-    blender_path: str = ""
-    blend_concurrency: int = 2          # Blender is CPU and RAM heavy; 2 is safe
-    blend_timeout_s: int = 180
-    blend_max_mb: int = 300             # refuse absurd files without launching
-    blend_vision: bool = True           # send the contact sheet to the model
-    # A sync whose new files add up to more than this stops and asks first,
-    # naming the total, the file count and the students (grader.download_plan).
-    download_confirm_mb: int = 500
-    # data/Browse/<term>/<course>/<assignment> shortcuts into each synced
-    # assignment's files folder. Off by default: the folders themselves read
-    # "<id> - <name>" now (folders.py). Off also removes shortcuts made before.
-    browse_links: bool = False
-    vision_model: str = "sonnet"        # opus vision is not worth the cost here
-    # Carrying grading between machines through your own Canvas files.
-    handoff_folder: str = "canvas-grader"
-    handoff_auto: bool = True           # keep Canvas current once handed off once
-    handoff_debounce_s: int = 45        # how long to let edits settle first
-    max_images_per_student: int = 8
-    # Grade a video from a transcript made on this computer plus still frames
-    # sent as pictures (videoread.py). Off: videos are left to the instructor.
-    video_grading: bool = True
-
-    # How stale the term schedule may be before opening it refetches from
-    # Canvas in the background. The cached copy shows immediately either way.
-    schedule_max_age_min: int = 30
-
-    # Opening an assignment syncs it from Canvas by itself. One that has never
-    # been synced always does; one synced more recently than this is taken as
-    # current and opens straight away. Files already downloaded are not fetched
-    # twice, so a re-sync is mostly API calls. 0 syncs on every open.
-    assignment_max_age_min: int = 15
-
-    # Letter-grade cutoffs, as the minimum percent for each letter. Anything
-    # below the lowest cutoff is an F. Change these to match your institution.
-    grade_scale: dict = field(default_factory=lambda: {
-        "A": 90.0, "B": 80.0, "C": 70.0, "D": 60.0})
 
     # A hard read-only lock, off by default because the point of the tool is
     # to change live courses. Safety comes from confirm.py instead: every write
@@ -103,12 +60,6 @@ class Config:
     # change. Set this to false to bolt the doors shut regardless -- useful on a
     # shared machine, or while someone is learning the tool.
     allow_canvas_writes: bool = True
-
-    # While an assignment is open, re-read its Canvas grades this often so work
-    # pushed from another machine shows up here. One cheap call per pull, and
-    # it never overwrites unpushed local work (see gradesync.py). 0 turns the
-    # timer off; the pull on opening an assignment still happens.
-    pull_interval_s: int = 120
 
     # ------------------------------------------------ CourseForge Design areas
     # Which backend answers llm.run(): "cli" (Claude Code, signed in on this

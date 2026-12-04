@@ -6,14 +6,14 @@ an IIFE that exposes exactly what it registers and prefixes internal names.
 ## Load order (index.html)
 
 ```
-vendor/highlight/highlight.min.js
 js/core.js          shared state S, $, esc, api, jobs, dock, confirm, banners, router, showView, crumbs, registerArea
 js/components.js    renderGateway, AltGrid, tabs, needCards, emptyState, renderLedger, statStrip, pills
-js/grade.js         the grader (formerly app.js), unchanged apart from two crumb hrefs
-js/hub.js           the course hub
-js/a11y.js  js/docs.js  js/pdf.js  js/content.js  js/courseops.js  js/assistant.js
+js/home.js          the course list, course search, Canvas setup, model picker
+js/hub.js           the course hub and the "Across courses" rail
+js/a11y.js  js/files.js  js/docs.js  js/pdf.js  js/content.js  js/courseops.js
+js/assistant.js  js/record.js  js/reports.js
 js/boot.js          boot();
-viewer.js           (module)
+js/docview.js  js/pdfview.js   (modules)
 ```
 
 ## Shell API (core.js), available to every area

@@ -1,10 +1,9 @@
 """What the record has to contain, and when it reaches Canvas.
 
-The account exists to answer a challenge a year later. Until now it held the
-moment a number reached Canvas and nothing about how the number was arrived
-at: a model read the work, a curve moved every total, a hand overruled what
-was proposed, a spreadsheet carried the lot off the machine, and none of it
-left a trace. A push entry cannot answer "who decided this".
+The record exists to answer "what did CourseForge change in my course, and
+who did it" long after the session. Each course's file has to reach Canvas
+under its own name, writing an entry has to wake the syncer, and the hash
+chain has to survive the entries added since.
 """
 import json
 import shutil
@@ -125,40 +124,6 @@ class TheChainSurvivesTheNewEntries(Base):
         lines[1] = json.dumps(row, ensure_ascii=False)
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.assertFalse(audit.verify(root)["ok"])
-
-
-class TheGradingDecisionsAreRecorded(unittest.TestCase):
-    """Each of these was invisible before: the record began at the push."""
-
-    def setUp(self):
-        self.src = (Path(__file__).resolve().parent.parent / "courseforge")
-
-    def test_a_grading_run_names_the_model_and_the_rubric(self):
-        s = (self.src / "grader.py").read_text(encoding="utf-8")
-        self.assertIn('"grade", "drafted"', s)
-        self.assertIn('"models": models', s)
-        self.assertIn('"rubric": [c.get("label") for c in rubric]', s)
-        self.assertIn("Nothing was sent to Canvas", s)
-
-    def test_a_curve_is_recorded(self):
-        s = (self.src / "server.py").read_text(encoding="utf-8")
-        self.assertIn('"grade", "curved"', s)
-
-    def test_a_hand_edit_over_the_model_is_recorded(self):
-        s = (self.src / "server.py").read_text(encoding="utf-8")
-        self.assertIn('"grade", "edited"', s)
-        self.assertIn("over what Claude proposed", s)
-
-    def test_an_export_is_recorded(self):
-        s = (self.src / "server.py").read_text(encoding="utf-8")
-        self.assertIn('"grade", "exported"', s)
-
-    def test_an_edit_that_changed_nothing_writes_no_entry(self):
-        """Sliders fire on every drag. Only a real change is worth a line."""
-        s = (self.src / "server.py").read_text(encoding="utf-8")
-        self.assertIn("not flag_only", s)
-        self.assertIn('was_total != entry.get("total")', s)
-        self.assertIn('was_comment != (entry.get("comment") or "")', s)
 
 
 if __name__ == "__main__":

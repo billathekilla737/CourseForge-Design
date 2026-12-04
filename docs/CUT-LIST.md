@@ -1,8 +1,32 @@
 # CourseForge Design: cut list
 
-Draft, 2026-12-04. Decisions added the same day. What comes out of the Studio copy, what stays, and what has
-to change, for a version instructional designers run with an instructor sitting
-beside them.
+Drafted and carried out 2026-12-04. What came out of the Studio copy, what
+stays, and what changed, for a version instructional designers run with an
+instructor sitting beside them.
+
+## Status
+
+Steps 1 to 3 of the order of work below are done. Grading and every
+student-facing tool are deleted, not hidden: about 45 server methods, 30
+modules, `grade.js` and the inbox, attendance, extension and student screens.
+Every Canvas call goes through one content-scoped client, so no code path left
+in Design can fetch a roster, a submission or a grade. The home page is new
+(`web/js/home.js`): enrolled courses, a course search, Canvas setup, the model
+picker. Saved work lives in one Canvas folder per course. Step 4 (college
+theme, template course, session view) has not started.
+
+Two things moved to **Cut** during the work, both open to bringing back:
+
+- **Typed instructions** (`instruct.py`). Its plans were built from the
+  instructor's term schedule, which is cut. The Assistant covers "move week
+  3's quiz after the reading" in one course, with an Allow on every write.
+- **The quiz settings editor** (`quizedit.py`). Its only entry point was the
+  term schedule. Building quizzes and tests stays in Build, and quiz backup
+  stays in Tools. A settings editor reached from the course hub is a follow-up.
+
+One gap found on the way and fixed here (it is still open in Studio): the Word
+viewer's bundle was never committed, because `.gitignore` drops every `dist/`
+folder. Design now vendors the 5.7 MB that `docx.mjs` loads.
 
 The rule used throughout: **Design works on courses, never on students.** It
 should not download a submission, show a grade, or hold a student's name. That
@@ -46,6 +70,8 @@ it touches.
 |---|---|
 | "What's due and waiting to grade" schedule | `schedule.py`, the term calendar in `grade.js` |
 | Weekly summary | `weekly.py` |
+| Typed instructions, built on that schedule | `instruct.py`, `openInstruct`/`showPlan` in `grade.js` |
+| Quiz settings editor, opened from that schedule | `quizedit.py`, `quiz_admin`/`quiz_settings_save` in `server.py` |
 
 These are for someone teaching the course this term. The designer's version of
 a calendar is the course calendar in Course tools (kept below).
@@ -63,7 +89,6 @@ a calendar is the course calendar in Course tools (kept below).
 | Humanizer | `humanize.py`, `knowledge/humanizer.md` | Every generated piece already goes through it |
 | Quizzes and tests | `canvas_content.py` (create quizzes and questions), `content/check_quiz.py` | Build quizzes and tests as course content |
 | Course tools | `courseops/`, `web/js/courseops.js` | Due-date rollover onto the term calendar, nav trimming, export/import/clone, SLO alignment, quiz backup |
-| Typed instructions | `instruct.py`, `openInstruct`/`showPlan` in `grade.js` | "Move week 3's quiz after the reading", shown as a plan to approve |
 | Record of changes | `audit.py`, `record/`, `ledger.py`, `web/js/record.js` | What Design changed in someone's course, in plain sentences |
 | Plumbing | `canvas*.py`, `confirm.py`, `config.py`, `secrets.py`, `llm.py`, `claude_api.py`, `claude_cli.py`, `htmlclean.py`, `store.py`, `terms.py`, `tools.py`, `update.py`, `launcher.py`, `setup_window.py`, `routing.py`, `areas.py`, `cli.py`, `folders.py` | |
 
@@ -101,10 +126,9 @@ office only has to raise the designers' Canvas storage quota. Change the folder
 layout so each instructor's course gets its own folder there, since one
 designer will hold work for many instructors' courses.
 
-**Quiz settings** (`quizedit.py`, `quiz_admin`/`quiz_settings_save` in
-`server.py`). Keep the settings editor and its checks (time limit, attempts,
-availability dates, shuffle). Remove the parts that list students and grant
-extra time, which belong to accommodations.
+**Quiz settings** (`quizedit.py`). Cut for now; see Status. When it comes
+back, it keeps the checks (time limit, attempts, availability dates, shuffle)
+and leaves out listing students and granting extra time.
 
 **The course hub** (`hub/`, `web/js/hub.js`). It shows "graded" figures and
 attendance. Remove both. The hub becomes the session screen: this course, its
@@ -166,3 +190,26 @@ check) and `__main__` imports `students`. Remove those lines.
 3. Strip names out of the Assistant and `statesync.py`. Add the Designer role
    and the course search, and lay out saved work one folder per course.
 4. Then the new work: college theme, template course, session view.
+
+## How to test this build
+
+1. Install and start it as the README says. It runs on port 8910, so Studio
+   can stay open beside it.
+2. **Connect to Canvas** with your own token. The header should show your name.
+3. The home page lists courses where you are designer, teacher or TA. If one
+   you expect is missing, check your role in it in Canvas.
+4. **Find a course**: try a course code (`ENG 1113`), an instructor's surname,
+   and a bare Canvas course id. If your account administers a sub-account the
+   name and teacher searches reach every course in it; if not, the page says so
+   and only the course id reaches beyond your enrollments. Note which you got:
+   that answers the open question about how designers' access is set up.
+5. Open a found course. It should stay on the home page under "Opened from a
+   search" afterwards.
+6. On a sandbox course, walk each tab: Accessibility (fetch, restyle, dry-run
+   push), Build (draft a page, place it unpublished), Tools (due-date dry run),
+   Assistant (ask for a small change and answer the Allow card), Record (the
+   change from step 6 should be there, under your name).
+7. Check **Files → courseforge-design → courses** in your own Canvas files: a
+   folder per course you saved work in.
+8. Anything that mentions grading, students, the inbox or attendance is a
+   leftover. Note where you saw it.

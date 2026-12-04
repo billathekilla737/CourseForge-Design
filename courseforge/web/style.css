@@ -1631,22 +1631,23 @@ a.card,a.card:visited{color:var(--ink);text-decoration:none}
    headings are plainly siblings. With the list's heading spanning the full
    width instead, it sat a row above the other column's and the right-hand side
    looked like it began somewhere else. */
-#viewPicker.pickerHome > #pickerResume{grid-column:1/-1;grid-row:1}
+#viewPicker.pickerHome > #pickerSearch{grid-column:1/-1;grid-row:1}
+#viewPicker.pickerHome > #pickerResume{grid-column:1/-1;grid-row:2}
 #viewPicker.pickerHome > .sectionHead,
 #viewPicker.pickerHome > #pickerStrip > .sectionHead{margin-bottom:10px}
-#viewPicker.pickerHome > .sectionHead{grid-column:1;grid-row:2}
-#viewPicker.pickerHome > #pickerBody{grid-column:1;grid-row:3}
+#viewPicker.pickerHome > .sectionHead{grid-column:1;grid-row:3}
+#viewPicker.pickerHome > #pickerBody{grid-column:1;grid-row:4}
 /* display:contents, so the right-hand heading and its list are grid items in
    their own right. As one element spanning both rows its height was shared out
    between them, which pushed the left column's list 50px below the right
    column's -- the two headings level and everything under them not. */
 #viewPicker.pickerHome > #pickerStrip{display:contents}
-#viewPicker.pickerHome > #pickerStrip > .sectionHead{grid-column:2;grid-row:2}
+#viewPicker.pickerHome > #pickerStrip > .sectionHead{grid-column:2;grid-row:3}
 /* The rail sticks while a long course list scrolls under it, and scrolls on
    its own only when the window is too short for it. So the two columns never
    have to be the same height: five courses, two, or fourteen, the rail sits
    where it is. The 150px is the header, the banner slot and the padding above. */
-#viewPicker.pickerHome > #pickerStrip > .acrossCol{grid-column:2;grid-row:3;
+#viewPicker.pickerHome > #pickerStrip > .acrossCol{grid-column:2;grid-row:4;
   position:sticky;top:0;align-self:start;
   max-height:calc(100vh - 150px);overflow:auto;overscroll-behavior:contain;
   scrollbar-width:thin;padding-right:2px}
@@ -1655,6 +1656,7 @@ a.card,a.card:visited{color:var(--ink);text-decoration:none}
 }
 @media (max-width:900px){
   #viewPicker.pickerHome{grid-template-columns:minmax(0,1fr)}
+  #viewPicker.pickerHome > #pickerSearch,
   #viewPicker.pickerHome > #pickerResume,
   #viewPicker.pickerHome > .sectionHead,
   #viewPicker.pickerHome > #pickerBody{grid-column:1;grid-row:auto}

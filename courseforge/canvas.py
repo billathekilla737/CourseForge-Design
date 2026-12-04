@@ -78,11 +78,12 @@ class CanvasError(RuntimeError):
 
 class CanvasClient(ContentOps, FilesOps, CourseOps):
     """REST + GraphQL client. `scope` decides which endpoints this instance may
-    touch (see canvas_policy): the grading area opens one with scope="grading";
-    every other area gets scope="content", which cannot reach student data."""
+    touch (see canvas_policy). Design opens every client with scope="content",
+    the default, which cannot reach student data. "grading" and "full" remain
+    in canvas_policy only so a test can prove they are never used."""
 
     def __init__(self, base_url: str, token: str, timeout: int = 60,
-                 scope: str = "full", allowed_hosts: list[str] | None = None):
+                 scope: str = "content", allowed_hosts: list[str] | None = None):
         self.base = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
@@ -214,11 +215,35 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
                 enrollment_type=role,
                 enrollment_state="active",
                 state=["available", "unpublished"],
-                include=["term", "total_students"],
+                # The teachers, so a designer can tell whose course it is.
+                include=["term", "teachers"],
             ):
                 if isinstance(course, dict) and course.get("id"):
                     seen.setdefault(course["id"], course)
         return sorted(seen.values(), key=_course_sort_key, reverse=True)
+
+    def course(self, course_id) -> dict:
+        """One course by id, if this token can open it."""
+        return self.get(f"/courses/{course_id}", include=["term"])
+
+    def admin_accounts(self) -> list[dict]:
+        """Accounts this token administers. Empty for anyone who is not an
+        admin, which is how the course search knows to stop at enrollments."""
+        return [a for a in self.paged("/accounts") if isinstance(a, dict)]
+
+    def account_courses(self, account_id, search: str, by: str = "course",
+                        limit: int = 25) -> list[dict]:
+        """Courses in an account whose name, code or (by="teacher") teacher
+        matches `search`. Canvas needs at least two characters."""
+        out = []
+        for course in self.paged(
+                f"/accounts/{account_id}/courses", search_term=search,
+                search_by=by, include=["term", "teachers"], per_page=limit):
+            if isinstance(course, dict) and course.get("id"):
+                out.append(course)
+                if len(out) >= limit:
+                    break
+        return out
 
     def assignments(self, course_id: int | str) -> list[dict]:
         return list(self.paged(f"/courses/{course_id}/assignments",

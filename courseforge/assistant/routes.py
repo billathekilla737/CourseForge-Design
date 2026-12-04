@@ -4,8 +4,6 @@
     POST /api/assistant/{cid}/send   {text}      start or resume the session, send one message
     GET  /api/assistant/{cid}/events?since=N     events after N, plus pending permissions
     POST /api/assistant/{cid}/answer {request_id, decision}
-    GET  /api/assistant/{cid}/roster             the names the @ picker offers
-    POST /api/assistant/{cid}/names/refresh      re-read the roster for tagging
     POST /api/assistant/{cid}/stop
     POST /api/assistant/{cid}/new
     POST /api/assistant/{cid}/mode {mode}        plan | ask | auto
@@ -81,32 +79,6 @@ def answer(req):
         return _mgr(req).answer(request_id, decision)
     except KeyError as exc:
         raise HTTPError(404, str(exc).strip("'\""))
-
-
-@route("GET", "/api/assistant/{cid}/roster", area="assistant")
-def roster(req):
-    """The names the @ picker offers. Local only: this never reaches a model.
-
-    It is the same list the grading screens already show on this machine, and
-    the reason it is worth having in the composer is that picking a name is
-    the one way to be certain it is spelled the way the roster spells it.
-    """
-    names = _mgr(req).names(req.params["cid"])
-    return {"enabled": bool(names.enabled and len(names)),
-            "students": names.roster()}
-
-
-@route("POST", "/api/assistant/{cid}/names/refresh", area="assistant")
-def names_refresh(req):
-    """Re-read the class list from Canvas so a new student gets a tag.
-
-    A read, so no confirm token. Anyone already tagged keeps their tag: a tag
-    that changed meaning between two sessions would make a saved conversation
-    say something that is not true.
-    """
-    names = _mgr(req).names(req.params["cid"], refresh=True)
-    return {"enabled": bool(names.enabled and len(names)),
-            "students": len(names), "note": names.roster_note()}
 
 
 @route("POST", "/api/assistant/{cid}/stop", area="assistant")

@@ -5,15 +5,13 @@
     python -m courseforge courses     list your courses
     python -m courseforge tools       the optional tools, and install them
     python -m courseforge record      what CourseForge did, and whether it adds up
-    python -m courseforge students    what it knows about a student, by tag
 """
 from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
-from . import blender, humanize, llm
+from . import humanize, llm
 from .canvas import CanvasClient
 from .config import Config
 from .server import serve
@@ -93,25 +91,15 @@ def cmd_doctor(cfg: Config) -> int:
                   f"({fresh['result']} just now; checked again once a day)")
         else:
             print(f"                 GitHub check failed: {fresh.get('error') or fresh.get('result') or '?'}")
-            print("                 Grading goes on with the copy named above.")
+            print("                 CourseForge goes on with the copy named above.")
     else:
         ok = False
         print(f"Humanizer      : {hz['label']}")
-        print("                 Every comment, rationale and summary would be shown as")
-        print("                 the grading model wrote it. Reinstall the app, or set")
+        print("                 Everything CourseForge drafts would be shown as Claude")
+        print("                 wrote it. Reinstall the app, or set")
         print('                 "humanize_skill_path" in config.json to a SKILL.md.')
 
     print()
-    bl = blender.probe(cfg.blender_path)
-    print(f"Blender        : {bl.get('path') or 'NOT FOUND'}")
-    if bl.get("version"):
-        print(f"Blender version: {bl['version']}")
-    if not bl.get("ok"):
-        print(f"                 {bl.get('detail', '')}")
-        print("                 .blend grading is unavailable until this is fixed.")
-        print("                 Install from https://www.blender.org/download/, or set")
-        print('                 "blender_path" in config.json.')
-
     # The optional tools behind the accessibility areas. Missing ones are not a
     # failure: each area disables the verbs that need them and says how to install.
     print()
@@ -144,7 +132,6 @@ def cmd_doctor(cfg: Config) -> int:
 
     print(f"\nData directory : {cfg.data}")
     print(f"Model          : {cfg.model}  (backend: {llm.backend_name()})")
-    print(f"Pseudonymize   : {cfg.pseudonymize}")
     print(f"Canvas writes  : {'allowed, each one confirmed first'
                                  if cfg.allow_canvas_writes else 'LOCKED OFF'}")
     print("\n" + ("All good." if ok else "Some checks failed -- see above."))
@@ -247,58 +234,13 @@ def cmd_record(cfg: Config, course: str, verify: bool, sync: bool,
     return 0
 
 
-def cmd_students(cfg: Config, course: str, who: str = "") -> int:
-    """What CourseForge knows about a student, by tag, with the name taken out.
-
-    The Assistant runs this instead of reading Canvas, which it cannot do. The
-    pseudonymising happens inside `students.py`, so there is no form of this
-    command that prints a name.
-    """
-    import json
-
-    from . import students
-    from .server import App
-    app = App(cfg)
-    try:
-        out = (students.student_view(app, course, who) if who
-               else students.class_view(app, course))
-    except students.NotOnThisRoster as exc:
-        print(str(exc).strip("\"'"))
-        return 2
-    print(json.dumps(out, indent=1, ensure_ascii=False))
-    return 0
-
-
-def cmd_folders(cfg: Config, apply: bool = False, undo: bool = False) -> int:
-    from . import folder_migration as fm
-    root = Path(cfg.data)
-    if (apply or undo) and fm.app_running(cfg.port):
-        print(f"CourseForge is running on port {cfg.port}. Close it first: a folder renamed "
-              "under a running job would make it write to the old name.")
-        return 2
-    if undo:
-        out = fm.undo(root)
-        print(f"Put back {out['undone']} rename(s).")
-        return 0
-    plan = fm.plan(root)
-    print(fm.summary(plan))
-    if not apply:
-        print("\nNothing was changed. Run again with --apply to make these renames.")
-        return 0
-    if plan["too_long"]:
-        return 1
-    out = fm.apply(root, plan)
-    print(f"\nRenamed {out['moved']} item(s). Undo log: {out['log']}")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     from . import cli as area_cli
     argv = list(sys.argv[1:] if argv is None else argv)
 
     parser = argparse.ArgumentParser(
         prog="courseforge",
-        description="CourseForge Design: grading, accessibility, content and course tools for Canvas. "
+        description="CourseForge Design: accessibility, content and course tools for Canvas. "
                     "With no command it starts the local web UI.")
     parser.add_argument("--config", help="path to config.json")
     parser.add_argument("--port", type=int, help="override the listen port (serve)")
@@ -315,15 +257,6 @@ def main(argv: list[str] | None = None) -> int:
                          help="with --install, run the installers rather than printing them")
     p_tools.add_argument("--ask-again", action="store_true",
                          help="forget the saved answer so the first-run offer returns")
-    p_students = sub.add_parser(
-        "students", help="what CourseForge knows about a student, by tag")
-    sv = p_students.add_subparsers(dest="verb", required=True)
-    sl = sv.add_parser("list", help="every student in the course as a tag and a line of state")
-    sl.add_argument("--course", required=True, help="Canvas course id")
-    ss = sv.add_parser("show", help="one student, by tag")
-    ss.add_argument("--course", required=True, help="Canvas course id")
-    ss.add_argument("--who", required=True, help="a tag, for example Student-14")
-
     p_record = sub.add_parser("record", help="the account of what CourseForge did")
     p_record.add_argument("--course", default="account",
                           help="Canvas course id, or 'account' for what belongs to no course")
@@ -334,12 +267,6 @@ def main(argv: list[str] | None = None) -> int:
     p_record.add_argument("--student", default="",
                           help="only entries naming this Canvas user id or name")
     p_record.add_argument("--limit", type=int, default=30, help="how many entries to print")
-    p_folders = sub.add_parser(
-        "folders", help="rename data folders to '<id> - <name>' (shows the plan unless --apply)")
-    p_folders.add_argument("--apply", action="store_true",
-                           help="make the renames; close CourseForge first")
-    p_folders.add_argument("--undo", action="store_true",
-                           help="put every renamed folder back, from data/renames.json")
     area_cli.register_all(sub)
     args = parser.parse_args(argv)
 
@@ -350,15 +277,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "doctor":
         return cmd_doctor(cfg)
-    if args.command == "folders":
-        return cmd_folders(cfg, apply=args.apply, undo=args.undo)
     if args.command == "courses":
         return cmd_courses(cfg)
     if args.command == "tools":
         return cmd_tools(cfg, install=args.install, yes=args.yes,
                          ask_again=args.ask_again)
-    if args.command == "students":
-        return cmd_students(cfg, args.course, getattr(args, "who", "") or "")
     if args.command == "record":
         return cmd_record(cfg, args.course, args.verify, args.sync,
                           args.student, args.limit)

@@ -47,13 +47,11 @@ def read(req):
         limit = max(1, min(int(req.q("limit", "200")), 2000))
     except ValueError:
         limit = 200
-    rows = audit.read(root, limit=limit, month=req.q("month"),
-                      student=req.q("student"), area=req.q("area"))
+    rows = audit.read(root, limit=limit, month=req.q("month"), area=req.q("area"))
     out = audit.summary(root)
     return {
         "course_id": cid,
         "rows": rows,
-        "students": audit.students_seen(root),
         "folder": str(audit.folder(root)),
         "canvas_folder": audit.FOLDER,
         "to_canvas": _to_canvas(req.app),

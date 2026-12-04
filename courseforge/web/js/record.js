@@ -2,7 +2,7 @@
 
    One screen per course, and the same screen for the account-level things that
    belong to no single course. It answers one question: what did this tool do,
-   when, on whose account, and to which student. That question gets asked
+   when, and on whose account. That question gets asked
    properly exactly once, long after the fact, by somebody who is not in a good
    mood, so the screen leads with whether the chain still adds up and where a
    copy of the file is, and puts the pretty formatting second. */
@@ -12,26 +12,24 @@
   S.record = S.record || {};
 
   const AREA_WORDS = {
-    grade: 'Grade', a11y: 'Accessibility', docs: 'Accessibility', pdf: 'Accessibility',
+    a11y: 'Accessibility', docs: 'Accessibility', pdf: 'Accessibility',
     build: 'Build', content: 'Build', courseops: 'Tools', tools: 'Tools',
-    assistant: 'Assistant', accommodations: 'Accommodations',
-    extend: 'Extensions',
+    assistant: 'Assistant',
   };
 
   function base(cid) { return '/record/' + encodeURIComponent(cid); }
 
   async function openRecord(courseId, rest) {
-    if (typeof loadNicks === 'function') loadNicks();
     const cid = String(courseId);
     S.record.cid = cid;
-    S.record.filter = { student: '', area: '', month: '' };
+    S.record.filter = { area: '', month: '' };
     showView('area');
     await courseCrumbs(cid, [{ label: 'Record' }]);
     if (String(S.record.cid) !== cid) return;
     $('#headerActions').innerHTML = '';
     areaHead('Record of actions',
-      'What CourseForge did in this course, written down as it happened. '
-      + 'Accommodations and grades name the student; everything else names the page or file.');
+      'What CourseForge did in this course, written down as it happened, '
+      + 'naming the page or file it changed and the designer who did it.');
     areaTabs([], null, null);
 
     $('#areaBody').innerHTML = `
@@ -54,7 +52,6 @@
       return;
     }
     if (String(S.record.cid) !== String(cid)) return;
-    if (typeof loadNicks === 'function') await loadNicks();
     S.record.data = data;
     drawWhere(cid, data);
     drawFilters(cid, data);
@@ -65,7 +62,6 @@
   function params() {
     const f = S.record.filter || {};
     const q = new URLSearchParams();
-    if (f.student) q.set('student', f.student);
     if (f.area) q.set('area', f.area);
     if (f.month) q.set('month', f.month);
     q.set('limit', '500');
@@ -156,17 +152,8 @@
     const host = $('#recFilters');
     if (!host) return;
     const f = S.record.filter;
-    const people = d.students || [];
     const areas = [...new Set((d.rows || []).map(r => r.area).filter(Boolean))];
     host.innerHTML = `
-      <label>Student
-        <select class="termSel" id="recStudent">
-          <option value="">everyone</option>
-          ${people.map(p => `<option value="${esc(p.id || p.name)}"${
-            String(f.student) === String(p.id || p.name) ? ' selected' : ''
-          }>${esc(studentLabel(p))}</option>`).join('')}
-        </select>
-      </label>
       <label>Part of CourseForge
         <select class="termSel" id="recArea">
           <option value="">all of it</option>
@@ -182,7 +169,6 @@
         </select>
       </label>
       <span class="muted" id="recCount"></span>`;
-    $('#recStudent').onchange = ev => { f.student = ev.target.value; load(cid); };
     $('#recArea').onchange = ev => { f.area = ev.target.value; load(cid); };
     $('#recMonth').onchange = ev => { f.month = ev.target.value; load(cid); };
   }
@@ -212,25 +198,18 @@
       <caption class="srOnly">Actions this tool took, newest first</caption>
       <thead><tr>
         <th scope="col">When</th><th scope="col">Part</th><th scope="col">What happened</th>
-        <th scope="col">Students</th><th scope="col">By</th>
+        <th scope="col">By</th>
       </tr></thead>
       <tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`;
   }
 
   function rowHtml(r) {
-    const people = r.students || [];
-    const who = people.length
-      ? people.map(p => `<span class="pill">${esc(studentLabel(p))}${
-          p.extra_time ? esc(' +' + p.extra_time + ' min') : ''}${
-          p.score != null && p.score !== '' ? esc(' ' + p.score) : ''}</span>`).join(' ')
-      : '<span class="muted">—</span>';
     const bad = r.result && r.result !== 'ok';
     return `<tr${bad ? ' class="warnRow"' : ''}>
       <td class="nowrap">${esc(fmtDate(r.at))}</td>
       <td>${esc(AREA_WORDS[r.area] || r.area || '')}</td>
-      <td>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(nickSentence(r.sentence, people))}</a>`
-        : esc(nickSentence(r.sentence, people))}${bad ? ' <span class="pill warn">Canvas refused it</span>' : ''}</td>
-      <td>${who}</td>
+      <td>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.sentence)}</a>`
+        : esc(r.sentence)}${bad ? ' <span class="pill warn">Canvas refused it</span>' : ''}</td>
       <td class="muted nowrap">${esc((r.actor || {}).name || '')}</td>
     </tr>`;
   }

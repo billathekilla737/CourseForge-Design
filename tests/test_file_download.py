@@ -8,7 +8,6 @@ from email.message import Message
 
 from courseforge import canvas_policy
 from courseforge.canvas import CanvasClient
-from courseforge.grader import _file_name
 
 
 CANVAS = "https://school.instructure.com"
@@ -83,9 +82,6 @@ class RedirectChain(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             client._fetch_bytes(CANVAS + "/files/55/download", timeout=5)
         self.assertIn("login", str(caught.exception))
-
-    def test_a_plus_encoded_filename_is_readable(self):
-        self.assertEqual(_file_name("Define+a+game.docx"), "Define_a_game.docx")
 
 
 def _raise(exc):

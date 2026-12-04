@@ -57,11 +57,18 @@ class StudioDryRunsAreNotGradingData(unittest.TestCase):
             "python -m courseforge course due-dates --course 734975 --start 2026-08-17 --weeks 16",
             "python -m courseforge a11y dump --course 734975",
             "python -m courseforge pdf list --course 734975",
-            "python -m courseforge students list --course 734975",
-            "python -m courseforge students show --course 734975 --who Student-14",
         ):
             v = _bash(cmd)
             self.assertEqual(v["decision"], "allow", cmd)
+
+    def test_there_are_no_student_verbs_to_allow(self):
+        """Design reads no students. A `students` command is not on the
+        allow-list, so it would stop for a person rather than run."""
+        for cmd in (
+            "python -m courseforge students list --course 734975",
+            "python -m courseforge students show --course 734975 --who Student-14",
+        ):
+            self.assertNotEqual(_bash(cmd)["decision"], "allow", cmd)
 
     def test_workspace_files_whose_names_sound_like_grading_are_allowed(self):
         for path in (

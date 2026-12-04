@@ -151,15 +151,9 @@ class CrumbNamesThisCourseTest(unittest.TestCase):
 
     def test_a_task_opened_directly_names_the_course(self):
         core = (WEB / "core.js").read_text(encoding="utf-8")
-        helper = core[core.index("async function courseCrumbs"):core.index("const LAST_ASSIGNMENT_KEY")]
+        helper = core[core.index("async function courseCrumbs"):core.index("/* ------------------------------------------------------------ area bar */")]
         self.assertIn("await ensureCourse(", helper)
         self.assertIn("courseTitle(", helper)
-        grade = (WEB / "grade.js").read_text(encoding="utf-8")
-        body = grade[grade.index("async function openAssignment"):grade.index("function stopAutoPull")]
-        self.assertIn("courseCrumbs(", body)
-        self.assertIn("id=\"instrMention\"", grade)
-        self.assertIn("wireInstructionMentions", grade)
-        self.assertIn("/roster", grade[grade.index("function wireInstructionMentions"):])
 
 
 class DueDateScreenTest(unittest.TestCase):

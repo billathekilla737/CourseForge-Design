@@ -78,6 +78,8 @@ legacy/installer/_tools-keep/
 *.msi
 build/
 dist/
+# The Word viewer ships prebuilt; only the files docx.mjs loads are kept.
+!courseforge/web/vendor/ooxml/dist/
 
 # --- python ------------------------------------------------------------------
 __pycache__/

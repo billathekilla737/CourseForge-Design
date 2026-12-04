@@ -255,7 +255,7 @@
     const bits = [];
     if (c.code) bits.push(esc(c.code));
     if (showTerm && c.term_label) bits.push(esc(c.term_label));
-    if (c.students != null) bits.push(c.students + (c.students === 1 ? ' student' : ' students'));
+    if ((c.teachers || []).length) bits.push(esc(c.teachers.join(', ')));
     return '<label class="a11yCourse' + (on ? ' on' : '') + '" data-course="' + id + '">'
       + '<input type="checkbox" class="a11yPick" value="' + id + '"' + (on ? ' checked' : '') + '>'
       + '<span class="a11yCourseBody"><b>' + title + '</b>'

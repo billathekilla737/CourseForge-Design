@@ -5,13 +5,7 @@
 'use strict';
 
 const S = {
-  health: null, courses: [], course: null, assignments: [], assignment: null,
-  ws: null, sel: 0, filter: 'all', query: '', showWork: false, snap: true,
-  // Multi-selection for group actions. Keyed by user_id, so it survives a
-  // filter or search change that reorders the rows underneath it.
-  picked: new Set(), anchor: 0, insightsScope: 'class',
-  // Timed re-read of the Canvas gradebook while an assignment is open.
-  pullTimer: null, pulling: false,
+  health: null, courses: [], course: null,
   // The shell: which view is up, the parsed route, and what to stop on leaving.
   view: null, route: null, onLeave: [],
 };
@@ -228,18 +222,15 @@ const fmtDay = d => d.toLocaleDateString([], { weekday: 'short', month: 'short',
 const fmtTime = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const num = v => (v == null || v === '') ? '' : (Number.isInteger(+v) ? String(+v) : String(+v));
 
-/* Escape closes a shell dialog, and gives you the roster back after a range
-   select. The grader's own dialogs and the confirm screen keep their buttons:
-   a question about a Canvas write is answered, never dismissed. */
+/* Escape closes a shell dialog. The confirm screen keeps its buttons: a
+   question about a Canvas write is answered, never dismissed. */
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Escape') return;
   const host = $('#modalHost');
   if (host.innerHTML) {
     const dialog = host.querySelector('[data-studio-modal]');
     if (dialog && !dialog.hasAttribute('data-no-escape')) { ev.preventDefault(); closeModal(); }
-    return;
   }
-  if (S.picked.size && typeof clearPicked === 'function') { ev.preventDefault(); clearPicked(); }
 });
 
 /* ------------------------------------------------------------------ boot */
@@ -261,7 +252,6 @@ async function boot() {
       S.health = {
         canvas: { ok: false, error: 'Canvas did not answer. The connection is stuck.' },
         claude: { logged_in: null },
-        pseudonymize: false,
       };
       $('#hostLine').textContent = 'Canvas not connected';
     }
@@ -274,8 +264,6 @@ async function boot() {
   if (skip) skip.onclick = skipToContent;
   route();
   api('/claude-check').then(info => { S.health.claude = info; renderBanners(); }).catch(() => {});
-  // The inbox count lives in the header, so it starts once and outlives every
-  // view change rather than being painted by whichever screen is up.
   document.dispatchEvent(new CustomEvent('studio:booted'));
 }
 
@@ -346,33 +334,20 @@ function renderBanners() {
   }
   const c = h.claude || {};
   if (c.logged_in === false) {
-    banner('err', '<b>Claude CLI is not logged in</b> — auto-grading is disabled. ' +
+    banner('err', '<b>Claude CLI is not logged in</b>, so Build, the Assistant and the fixers that write with Claude are off. ' +
       'Open a plain terminal, run <code>claude</code>, then <code>/login</code>, and restart this tool from that terminal.' +
       (c.detail ? ' <span style="opacity:.75">(' + esc(c.detail).slice(0, 160) + ')</span>' : ''));
   } else if (c.logged_in == null) {
     banner('warn', 'Checking the Claude CLI login…');
   }
-  // The pseudonym notice describes the safe state, and it is the same sentence
-  // every time the app opens, so it can be put away. It comes back on its own
-  // if pseudonymize is ever turned off and on again in config.json.
-  if (h.pseudonymize && !hiddenBanners().has('pseudonymize')) {
-    banner('warn', 'Student names are swapped for tags before anything is sent to Claude: ' +
-      'S-001 while grading, Student-1 in the Assistant. Type the real name either place — ' +
-      'the swap happens here, and the list of who is who never leaves this machine.' +
-      '<span class="spacer"></span>' +
-      '<button class="btn sm" id="bnHidePseudo" title="Hide this notice on this machine">Hide</button>');
-    const hide = $('#bnHidePseudo');
-    if (hide) hide.onclick = () => hideBanner('pseudonymize');
-  }
 }
 
 /* ----------------------------------------------------------------- router */
-/* #/                      the courses picker
-   #/schedule              the term schedule
+/* #/                      the course list and course search (home.js)
    #/batch                 batch accessibility across courses (a11y.js)
+   #/files                 ADA file compliance across courses (files.js)
+   #/reports               reports (reports.js)
    #/c/<cid>               the course hub (hub.js)
-   #/c/<cid>/grade         the assignment list
-   #/c/<cid>/a/<aid>       the grading workspace
    #/c/<cid>/<area>/...    whichever script registered that area id */
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
@@ -385,13 +360,8 @@ function missingOpener(label) {
   return openCourses();
 }
 const TITLES = {
-  schedule: 'Term schedule · CourseForge Design', inbox: 'Inbox · CourseForge Design',
   reports: 'Reports · CourseForge Design', batch: 'Batch Course Restyle · CourseForge Design',
   files: 'ADA file compliance · CourseForge Design',
-  extensions: 'Deadline extensions · CourseForge Design',
-  roster: 'Accommodation roster · CourseForge Design',
-  students: 'Students · CourseForge Design',
-  student: 'Student · CourseForge Design',
 };
 function route() {
   const r = parseRoute();
@@ -402,44 +372,17 @@ function route() {
   // the hub and the areas write their own name over this once they paint.
   document.title = TITLES[parts[0]] || 'CourseForge Design';
   let opened;
-  if (parts[0] === 'schedule') opened = openSchedule();
-  else if (parts[0] === 'batch') {
+  if (parts[0] === 'batch') {
     opened = typeof openBatch === 'function' ? openBatch() : missingOpener('Batch Course Restyle');
   } else if (parts[0] === 'reports') {
     opened = typeof openReports === 'function' ? openReports(parts[1]) : missingOpener('Reports');
-  } else if (parts[0] === 'inbox') {
-    opened = typeof openInbox === 'function' ? openInbox(parts[1]) : missingOpener('the Inbox');
   } else if (parts[0] === 'files') {
     opened = typeof openFileCompliance === 'function'
       ? openFileCompliance() : missingOpener('ADA file compliance');
-  } else if (parts[0] === 'extensions') {
-    opened = typeof openExtensions === 'function'
-      ? openExtensions() : missingOpener('Deadline extensions');
-  } else if (parts[0] === 'roster') {
-    opened = Promise.resolve(openCourses()).then(() => {
-      if (typeof openRoster === 'function') return openRoster();
-      return missingOpener('the accommodations roster');
-    });
-  } else if (parts[0] === 'students') {
-    opened = typeof openStudents === 'function'
-      ? openStudents()
-      : missingOpener('the student search');
-  } else if (parts[0] === 'student' && parts[1]) {
-    opened = typeof openStudent === 'function'
-      ? openStudent(parts[1], parts[2] || '')
-      : missingOpener('the student page');
-  } else if (parts[0] === 'c' && parts[2] === 'student' && parts[3]) {
-    opened = typeof openStudent === 'function'
-      ? openStudent(parts[3], parts[1])
-      : missingOpener('the student page');
-  } else if (parts[0] === 'c' && parts[2] === 'a' && parts[3]) {
-    rememberAssignment(parts[1], parts[3]);
-    opened = openAssignment(parts[1], parts[3], { arriving: true });
-  } else if (parts[0] === 'c' && parts[2] === 'grade') opened = openCourse(parts[1]);
-  else if (parts[0] === 'c' && parts[2] && AREAS.has(parts[2])) {
+  } else if (parts[0] === 'c' && parts[2] && AREAS.has(parts[2])) {
     opened = AREAS.get(parts[2]).open(parts[1], parts.slice(3));
   } else if (parts[0] === 'c' && parts[1]) {
-    opened = typeof openHub === 'function' ? openHub(parts[1]) : openCourse(parts[1]);
+    opened = typeof openHub === 'function' ? openHub(parts[1]) : openCourses();
   } else opened = openCourses();
   // Once the view has painted, its heading takes focus (see focusView).
   Promise.resolve(opened)
@@ -449,52 +392,41 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
-/* Which of the five views is on screen. Everything the last view left running
-   stops here, the zone colour follows the route, and the area bar shows
-   wherever a course is open and the work pane is not. */
-const VIEWS = {
-  picker: '#viewPicker', work: '#viewWork', schedule: '#viewSchedule',
-  hub: '#viewHub', area: '#viewArea', inbox: '#viewInbox',
-};
+/* Which of the three views is on screen. Everything the last view left
+   running stops here, the zone colour follows the route, and the area bar
+   shows wherever a course is open. */
+const VIEWS = { picker: '#viewPicker', hub: '#viewHub', area: '#viewArea' };
 function showView(which) {
   for (const [name, sel] of Object.entries(VIEWS)) {
     const el = $(sel);
     if (el) el.classList.toggle('hidden', name !== which);
   }
-  if (which !== 'work' && typeof stopAutoPull === 'function') stopAutoPull();
-  if (which !== 'work') { const tb = $('#teachBar'); if (tb) tb.classList.add('hidden'); }
   runLeave();
   S.view = which;
   const r = S.route || parseRoute();
-  // The zone colour: an area's own; grade for the list and the workspace;
-  // none on the picker or the schedule.
+  // The zone colour: an area's own, or the hub's; none on the course list.
   let zone = '';
   if (which === 'area') zone = (AREAS.get(r.areaId) || {}).zone || r.areaId || '';
   else if (which === 'hub') zone = 'hub';
-  else if (which === 'work' || (which === 'picker' && r.courseId)) zone = 'grade';
   if (zone) document.body.dataset.area = zone; else delete document.body.dataset.area;
-  // The area bar is hidden on the picker, the schedule and inside the workspace.
+  // The area bar shows wherever a course is open.
   const bar = $('#areaBar');
-  const showBar = !!r.courseId && (which === 'hub' || which === 'area' || which === 'picker');
+  const showBar = !!r.courseId && (which === 'hub' || which === 'area');
   if (bar) {
     bar.classList.toggle('hidden', !showBar);
-    if (showBar) renderAreaBar(r.courseId, which === 'area' ? r.areaId : which === 'picker' ? 'grade' : null);
+    if (showBar) renderAreaBar(r.courseId, which === 'area' ? r.areaId : null);
   }
-  // The picker's cross-course strip belongs to the course list only. hub.js
-  // paints it on this event; the assignment list shares the view and must not
-  // inherit it.
+  // The cross-course strip belongs to the course list. hub.js paints it on
+  // this event.
   const strip = $('#pickerStrip');
-  const home = which === 'picker' && !r.courseId;
+  const home = which === 'picker';
   if (strip) {
     if (home) {
       document.dispatchEvent(new CustomEvent('studio:picker', { detail: { host: strip } }));
     } else strip.innerHTML = '';
   }
-  // Two columns for the course list, one for the assignment list inside it.
-  // They share the section, so the layout has to be switched rather than set.
   const picker = $('#viewPicker');
   if (picker) picker.classList.toggle('pickerHome', home);
-  if (!home) { const band = $('#pickerResume'); if (band) band.innerHTML = ''; }
   document.dispatchEvent(new CustomEvent('studio:view', { detail: { view: which, route: r } }));
 }
 function crumbs(items) {
@@ -560,24 +492,24 @@ function announce(text) {
 /* -------------------------------------------------------------- course */
 /* The course record for a course id, for crumbs and headings. The picker
    fills S.courses when it paints; a tab opened straight on a course route
-   has not been through the picker, so read the server's cached list once. */
+   has not been through the picker, so read the saved list once. That list
+   holds courses opened from a search too, which /courses does not. */
 async function ensureCourse(courseId) {
   const same = c => c && String(c.id) === String(courseId);
   const named = c => c && c.name && !/^Course \d+$/.test(c.name);
   if (same(S.course) && named(S.course)) return S.course;
   let found = S.courses.find(same);
   if (!found) {
-    try { S.courses = await api('/courses'); } catch (_) { /* offline: the id will do */ }
+    try { S.courses = (await api('/picker')).courses || []; }
+    catch (_) { /* offline: the id will do */ }
     found = S.courses.find(same);
   }
   S.course = found || { id: courseId, name: 'Course ' + courseId };
   return S.course;
 }
 
-/* Where grading left off in a course, so the hub can offer to continue it.
-   A reading preference, kept per browser. */
 /* What a person calls this course. The server already strips the registrar's
-   prefix and the delivery mode into `title` (schedule.course_title); this is
+   prefix and the delivery mode into `title` (coursenames.course_title); this is
    the one place the browser decides to use it, so a heading never opens with
    "202630". Falls back to the full Canvas name when a course arrived from
    somewhere that has no title, and the full name is always the tooltip. */
@@ -601,23 +533,12 @@ async function courseCrumbs(courseId, tail, href) {
   ]);
 }
 
-const LAST_ASSIGNMENT_KEY = 'cf.lastAssignment.';
-function rememberAssignment(courseId, assignmentId) {
-  try { localStorage.setItem(LAST_ASSIGNMENT_KEY + courseId, String(assignmentId)); }
-  catch (_) { /* private mode */ }
-}
-function lastAssignment(courseId) {
-  try { return localStorage.getItem(LAST_ASSIGNMENT_KEY + courseId) || null; }
-  catch (_) { return null; }
-}
-
 /* ------------------------------------------------------------ area bar */
 /* The second row under the header: one tab per area, in a fixed order, so the
-   five areas read as one tool whichever of them is installed. A tab whose
+   areas read as one tool whichever of them is installed. A tab whose
    script is not loaded is shown but says so, rather than vanishing and
    leaving the person to wonder whether the feature exists. */
 const AREA_TABS = [
-  { id: 'grade', label: 'Grade', zone: 'grade', alias: [] },
   { id: 'a11y', label: 'Accessibility', zone: 'a11y', alias: [] },
   { id: 'build', label: 'Build', zone: 'build', alias: ['content'] },
   { id: 'tools', label: 'Tools', zone: 'tools', alias: ['courseops'] },
@@ -641,7 +562,7 @@ function renderAreaBar(courseId, activeId) {
         title="${esc(tab.label)} is not installed in this build">${esc(tab.label)}</span>`;
     }
     const isActive = !!active && (active.id === tab.id || tab.alias.includes(active.id)
-      || (active.zone === tab.zone && tab.id !== 'grade'));
+      || active.zone === tab.zone);
     let badge = null;
     try { badge = area.badge ? area.badge(hub) : null; } catch (_) { badge = null; }
     const n = (badge == null || badge === 0 || badge === '') ? '' :
@@ -654,7 +575,7 @@ function renderAreaBar(courseId, activeId) {
 /* --------------------------------------------------------------- modal */
 /* One modal host, one dialog at a time. openModal wraps the content, moves
    focus in, and closeModal hands focus back to where it came from. Tab is kept
-   inside whichever dialog is up, the grader's own included. */
+   inside whichever dialog is up. */
 let MODAL_RETURN = null;
 
 function focusables(root) {
@@ -705,12 +626,8 @@ document.addEventListener('keydown', ev => {
 
 /* --------------------------------------------------------------- focus */
 /* After a route the heading of the new view takes focus, so a keyboard or
-   screen-reader user lands on what changed rather than at the top of the page.
-   The grading workspace is left alone: its roster owns the keyboard. */
-const VIEW_HEADING = {
-  picker: '#pickerTitle', schedule: '#schedTitle', hub: '#hubTitle', area: '#areaTitle',
-  inbox: '#viewInbox h2',
-};
+   screen-reader user lands on what changed rather than at the top of the page. */
+const VIEW_HEADING = { picker: '#pickerTitle', hub: '#hubTitle', area: '#areaTitle' };
 function focusView() {
   if ($('#modalHost').innerHTML) return;             // a dialog has the focus
   const sel = VIEW_HEADING[S.view];
@@ -720,7 +637,7 @@ function focusView() {
   el.focus({ preventScroll: true });
 }
 function skipToContent() {
-  const view = ['#viewPicker', '#viewSchedule', '#viewHub', '#viewArea', '#viewInbox', '#viewWork']
+  const view = ['#viewPicker', '#viewHub', '#viewArea']
     .map(s => $(s)).find(el => el && !el.classList.contains('hidden'));
   if (!view) return;
   const heading = VIEW_HEADING[S.view] && $(VIEW_HEADING[S.view]);
@@ -733,7 +650,7 @@ function skipToContent() {
 }
 
 Object.assign(Studio, {
-  registerArea, onLeave, announce, ensureCourse, courseTitle, lastAssignment, renderAreaBar,
+  registerArea, onLeave, announce, ensureCourse, courseTitle, renderAreaBar,
   openModal, closeModal, focusView,
 });
 
@@ -866,9 +783,9 @@ function renderDock() {
 }
 
 /* ------------------------------------------------------------- stopping */
-/* Grading can be stopped: it checks between students and throws away a read
-   that was cut off. A push or a sync stopped halfway would leave Canvas and
-   this machine disagreeing, so those say so instead of offering a button that
+/* A job that checks between units of work can be stopped (the server marks
+   it cancellable). A Canvas write stopped halfway would leave Canvas and this
+   machine disagreeing, so those say so instead of offering a button that
    cannot keep its promise.
 
    Stop is a request that waits its turn. Pressed before the server has said
@@ -948,13 +865,13 @@ function openJobMenu(J, x, y) {
   const why = J.finished ? 'Already finished'
     : J.stopQueued ? 'Stop queued — goes in as soon as it can'
       : (J.info && J.info.stopping) ? 'Stopping…'
-        : 'Only grading can be stopped partway';
+        : 'This one cannot be stopped partway';
   menu.innerHTML = `<div class="rosterMenuHead">${esc(jobShort(J.title))}</div>
     <button role="menuitem" data-act="open">Show progress</button>
     <div class="sep"></div>
     <button role="menuitem" data-act="stop" class="danger"${canStop ? '' : ' disabled'}
-      title="${canStop ? 'Students already finished keep their drafts. Nobody else is changed.' : esc(why)}">${
-      canStop ? 'Stop grading' : esc(why)}</button>`;
+      title="${canStop ? 'Whatever already finished is kept. Nothing else is changed.' : esc(why)}">${
+      canStop ? 'Stop' : esc(why)}</button>`;
   document.body.appendChild(menu);
   // Keep it on screen: the dock sits at the top right.
   const r = menu.getBoundingClientRect();
@@ -1133,7 +1050,7 @@ function openJob(J) {
         <span class="jobHint" id="jobHint"></span>
         <span class="spacer"></span>
         <button class="btn danger hidden" id="jobStop"
-          title="Students already finished keep their drafts. Nobody else is changed.">Stop</button>
+          title="Whatever already finished is kept. Nothing else is changed.">Stop</button>
         <button class="btn" id="jobClose">Close</button>
       </div>
     </div></div>`;

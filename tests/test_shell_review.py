@@ -255,7 +255,7 @@ class ACourseWithNoSyllabusIsOneFinding(unittest.TestCase):
 class FrontEndContract(unittest.TestCase):
     """The rules in docs/FRONTEND-CONTRACT.md that a grep can hold."""
 
-    FILES = ["assistant.js", "inbox.js", "record.js", "hub.js", "reports.js", "components.js"]
+    FILES = ["assistant.js", "home.js", "record.js", "hub.js", "reports.js", "components.js"]
 
     def test_no_browser_confirm_or_alert(self):
         for name in self.FILES:
@@ -274,11 +274,6 @@ class FrontEndContract(unittest.TestCase):
         the Reports picker came up with zero courses."""
         src = (JS / "reports.js").read_text(encoding="utf-8")
         self.assertIn("S.term !== '__all'", src)
-
-    def test_the_inbox_guards_on_the_route_not_the_shared_view(self):
-        src = (JS / "inbox.js").read_text(encoding="utf-8")
-        self.assertIn("S.route.parts[0] === 'inbox'", src)
-        self.assertNotIn("if (S.view !== 'inbox') return;", src)
 
     def test_the_assistant_has_plan_ask_auto_modes(self):
         src = (JS / "assistant.js").read_text(encoding="utf-8")

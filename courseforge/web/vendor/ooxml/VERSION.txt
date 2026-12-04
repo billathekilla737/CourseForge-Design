@@ -2,3 +2,5 @@
 https://github.com/yukiyokotani/office-open-xml-viewer
 MIT
 Docx files only. useGoogleFonts stays off; nothing is fetched off this machine.
+dist/ holds only what docx.mjs loads: its import graph, docx_parser_bg.wasm
+and assets/render-worker-BlvJybji.js. Taken from `npm pack @silurus/ooxml@0.88.0`.

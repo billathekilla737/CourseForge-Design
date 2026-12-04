@@ -1,79 +1,44 @@
 {
-  "_comment": "Copy this to config.json and edit. config.json is gitignored. The Canvas API token never goes in here -- put it in canvas.token or the CANVAS_TOKEN environment variable.",
-
+  "_comment": "Copy this to config.json and edit. config.json is gitignored. The Canvas API token never goes in here -- the app saves it for you when you click Connect to Canvas, or set the CANVAS_TOKEN environment variable.",
   "base_url": "https://mgccc.instructure.com",
   "token_path": "",
   "data_dir": "",
   "port": 8910,
-
-  "enrollment_types": ["teacher", "ta"],
-
-  "_excluded_courses": "Optional. Courses to hide in the picker, matched on course id or any substring of the name. Empty by default; the term filter is usually the better way to narrow the list.",
+  "_enrollment_types": "Which of your Canvas roles list a course on the home page. Designer is Canvas's role for someone who builds a course without teaching it. Courses you reach some other way (sub-account admin rights) are found with the search box instead.",
+  "enrollment_types": [
+    "designer",
+    "teacher",
+    "ta"
+  ],
+  "_excluded_courses": "Optional. Courses to hide from the course list, matched on course id or any substring of the name. Empty by default.",
   "excluded_courses": [],
-
-  "_model": "Default model for grading. Changing the dropdown in the UI rewrites this key, so your choice sticks across restarts.",
+  "_model": "Default Claude model for Build and the fixers. Changing the dropdown on the home page rewrites this key, so your choice sticks across restarts.",
   "model": "opus",
-
-  "_models": "Options offered in the UI dropdown. Any alias the Claude CLI accepts works; add a pinned model id here if you want one.",
-  "models": ["opus", "sonnet", "haiku"],
-
-  "_grading_concurrency": "How many students are graded at once, each one its own claude CLI call. 1-8; anything higher is clamped to 8. This changes how long a section takes, not what it costs -- the trade is against rate limits, which surface as errors on individual students in the job log.",
-  "grading_concurrency": 8,
+  "_models": "Options offered in the dropdown. Any alias the Claude CLI accepts works; add a pinned model id here if you want one.",
+  "models": [
+    "opus",
+    "sonnet",
+    "haiku"
+  ],
   "claude_timeout_s": 600,
-
-  "_pseudonymize": "Swap student names for tags before any text is sent to Claude: S-001 while grading, Student-1 in the Assistant, where a name you type is swapped out and swapped back on your screen. The lists of who is who stay in data/<course>/ and never leave this machine. See docs/NAMES.md.",
-  "pseudonymize": true,
   "_syllabus_policies_path": "Optional. A JSON file of the statements every syllabus must mention (ADA, integrity, attendance, Title IX). Empty uses courseforge/knowledge/syllabus-policies.json.",
   "syllabus_policies_path": "",
-  "_audit_to_canvas": "Keep the record of what the Studio did in your own Canvas user files (Files / courseforge-design/record), so it outlives this PC. The chained local copy under data/<course>/audit/ is written either way. See docs/RECORD.md.",
+  "_audit_to_canvas": "Keep the record of what CourseForge changed in each course in your own Canvas user files (Files / courseforge-design/record), so it outlives this PC. The chained local copy under data/<course>/audit/ is written either way. See docs/RECORD.md.",
   "audit_to_canvas": true,
   "_audit_sync_s": "How often the background upload checks for a month that has changed.",
   "audit_sync_s": 180,
-
-  "_blender": "Blender for .blend submissions. blender_path empty means auto-detect (PATH, standard install dirs, Windows registry). blend_vision sends the rendered contact sheet to the model; vision_model is used for those calls since opus vision costs several times more for no better judgment of form.",
-  "blender_path": "",
-  "blend_concurrency": 2,
-  "blend_timeout_s": 180,
-  "blend_max_mb": 300,
-  "_download_confirm_mb": "A sync whose new submission files add up to more than this many MB stops and asks before downloading, with the total size, file count and number of students. You can download them all or skip the files over 150 MB.",
-  "download_confirm_mb": 500,
-  "blend_vision": true,
-  "vision_model": "sonnet",
-  "max_images_per_student": 8,
-
-  "_humanize": "The second pass. Every piece of prose the Studio writes -- the comment a student reads, the per-criterion rationales, the class summary, the teaching read, the overlap triage, an answered question, an announcement draft, an inbox reply -- goes back through the humanizer skill before it is shown, so it reads as a person wrote it. humanize_model is the editing model; sonnet is enough. humanize_skill_path empty means your installed ~/.claude/skills/humanizer/SKILL.md when present, else the copy bundled in courseforge/knowledge/humanizer.md. A pass that fails keeps the original words.",
+  "_humanize": "Every piece of prose CourseForge writes for a course (a page, an assignment, a quiz, alt text) goes back through the humanizer skill before it is shown, so it reads as a person wrote it. humanize_model is the editing model; sonnet is enough. humanize_skill_path empty means your installed ~/.claude/skills/humanizer/SKILL.md when present, else the copy bundled in courseforge/knowledge/humanizer.md. A pass that fails keeps the original words.",
   "humanize": true,
   "humanize_model": "sonnet",
   "humanize_timeout_s": 180,
   "humanize_skill_path": "",
-  "_humanize_auto_update": "Once a day the Studio fetches the current humanizer SKILL.md from its GitHub repository into your per-user folder and keeps it only if it is a valid, newer skill file. The next grade uses it: no click, no restart. Turn this off to freeze the skill at whatever copy is installed. humanize_update_s is the check interval in seconds.",
+  "_humanize_auto_update": "Once a day, fetch the current humanizer SKILL.md from its GitHub repository into your per-user folder and keep it only if it is a valid, newer skill file. Turn this off to freeze the skill at whatever copy is installed. humanize_update_s is the check interval in seconds.",
   "humanize_auto_update": true,
   "humanize_update_s": 86400,
-
-  "_schedule_max_age_min": "The term schedule refetches from Canvas in the background when the cached copy is older than this many minutes. The cache is shown immediately either way, with its age in the footer.",
-  "schedule_max_age_min": 30,
-
-  "_grade_scale": "Minimum percent for each letter grade; below the lowest is an F. Used by the insight charts and the curve preview. Change to match your institution.",
-  "grade_scale": { "A": 90, "B": 80, "C": 70, "D": 60 },
-
-  "_allow_canvas_writes": "A hard read-only lock. Left true, because the tool exists to change live courses -- and every single write is refused once, shown to you in full, and only sent when you confirm that exact change. Set this to false to bolt the doors shut anyway: nothing can reach Canvas, and the drafting, planning and export features all still work.",
+  "_allow_canvas_writes": "A hard read-only lock. Left true, because the tool exists to change live courses -- and every single write is refused once, shown to you in full, and only sent when you confirm that exact change. Set this to false to bolt the doors shut anyway: nothing can reach Canvas, and drafting and planning still work.",
   "allow_canvas_writes": true,
-
-  "_pull_interval_s": "While an assignment is open, re-read its Canvas grades this often (seconds) so grades pushed from another machine show up here. Never overwrites unpushed local work; disagreements are shown as conflicts for you to settle. 0 turns the timer off (the pull when you open an assignment still runs).",
-  "pull_interval_s": 120,
-
-  "_assignment_max_age_min": "Opening an assignment syncs it from Canvas by itself. One that has never been synced always does; one synced more recently than this many minutes opens straight away. Files already downloaded are not fetched twice, so a re-sync is mostly API calls. 0 syncs on every open.",
-  "assignment_max_age_min": 15,
-
-  "_state_to_canvas": "Keep the standing roster and student notes in your Canvas user files (Files / courseforge-design/state) so a second computer can pick them up. Hydrate still runs if allow_canvas_writes is false; upload does not.",
+  "_state_to_canvas": "Keep your saved work (Build drafts, Assistant conversations) in your own Canvas user files, one folder per course under Files / courseforge-design/courses, so another computer you sign in on can pick it up. Hydrate still runs if allow_canvas_writes is false; upload does not.",
   "state_to_canvas": true,
-  "_state_sync_s": "How often the background replica checks the roster.",
-  "state_sync_s": 45,
-
-  "_handoff_folder": "Canvas user-files folder for in-progress grade drafts. Legacy name canvas-grader; do not put names.json or map.json here.",
-  "handoff_folder": "canvas-grader",
-  "_handoff_auto": "Once an assignment has been handed off, keep rewriting the Canvas copy as you edit.",
-  "handoff_auto": true,
-  "_handoff_debounce_s": "Seconds to wait after an edit before rewriting the handoff draft.",
-  "handoff_debounce_s": 45
+  "_state_sync_s": "How often the background copy checks for work that has changed.",
+  "state_sync_s": 45
 }

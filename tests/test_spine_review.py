@@ -246,18 +246,16 @@ class SameOriginTests(unittest.TestCase):
 
 
 class StoreTraversalTests(unittest.TestCase):
-    def test_assignment_dir_stays_under_the_data_root(self):
-        """`/api/a/<cid>/<aid>/file` feeds raw path segments into
-        Store.assignment_dir, which mkdirs root/<cid>/<aid>/files. A `..`
-        segment (curl --path-as-is) lands outside data/."""
+    def test_course_dir_stays_under_the_data_root(self):
+        """Course ids arrive from the URL. A `..` segment (curl --path-as-is)
+        must not land outside data/."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "data"
             store = Store(root)
-            for cid, aid in (("..", "x"), ("1", ".."), ("..\\..", "y"), ("a/b", "1")):
-                with self.assertRaises(ValueError, msg=f"{cid!r}/{aid!r}"):
-                    store.assignment_dir(cid, aid)
-            self.assertFalse((root / "x").exists())
-            self.assertEqual(store.assignment_dir("1", "2"), root / "1" / "2")
+            for cid in ("..", "..\\..", "a/b", "1/.."):
+                with self.assertRaises(ValueError, msg=repr(cid)):
+                    store.course_dir(cid)
+            self.assertEqual(store.course_dir("1"), root / "1")
             self.assertEqual(store.course_dir("account"), root / "account")
 
 
@@ -428,7 +426,7 @@ class LaunchFilesTests(unittest.TestCase):
             cfg = Config.load(path)
             self.assertEqual(cfg.update_token, "")
             self.assertEqual(cfg.model, "sonnet")
-            cfg.persist(pseudonymize=True)
+            cfg.persist(model="haiku")
             raw = json.loads(path.read_text(encoding="utf-8"))
             self.assertNotIn("update_token", raw)
 

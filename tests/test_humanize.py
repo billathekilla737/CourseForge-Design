@@ -26,7 +26,7 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from courseforge import grader, humanize
+from courseforge import humanize
 from courseforge.claude_cli import ClaudeResult
 from courseforge.config import Config
 
@@ -317,84 +317,6 @@ EDITED = {"fields": {
     "rationale:c1": 'S-001 wrote "the map is big" and stopped there. The rules are not explained.'}}
 
 
-class TheGraderStoresTheEditedWords(unittest.TestCase):
-    def test_the_comment_and_rationale_are_the_edited_ones(self):
-        prompts = []
-
-        def fake_run(prompt, **kw):
-            prompts.append((prompt, kw))
-            return result_with(GRADED) if len(prompts) == 1 else result_with(EDITED)
-
-        with mock.patch.object(grader.llm, "run", fake_run):
-            out = grader.grade_one(Config(), ASSIGNMENT, RUBRIC, dict(ENTRY), "")
-
-        self.assertEqual(len(prompts), 2, "one grading call, one editing call")
-        self.assertEqual(out["total"], 7.0)
-        self.assertEqual(out["comment"], EDITED["fields"]["comment"])
-        self.assertEqual(out["rationales"]["c1"], EDITED["fields"]["rationale:c1"])
-        self.assertEqual(out["humanized"]["changed"], ["comment", "rationale:c1"])
-        self.assertEqual(out["cost_usd"], 0.02)
-        # the editor saw the grading model's words, with the tag, and no name
-        edit_prompt, edit_kw = prompts[1]
-        self.assertIn(GRADED["comment"], edit_prompt)
-        self.assertIn("S-001", edit_prompt)
-        self.assertNotIn("Jane", edit_prompt)
-        self.assertNotIn("Doe", edit_prompt)
-        self.assertEqual(edit_kw["model"], "sonnet")
-
-    def test_a_refused_rewrite_leaves_the_grade_as_scored(self):
-        broken = {"fields": {"comment": "You scored 9 of 10.",   # invents a number
-                             "rationale:c1": EDITED["fields"]["rationale:c1"]}}
-        prompts = []
-
-        def fake_run(prompt, **kw):
-            prompts.append(prompt)
-            return result_with(GRADED) if len(prompts) == 1 else result_with(broken)
-
-        with mock.patch.object(grader.llm, "run", fake_run):
-            out = grader.grade_one(Config(), ASSIGNMENT, RUBRIC, dict(ENTRY), "")
-        self.assertEqual(out["comment"], GRADED["comment"])
-        self.assertEqual(out["rationales"]["c1"], EDITED["fields"]["rationale:c1"])
-        self.assertEqual(out["humanized"]["kept"], {"comment": "changed a number"})
-        self.assertEqual(out["total"], 7.0)
-
-    def test_full_marks_means_no_comment_and_no_comment_field_sent(self):
-        perfect = dict(GRADED, criteria=[dict(GRADED["criteria"][0], points=10)])
-        prompts = []
-
-        def fake_run(prompt, **kw):
-            prompts.append(prompt)
-            return result_with(perfect) if len(prompts) == 1 else result_with(
-                {"fields": {"rationale:c1": EDITED["fields"]["rationale:c1"]}})
-
-        with mock.patch.object(grader.llm, "run", fake_run):
-            out = grader.grade_one(Config(), ASSIGNMENT, RUBRIC, dict(ENTRY), "")
-        self.assertEqual(out["comment"], "")
-        self.assertEqual(out["humanized"]["changed"], ["rationale:c1"])
-        sent = json.loads(prompts[1].split("# Fields", 1)[1].split("Return ONLY", 1)[0])
-        self.assertEqual(list(sent["fields"]), ["rationale:c1"])
-
-    def test_a_bare_config_leaves_the_pass_off(self):
-        class Bare:
-            pseudonymize = True
-            model = "opus"
-            claude_timeout_s = 60
-            blend_vision = True
-            vision_model = "sonnet"
-            max_images_per_student = 8
-        prompts = []
-
-        def fake_run(prompt, **kw):
-            prompts.append(prompt)
-            return result_with(GRADED)
-
-        with mock.patch.object(grader.llm, "run", fake_run):
-            out = grader.grade_one(Bare(), ASSIGNMENT, RUBRIC, dict(ENTRY), "")
-        self.assertEqual(len(prompts), 1)
-        self.assertEqual(out["comment"], GRADED["comment"])
-        self.assertEqual(out["humanized"], {})
-        self.assertFalse(humanize.enabled(object()))
-        self.assertTrue(humanize.enabled(Config()))
 
 
 SKILL_BYTES = humanize.BUNDLED.read_bytes()

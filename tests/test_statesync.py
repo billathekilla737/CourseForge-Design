@@ -1,4 +1,4 @@
-"""StateSyncer: Canvas user-files replica of Studio JSON blobs."""
+"""StateSyncer: the Canvas user-files copy of a designer's saved work."""
 from __future__ import annotations
 
 import json
@@ -7,22 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from courseforge import accommodations, statesync
-
-
-class FakeRoster:
-    def __init__(self, path: Path):
-        self.path = path
-        self._rows = []
-
-    def load(self):
-        return list(self._rows)
-
-    def save(self, rows):
-        self._rows = list(rows)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        body = {"updated": "now", "students": [s.to_json() for s in rows]}
-        self.path.write_text(json.dumps(body), encoding="utf-8")
+from courseforge import statesync
 
 
 class FakeClient:
@@ -66,85 +51,68 @@ def _app(tmp: Path):
         data=tmp, state_to_canvas=True, allow_canvas_writes=True, state_sync_s=90,
     )
     app = SimpleNamespace(cfg=cfg, machine={"id": "aa", "name": "pc-a"},
-                          roster=FakeRoster(tmp / "accommodations.json"),
                           client=FakeClient())
     app.state_sync = statesync.StateSyncer(app)
     return app
 
 
 class StateSyncerTests(unittest.TestCase):
+    def test_each_course_gets_its_own_folder(self):
+        self.assertEqual(statesync.folder_for("build-9.json"), "courseforge-design/courses/9")
+        self.assertEqual(statesync.folder_for(statesync.assistant_key(12)),
+                         "courseforge-design/courses/12")
+        self.assertEqual(statesync.folder_for("settings.json"), "courseforge-design/state")
+        self.assertEqual(statesync.folder_for("build-x.json"), "courseforge-design/state")
+
+    def test_status_without_a_key_is_a_summary(self):
+        """/api/health asks with no key. That must not raise: it is the first
+        call the page makes, and an error there reads as "server down"."""
+        a = _app(Path(tempfile.mkdtemp()))
+        out = a.state_sync.status()
+        self.assertEqual(out["folder"], "courseforge-design/courses")
+        self.assertEqual(out["waiting"], [])
+        a.state_sync.mark(statesync.build_key(9))
+        self.assertEqual(a.state_sync.status()["waiting"], ["build-9.json"])
+
     def test_seed_then_pickup(self):
         tmp = Path(tempfile.mkdtemp())
         a = _app(tmp / "a")
         b = _app(tmp / "b")
         b.client = a.client
-        row = accommodations.parse_student(
-            {"user_id": "11", "name": "Ada", "kind": "percent", "percent": 50})
-        a.roster.save([row])
-        result = a.state_sync.hydrate(statesync.ROSTER_KEY)
-        self.assertIn(result["did"], ("seeded", "sent", "push"))
-        self.assertIn(("courseforge-design/state", "accommodations.json"), a.client.files)
+        key = statesync.build_key(9)
+        seeded = a.state_sync.hydrate(key, {"v": 1})
+        self.assertIn(seeded["did"], ("seeded", "sent"))
+        self.assertIn(("courseforge-design/courses/9", key), a.client.files)
 
-        picked = b.state_sync.hydrate(statesync.ROSTER_KEY)
+        got = []
+        picked = b.state_sync.hydrate(key, {}, apply=got.append)
         self.assertEqual(picked["did"], "picked_up")
-        loaded = b.roster.load()
-        self.assertEqual(len(loaded), 1)
-        self.assertEqual(loaded[0].user_id, "11")
-        self.assertEqual(loaded[0].percent, 50)
+        self.assertEqual(got, [{"v": 1}])
+
+    def _two_machines_that_both_moved(self):
+        tmp = Path(tempfile.mkdtemp())
+        a = _app(tmp / "a")
+        b = _app(tmp / "b")
+        b.client = a.client
+        key = statesync.build_key(9)
+        a.state_sync.hydrate(key, {"v": 1})
+        b.state_sync.hydrate(key, {})
+        self.assertEqual(b.state_sync.hydrate(key, {"v": 2})["did"], "sent")
+        return a, key
 
     def test_diverge_does_not_clobber(self):
-        tmp = Path(tempfile.mkdtemp())
-        a = _app(tmp / "a")
-        b = _app(tmp / "b")
-        b.client = a.client
-        a.roster.save([accommodations.parse_student(
-            {"user_id": "11", "name": "Ada", "kind": "percent", "percent": 50})])
-        a.state_sync.hydrate(statesync.ROSTER_KEY)
-
-        b.state_sync.hydrate(statesync.ROSTER_KEY)
-        b.roster.save([accommodations.parse_student(
-            {"user_id": "11", "name": "Ada", "kind": "percent", "percent": 100})])
-        b.state_sync.mark_dirty(statesync.ROSTER_KEY)
-        b.state_sync.push(statesync.ROSTER_KEY)
-
-        a.roster.save([accommodations.parse_student(
-            {"user_id": "22", "name": "Bob", "kind": "minutes", "minutes": 20})])
-        a.state_sync.mark_dirty(statesync.ROSTER_KEY)
-        out = a.state_sync.hydrate(statesync.ROSTER_KEY)
+        a, key = self._two_machines_that_both_moved()
+        applied = []
+        out = a.state_sync.hydrate(key, {"v": 3}, apply=applied.append)
         self.assertEqual(out["did"], "diverged")
-        self.assertEqual([s.user_id for s in a.roster.load()], ["22"])
+        self.assertEqual(applied, [], "a diverged key must not overwrite local work")
 
     def test_resolve_remote(self):
-        tmp = Path(tempfile.mkdtemp())
-        a = _app(tmp / "a")
-        b = _app(tmp / "b")
-        b.client = a.client
-        a.roster.save([accommodations.parse_student(
-            {"user_id": "11", "name": "Ada", "kind": "percent", "percent": 50})])
-        a.state_sync.hydrate(statesync.ROSTER_KEY)
-        b.state_sync.hydrate(statesync.ROSTER_KEY)
-        b.roster.save([accommodations.parse_student(
-            {"user_id": "11", "name": "Ada", "kind": "percent", "percent": 100})])
-        b.state_sync.mark_dirty(statesync.ROSTER_KEY)
-        b.state_sync.push(statesync.ROSTER_KEY)
-        a.roster.save([accommodations.parse_student(
-            {"user_id": "22", "name": "Bob", "kind": "minutes", "minutes": 20})])
-        a.state_sync.mark_dirty(statesync.ROSTER_KEY)
-        a.state_sync.hydrate(statesync.ROSTER_KEY)
-        a.state_sync.resolve(statesync.ROSTER_KEY, "remote")
-        self.assertEqual(a.roster.load()[0].percent, 100)
-
-    def test_put_notes(self):
-        tmp = Path(tempfile.mkdtemp())
-        a = _app(tmp / "a")
-        out = a.state_sync.put("students/11.json", {"user_id": "11", "notes": "1.5x on file"})
-        self.assertTrue(out.get("did") in ("sent", "in_sync") or out.get("state") in ("sent", "in_sync"))
-        got = a.state_sync.get("students/11.json")
-        payload = (got or {}).get("payload") or {}
-        notes = payload.get("notes")
-        if notes is None:
-            notes = (out.get("payload") or {}).get("notes")
-        self.assertEqual(notes, "1.5x on file")
+        a, key = self._two_machines_that_both_moved()
+        a.state_sync.hydrate(key, {"v": 3})
+        applied = []
+        a.state_sync.resolve(key, "remote", apply=applied.append)
+        self.assertEqual(applied, [{"v": 2}])
 
     def test_assistant_chat_seeds_then_picks_up(self):
         from courseforge.assistant import sync as asst_sync
