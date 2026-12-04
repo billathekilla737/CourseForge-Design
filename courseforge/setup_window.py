@@ -55,7 +55,28 @@ class SetupWindow:
         self.f_btn = tkfont.Font(family="Segoe UI", size=10, weight="bold")
         self._build()
         self._size_to_fit()
+        self._bring_forward(parent)
         self.root.after(120, self._drain)
+
+    def _bring_forward(self, parent) -> None:
+        """Open in front of the launcher, never behind it.
+
+        This window holds the launcher until it is answered, so if Windows
+        opens it behind the launcher (or leaves it unfocused on another
+        monitor) the launcher just sits on "Checking what this machine has"
+        with nothing to click. Tie it to the launcher, raise it, and pin it on
+        top for a moment so it surfaces even when focus-stealing rules apply.
+        """
+        try:
+            if parent is not None:
+                self.root.transient(parent)
+            self.root.deiconify()
+            self.root.lift()
+            self.root.attributes("-topmost", True)
+            self.root.focus_force()
+            self.root.after(600, lambda: self.root.attributes("-topmost", False))
+        except Exception:  # noqa: BLE001
+            pass  # a window that will not raise still works once found
 
     def _size_to_fit(self) -> None:
         """Take the height the content actually asked for, then place it.
