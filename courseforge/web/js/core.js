@@ -896,10 +896,27 @@ function openJobMenu(J, x, y) {
 }
 
 /* ------------------------------------------------------------------ a job */
-/* opts.autoClose dismisses the dialog once the job succeeds. For work the
-   user asked for by name, leaving it up is right -- the log is the receipt. For
-   work the app started on its own, a dialog waiting to be dismissed is just the
-   button press it was meant to save. Failures always stay on screen. */
+/* A finished job's dialog closes itself: it says "Done." for a moment, then
+   goes, and the status line keeps the receipt. A dialog with nothing left to
+   say was only ever a button press in the way.
+
+   It stays up when there is something to read: the job failed, or its result
+   reports failures (a file that would not download, an item that failed its
+   check), or the person has started reading it -- scrolled the log, clicked
+   in it, pressed a key. opts.autoClose: true closes at once with no pause;
+   false keeps it up; a function of the result decides. */
+const JOB_CLOSE_MS = 1200;
+const TROUBLE_KEYS = ['failures', 'failed', 'errors', 'problems', 'refused', 'blocked', 'live_fails'];
+
+function resultHasTrouble(r) {
+  if (!r || typeof r !== 'object') return false;
+  if (r.ok === false || (typeof r.error === 'string' && r.error)) return true;
+  return TROUBLE_KEYS.some(k => {
+    const v = r[k];
+    return Array.isArray(v) ? v.length > 0 : (typeof v === 'number' ? v > 0 : false);
+  });
+}
+
 function runJob(title, start, onDone, opts = {}) {
   const J = {
     id: ++JOB_SEQ, title, opts, onDone, started: Date.now(),
@@ -1010,11 +1027,20 @@ function finishJob(J, info) {
   J.msg = 'Done.';
   announce(J.title + ': done');
   paintJob(J);
-  // autoClose may be a function of the result, so a run that finished with
-  // something to read (a student who failed) can keep its dialog up.
-  const close = typeof J.opts.autoClose === 'function'
-    ? !!J.opts.autoClose(info.result) : !!J.opts.autoClose;
-  if (J.node && close) closeJobNode(J);
+  const asked = J.opts.autoClose;
+  const close = typeof asked === 'function' ? !!asked(info.result)
+    : asked === true || asked === false ? asked
+      : !resultHasTrouble(info.result);
+  if (J.node && close) {
+    setStatus(J.title + ' — done', 'ok');
+    if (asked === true) closeJobNode(J);
+    else {
+      // Long enough to see "Done.", short enough not to have to wait for it.
+      setTimeout(() => {
+        if (J.node && !J.reading) { closeJobNode(J); dockDrop(J); }
+      }, JOB_CLOSE_MS);
+    }
+  }
   if (J.docked) {
     setStatus(J.title + ' — done', 'ok');
     // The chip is the only receipt a docked job has, so it lingers long enough
@@ -1059,6 +1085,11 @@ function openJob(J) {
     </div></div>`;
   J.node = host.firstElementChild;
   J.docked = false;
+  // Anyone scrolling, clicking or typing in the dialog is reading it: it does
+  // not close itself out from under them.
+  J.reading = false;
+  const reading = e => { if (!e.target.closest('#jobClose')) J.reading = true; };
+  ['wheel', 'pointerdown', 'keydown'].forEach(ev => J.node.addEventListener(ev, reading, true));
   const at = DOCK.indexOf(J);
   if (at >= 0) DOCK.splice(at, 1);
   renderDock();
