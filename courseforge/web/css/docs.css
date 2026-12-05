@@ -64,3 +64,5 @@
 .docsViewHost{height:70vh;min-height:360px;overflow:auto;background:var(--bg);border-top:1px solid var(--line);position:relative}
 .docsViewHost:focus-visible{outline:2px solid var(--zone);outline-offset:-2px}
 .docsViewCaveat{margin:0;padding:8px 14px}
+.docsConvert{margin:0 0 12px}
+.docsConvert p{margin:0}

@@ -124,8 +124,8 @@ def office_problem(report: dict | None) -> dict | None:
 
 
 LEGACY_PROBLEM = {"label": "Old format", "severity": 3, "count": 1,
-                  "why": "A .ppt or .doc file: save it as .pptx or .docx before it can be "
-                         "checked or fixed here"}
+                  "why": "A .ppt or .doc file. Fetch & scan converts it to .pptx or .docx on this "
+                         "computer; Upload then puts the new copy in Canvas in place of the old one"}
 
 
 class _AltAdapter(Adapter):
@@ -601,18 +601,34 @@ class Item:
         self.push = read_json(self.dir / "push.json")
         return self
 
+    @property
+    def converts(self) -> bool:
+        """An old .ppt or .doc on a tab that converts it (Word, PowerPoint)."""
+        return self.legacy and self.kind.has_alt
+
+    def has_changes(self) -> bool:
+        """Something to send: saved fixes, or, for an old format, the
+        conversion itself, which is the fix Ally cares about most."""
+        if self.converts and self.converted.is_file():
+            return True
+        return bool(self.report) and bool(self.kind.adapter.has_fixes(self.report, self.fixes))
+
     def state(self) -> str:
-        if self.legacy:
+        if self.legacy and not self.converts:
             return "unsupported"
         if not self.original.is_file():
             return "not fetched"
+        if self.converts and not self.converted.is_file():
+            return "unsupported"
         if self.kind.report_only:
             return "triaged" if self.report else "not scanned"
         if self.report is None:
             return "not scanned"
         if self.report.get("unsupported") or self.report.get("unreadable"):
             return "unsupported"
-        has = self.kind.adapter.has_fixes(self.report, self.fixes)
+        has = self.has_changes()
+        if self.converts and self.push and self.push.get("replace"):
+            return "replaced"
         if self.push and self.push.get("fixes_sha") == self.fixes_sha and has:
             return "pushed"
         if not has:
@@ -636,8 +652,12 @@ class Item:
             "state": self.state(),
             "fetched_at": fetched,
             "scanned": self.report is not None,
-            "has_fixes": bool(self.kind.adapter.has_fixes(self.report, self.fixes)) if self.report else False,
-            "changes": self.kind.adapter.changes(self.report, self.fixes) if self.report else [],
+            "has_fixes": self.has_changes(),
+            "changes": self.changes(),
+            "legacy": self.legacy,
+            "converted": self.converts and self.converted.is_file(),
+            "convert_error": (read_json(self.dir / "convert.json") or {}).get("error") if self.converts else None,
+            "new_name": self.new_name if self.converts else None,
             "verify": ({"ok": self.verify.get("ok"), "checks": self.verify.get("checks", {}),
                         "problems": self.verify.get("problems", []),
                         "remaining_hard": self.verify.get("remaining_hard"),
@@ -649,10 +669,31 @@ class Item:
             **s,
         }
 
+    @property
+    def new_name(self) -> str:
+        name = self.meta.get("display_name") or f"file{self.ext}"
+        return str(Path(name).with_suffix(self.work_ext)) if self.legacy else name
+
+    def changes(self) -> list[str]:
+        out = self.kind.adapter.changes(self.report, self.fixes) if self.report else []
+        if self.converts and self.converted.is_file():
+            out = [f"converted to {self.work_ext}"] + list(out)
+        return out
+
     def _problem(self):
         # A .ppt or .doc is known to be a problem from its name alone, before
         # anything is downloaded; everything else needs the scan.
         if self.legacy and self.kind.adapter.problem({"unsupported": True}) is not None:
+            replaced = bool(self.push and self.push.get("replace"))
+            if self.converts and self.converted.is_file() and self.report:
+                found = self.kind.adapter.problem(self.report) or {}
+                if replaced:
+                    return found or None
+                why = (f"Converted to {self.work_ext} here; Upload puts it in Canvas in place of "
+                       f"the {self.ext} and repoints every link to it")
+                if found.get("severity"):
+                    why += " · also: " + found.get("why", found.get("label", ""))
+                return {**LEGACY_PROBLEM, "why": why}
             return LEGACY_PROBLEM
         return self.kind.adapter.problem(self.report) if self.report else None
 
@@ -796,13 +837,13 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
         write_json(kind_dir(app, cid, kind) / "pattern.json", {"pattern": pattern, "at": now_iso()})
     options = {"pattern": current_pattern(app, cid, kind)} if kind.needs_pattern else {}
     todo = [it for it in items(app, cid, kind, file_ids) if not it.extra.get("missing_on_canvas")]
-    fetched = scanned = skipped = 0
+    fetched = scanned = skipped = converted = 0
     unsupported: list[str] = []
     failures: list[dict] = []
     total = len(todo)
     for n, it in enumerate(todo, 1):
         name = it.meta.get("display_name") or it.id
-        if it.legacy:
+        if it.legacy and not it.converts:
             unsupported.append(name)
             it.dir.mkdir(parents=True, exist_ok=True)
             write_json(it.dir / "file.json", {**_saved_meta(it.meta), "fetched_at": None,
@@ -825,6 +866,18 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
                 app.content.download_file(it.meta["url"], it.original, it.meta.get("size"))
                 fetched += 1
             write_json(it.dir / "file.json", {**_saved_meta(it.meta), "fetched_at": now_iso()})
+            if it.converts and not it.converted.is_file():
+                from . import convert
+                log.item(name, "working", f"converting to {it.work_ext}")
+                log(f"{name}: converting to {it.work_ext} on this computer", n, total)
+                res = convert.convert(it.original, it.converted)
+                write_json(it.dir / "convert.json", {**res, "at": now_iso()})
+                if not res["ok"]:
+                    unsupported.append(name)
+                    log(f"{name}: not converted: {res['error']}", n, total)
+                    log.item(name, "error", "not converted", finished=True)
+                    continue
+                converted += 1
             log.item(name, "working", "scanning")
             scan_item(app, cid, kind, it, options, log)
             scanned += 1
@@ -835,10 +888,11 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
             log.item(name, "error", str(exc)[:80], finished=True)
     if kind.report_only:
         write_triage(app, cid, kind)
-    out = {"fetched": fetched, "scanned": scanned, "kept": skipped,
+    out = {"fetched": fetched, "scanned": scanned, "kept": skipped, "converted": converted,
            "unsupported": unsupported, "failures": failures}
     log(f"fetched {fetched}, scanned {scanned}, kept {skipped} already on this computer"
-        + (f", {len(unsupported)} legacy files not readable" if unsupported else "")
+        + (f", converted {converted} from an old format" if converted else "")
+        + (f", {len(unsupported)} old-format files could not be converted" if unsupported else "")
         + (f", {len(failures)} failed" if failures else ""))
     return out
 
@@ -932,6 +986,16 @@ def prepare(app, cid, kind: Kind, it: Item, options: dict | None = None, log=QUI
             ver = kind.adapter.verify(it.source, it.fixed, fixes, options)
             result.update(ver)
             result["ok"] = bool(ver.get("ok"))
+            # An ordinary file must clear every hard Ally issue before it is
+            # called fixed. A converted old file is different: the .ppt in
+            # Canvas has the same issues plus the old format, which is the one
+            # Ally marks down hardest, so the converted copy goes up as soon as
+            # every safety check passes (it opens; slides, text and pictures
+            # match). What is still left is named, not hidden.
+            checks = ver.get("checks") or {}
+            if it.converts and not result["ok"] and checks and all(checks.values()):
+                result["ok"] = True
+                result["still_to_fix"] = ver.get("remaining_hard") or 0
     except Exception as exc:  # noqa: BLE001
         result.update(ok=False, checks={}, problems=[f"{type(exc).__name__}: {exc}"])
     if not result["ok"] and it.fixed.exists():
@@ -953,8 +1017,20 @@ def plan(app, cid, kind: Kind, file_ids=None, options: dict | None = None, log=Q
         raise ValueError(f"{kind.label} is report-only; nothing is ever uploaded")
     rows, blocked = [], []
     todo = [it for it in items(app, cid, kind, file_ids)
-            if it.original.is_file() and not it.legacy and it.report is not None
-            and kind.adapter.has_fixes(it.report, it.fixes)]
+            if it.source.is_file() and (not it.legacy or it.converts)
+            and it.report is not None and it.has_changes()]
+    # Old formats are replaced, not overwritten: read once who links to them,
+    # so the confirmation can say what will be repointed.
+    fresh_legacy = [it.id for it in todo if it.converts and not (it.push and it.push.get("replace"))]
+    refs: dict = {}
+    if fresh_legacy:
+        from . import replace
+        log("reading the course for links and module items that point at the old files")
+        try:
+            refs = replace.find_references(app.content, cid, fresh_legacy)
+        except Exception as exc:  # noqa: BLE001
+            log(f"could not read the course's links ({type(exc).__name__}: {exc}); "
+                "the upload will still find them before it changes anything")
     for n, it in enumerate(todo, 1):
         name = it.meta.get("display_name") or it.id
         log(f"applying and checking {name}", n, len(todo))
@@ -965,16 +1041,23 @@ def plan(app, cid, kind: Kind, file_ids=None, options: dict | None = None, log=Q
             "file_id": it.id, "name": name, "folder": it.meta.get("folder") or "",
             "folder_id": it.meta.get("folder_id"),
             "from": res.get("original_size"), "to": res.get("fixed_size"),
-            "changes": kind.adapter.changes(it.report, it.fixes),
+            "changes": it.changes(),
             "ok": res["ok"], "checks": res.get("checks", {}), "problems": res.get("problems", []),
             "remaining_hard": res.get("remaining_hard"),
-            "already_pushed": bool(it.push and it.push.get("fixes_sha") == it.fixes_sha),
+            "already_pushed": bool(it.push and (it.push.get("replace") if it.converts
+                                                 else it.push.get("fixes_sha") == it.fixes_sha)),
         }
+        if it.converts:
+            r = refs.get(it.id)
+            row["still_to_fix"] = res.get("still_to_fix") or 0
+            row.update(replaces=True, new_name=it.new_name,
+                       links=len(r["bodies"]) if r else None,
+                       module_items=len(r["module_items"]) if r else None)
         (rows if res["ok"] else blocked).append(row)
     fresh = [r for r in rows if not r["already_pushed"]]
     return {"kind": kind.id, "course_id": str(cid), "rows": rows, "blocked": blocked,
             "uploads": fresh, "count": len(fresh), "dry_run": True,
-            "sentence": push_sentence(app, cid, kind, len(fresh)),
+            "sentence": _plan_sentence(app, cid, kind, fresh),
             "fingerprint": _fingerprint(cid, kind, fresh, app)}
 
 
@@ -988,6 +1071,25 @@ def _fingerprint(cid, kind: Kind, rows: list[dict], app) -> dict:
         files.append({"id": str(r["file_id"]), "fixes": it.fixes_sha})
     files.sort(key=lambda f: f["id"])
     return {"course_id": str(cid), "kind": kind.id, "files": files}
+
+
+def _plan_sentence(app, cid, kind: Kind, fresh: list[dict]) -> str:
+    swaps = [r for r in fresh if r.get("replaces")]
+    plain = len(fresh) - len(swaps)
+    bits = [push_sentence(app, cid, kind, plain)] if plain else []
+    if swaps:
+        n = len(swaps)
+        links = sum(r.get("links") or 0 for r in swaps)
+        items_ = sum(r.get("module_items") or 0 for r in swaps)
+        known = all(r.get("links") is not None for r in swaps)
+        where = (f"point {links} link(s) in pages, assignments, discussions, quizzes and the "
+                 f"syllabus and {items_} module item(s) at it, " if known else
+                 "point every link and module item that opens the old file at it, ")
+        bits.append(
+            f"Replace {n} old-format {kind.singular if n == 1 else kind.plural} in "
+            f"{course_name(app, cid)} with the converted copies: upload each next to the old one, "
+            + where + "and hide the old file. Nothing is deleted, and Put the originals back undoes it.")
+    return " ".join(bits) or push_sentence(app, cid, kind, 0)
 
 
 def push_sentence(app, cid, kind: Kind, n: int) -> str:
@@ -1012,13 +1114,23 @@ def push(app, cid, kind: Kind, file_ids=None, apply: bool = False,
     if p["count"] == 0:
         p["dry_run"] = False
         p["uploaded"] = []
-        log("nothing to upload: no verified files with fixes that are not already on Canvas")
+        for b in p.get("blocked") or []:
+            log(f"{b['name']}: not uploaded: " + ("; ".join(b.get("problems") or []) or "it failed its check"))
+        log("nothing to upload: no file passed its check that is not already on Canvas")
         return p
     # A JSON string, not a list: the confirm dialog parses the detail back
     # into rows a person reads. Handed a list, it printed "[object Object]"
     # for every file about to be overwritten.
+    def _note(r):
+        if not r.get("replaces"):
+            return ", ".join(r["changes"])
+        where = ("" if r.get("links") is None else
+                 f"; {r['links']} link(s) and {r['module_items']} module item(s) repointed")
+        left = (f"; {r['still_to_fix']} accessibility issue(s) still to fix after"
+                if r.get("still_to_fix") else "")
+        return f"becomes {r['new_name']}{where}; the old file is hidden{left}"
     detail = json.dumps([{"label": r["name"], "from": _kb(r["from"]), "to": _kb(r["to"]),
-                          "note": ", ".join(r["changes"])} for r in p["uploads"]])
+                          "note": _note(r)} for r in p["uploads"]])
     if gate is not None:
         gate(p["fingerprint"], p["sentence"], detail)
     uploaded, failed = [], []
@@ -1030,6 +1142,34 @@ def push(app, cid, kind: Kind, file_ids=None, apply: bool = False,
                 and it.fixed.is_file()):
             failed.append({"file_id": it.id, "name": name, "error": "not verified; refused"})
             log(f"{name}: refused, the fixed file did not pass verify", n, total)
+            continue
+        if it.converts:
+            from . import replace
+            log.item(name, "working", "replacing")
+            log(f"{name}: replacing it with {it.new_name}", n, total)
+            try:
+                rec = replace.replace(
+                    app.content, cid, old_id=it.id, old_name=name, folder_id=it.meta.get("folder_id"),
+                    new_path=it.fixed, new_name=it.new_name,
+                    content_type=CONTENT_TYPES.get(it.work_ext) or "application/octet-stream",
+                    record_path=it.dir / "replace.json", log=lambda m, *a, **k: log(m))
+            except Exception as exc:  # noqa: BLE001
+                failed.append({"file_id": it.id, "name": name, "error": f"{type(exc).__name__}: {exc}"})
+                log(f"{name}: replace failed: {exc}", n, total)
+                log.item(name, "error", str(exc)[:80], finished=True)
+                continue
+            write_json(it.dir / "push.json", {
+                "at": now_iso(), "replace": True, "new_id": rec["new_id"],
+                "size": it.fixed.stat().st_size, "fixes_sha": it.fixes_sha,
+                "folder_id": it.meta.get("folder_id"), "display_name": rec["new_name"],
+                "verified_back": None, "errors": rec["errors"]})
+            uploaded.append({"file_id": it.id, "name": rec["new_name"], "replaced": name,
+                             "new_id": rec["new_id"], "size": it.fixed.stat().st_size,
+                             "links": len(rec["bodies"]), "module_items": len(rec["module_items"]),
+                             "errors": rec["errors"]})
+            for e in rec["errors"]:
+                log(f"{name}: {e}")
+            log.item(name, "done" if not rec["errors"] else "error", "", finished=True)
             continue
         ct = CONTENT_TYPES.get(it.ext) or it.meta.get("content_type") or "application/octet-stream"
         log(f"uploading {name} over the original ({_kb(it.fixed.stat().st_size)})", n, total)
@@ -1082,6 +1222,11 @@ def restore_plan(app, cid, kind: Kind, file_ids=None) -> dict:
     for it in items(app, cid, kind, file_ids):
         if not (it.push and it.original.is_file()):
             continue
+        if it.converts and it.push.get("replace"):
+            rows.append({"file_id": it.id, "name": it.meta.get("display_name"), "replace": True,
+                         "new_name": it.push.get("display_name"), "folder_id": it.meta.get("folder_id"),
+                         "size": it.original.stat().st_size, "pushed_at": it.push.get("at")})
+            continue
         actual = it.original.stat().st_size
         recorded = it.meta.get("size")
         if recorded not in (None, "") and int(recorded) != actual:
@@ -1092,9 +1237,21 @@ def restore_plan(app, cid, kind: Kind, file_ids=None) -> dict:
                      "folder_id": it.meta.get("folder_id"), "size": actual,
                      "pushed_at": it.push.get("at")})
     n = len(rows)
-    sentence = (f"Put the original {kind.singular if n == 1 else kind.plural} back over "
-                f"{'the fixed one' if n == 1 else f'the {n} fixed ones'} in {course_name(app, cid)}. "
-                "Names, folders and links stay the same; the fixed copies stay on this computer.")
+    swaps = [r for r in rows if r.get("replace")]
+    plain = n - len(swaps)
+    bits = []
+    if plain:
+        bits.append(f"Put the original {kind.singular if plain == 1 else kind.plural} back over "
+                    f"{'the fixed one' if plain == 1 else f'the {plain} fixed ones'} in "
+                    f"{course_name(app, cid)}. Names, folders and links stay the same; the fixed "
+                    "copies stay on this computer.")
+    if swaps:
+        k = len(swaps)
+        bits.append(f"Undo {k} replacement{'' if k == 1 else 's'}: the old "
+                    f"{'file is' if k == 1 else 'files are'} shown again, every link and module item "
+                    f"that was repointed opens {'it' if k == 1 else 'them'} again, and the converted "
+                    f"{'copy is' if k == 1 else 'copies are'} hidden. Nothing is deleted.")
+    sentence = " ".join(bits) or "Nothing to put back."
     return {"rows": rows, "count": n, "suspect": suspect, "sentence": sentence,
             "fingerprint": {"course_id": str(cid), "kind": kind.id, "restore": sorted(r["file_id"] for r in rows)}}
 
@@ -1106,12 +1263,33 @@ def restore(app, cid, kind: Kind, file_ids=None, gate=None, log=QUIET) -> dict:
         return {**p, "restored": []}
     if gate is not None:
         gate(p["fingerprint"], p["sentence"],
-             json.dumps([{"label": r["name"], "from": "the fixed copy",
+             json.dumps([{"label": r["name"], "from": r.get("new_name") or "the converted copy",
+                          "to": r["name"], "note": "links and module items open the old file again; "
+                          "the converted copy is hidden"} if r.get("replace") else
+                         {"label": r["name"], "from": "the fixed copy",
                           "to": _kb(r["size"]) + " original"} for r in p["rows"]]))
     restored, failed = [], []
     for n, r in enumerate(p["rows"], 1):
         it = next(i for i in items(app, cid, kind, [r["file_id"]]))
         name = it.meta.get("display_name") or it.id
+        if r.get("replace"):
+            from . import replace
+            log(f"putting {name} back in place of {r.get('new_name')}", n, p["count"])
+            rec = read_json(it.dir / "replace.json") or {}
+            if not rec.get("old_id"):
+                failed.append({"file_id": it.id, "name": name, "error": "no record of the replacement"})
+                continue
+            out = replace.undo(app.content, cid, rec, log=lambda m, *a, **k: log(m))
+            write_json(it.dir / "restored.json", {**(it.push or {}), "restored_at": now_iso(),
+                                                    "errors": out["errors"]})
+            (it.dir / "push.json").unlink(missing_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            (it.dir / "replace.json").rename(it.dir / f"replace-undone-{stamp}.json")
+            if out["errors"]:
+                failed.append({"file_id": it.id, "name": name, "error": "; ".join(out["errors"])})
+            else:
+                restored.append({"file_id": it.id, "name": name})
+            continue
         ct = CONTENT_TYPES.get(it.ext) or "application/octet-stream"
         log(f"putting the original {name} back", n, p["count"])
         try:

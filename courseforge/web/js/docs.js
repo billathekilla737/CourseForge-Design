@@ -185,7 +185,7 @@
   // What the server's push would actually send: fetched, scanned, not an old
   // format, with a fix saved, and not already uploaded as it stands.
   const docsCanUpload = it => !!it.scanned && !!it.has_fixes
-    && it.state !== 'unsupported' && it.state !== 'pushed';
+    && !['unsupported', 'pushed', 'replaced'].includes(it.state);
   const DOCS_PROBLEM_PILL = { 3: 'v-fail', 2: 'v-warn', 1: 'v-unknown', 0: 'v-pass' };
   function docsProblem(it) {
     const p = it.problem;
@@ -291,11 +291,14 @@
     const are = n => (n === 1 ? ' is ' : ' are ');
     const bits = [];
     if (old.length) {
+      // Old formats are converted by Fetch & scan; what is left here is the
+      // ones that could not be, and the converter's own reason.
       const modern = kind.id === 'pptx' ? '.pptx' : '.docx';
-      bits.push(`<p><b>${old.length}${are(old.length)}in an old format</b> (${esc(names(old))}). `
-        + `${old.length === 1 ? 'It' : 'They'} cannot be checked or fixed here. Open `
-        + `${old.length === 1 ? 'it' : 'each one'} in ${esc(kind.label)}, save as ${modern}, and upload `
-        + `that copy to Canvas; it then shows up here as a new file.</p>`);
+      const why = (old.find(r => r.convert_error) || {}).convert_error;
+      bits.push(`<p><b>${old.length}${old.length === 1 ? ' old-format file' : ' old-format files'} `
+        + `could not be converted</b> (${esc(names(old))}). `
+        + (why ? esc(why) : `Open ${old.length === 1 ? 'it' : 'each one'} in ${esc(kind.label)}, `
+          + `save as ${modern}, and upload that copy to Canvas.`) + '</p>');
     }
     if (waiting.length) {
       bits.push(`<p><b>${waiting.length}${are(waiting.length)}not scanned yet</b> (${esc(names(waiting))}). `
@@ -351,7 +354,8 @@
     if (String(mem.file) !== String(fid) || !host.isConnected) return;   // moved on while it loaded
     mem.report = report;
     if (!kind.alt) { docsMapPane(host, courseId, kind, fid, report); return; }
-    host.innerHTML = docsViewShell(kind, mem) + '<div id="docsFixesPane"></div>';
+    host.innerHTML = docsConvertNote(report.row || {}, kind)
+      + docsViewShell(kind, mem, report.row || {}) + '<div id="docsFixesPane"></div>';
     docsWireView(host, courseId, kind, fid);
     docsAltPane($('#docsFixesPane'), courseId, kind, fid, report);
   }
@@ -361,12 +365,29 @@
      original is the copy downloaded from Canvas (for an old .ppt or .doc, the
      copy converted from it); "With your fixes" builds the fixed copy on this
      computer first and shows exactly what Upload would send. */
-  function docsViewShell(kind, mem) {
+  /* A converted old file: say what Upload will do with it before anyone
+     presses it, in the same words the confirmation will use. */
+  function docsConvertNote(row, kind) {
+    if (!row.converted) return '';
+    if (row.state === 'replaced') {
+      return `<div class="callout docsConvert"><p><b>Replaced in Canvas.</b> ${esc(row.new_name || '')}
+        is in Canvas in place of ${esc(row.name)}, and the old file is hidden. Put the originals
+        back undoes it.</p></div>`;
+    }
+    return `<div class="callout docsConvert"><p><b>Converted from ${esc(row.ext)} on this computer.</b>
+      Upload puts <b>${esc(row.new_name || '')}</b> in Canvas in place of ${esc(row.name)}: every link
+      in pages, assignments, discussions, quizzes and the syllabus, and every module item that opens
+      the old file, is pointed at the new one, and the old file is hidden, not deleted. You are asked
+      first, and Put the originals back undoes it.</p></div>`;
+  }
+
+  function docsViewShell(kind, mem, row) {
     const which = mem.view || 'source';
+    const asIs = row && row.converted ? 'As converted' : 'As it is now';
     return `<details class="docsView"${mem.viewOpen ? ' open' : ''}>
         <summary>View the ${esc(kind.one)}</summary>
         <div class="docsViewBar" role="group" aria-label="Which copy to show">
-          <button type="button" class="chip" data-view="source" aria-pressed="${which === 'source'}">As it is now</button>
+          <button type="button" class="chip" data-view="source" aria-pressed="${which === 'source'}">${esc(asIs)}</button>
           <button type="button" class="chip" data-view="fixed" aria-pressed="${which === 'fixed'}">With your fixes</button>
           <span class="hint docsViewNote" role="status"></span>
         </div>
@@ -628,17 +649,28 @@
       return bits.join(' · ');
     };
 
-    const apply = () => runJobConfirmed('Uploading the fixed ' + kind.many,
-      token => api(docsBase(courseId, kind.id) + '/push',
-        { body: { apply: true, confirm: token, keys: gw.picked } }),
-      res => {
-        const n = ((res && res.uploaded) || []).length;
-        setStatus(n ? n + ' file(s) uploaded over the originals' : 'nothing was uploaded', n ? 'ok' : 'err');
-        announce(n + ' file(s) uploaded to Canvas');
-        gw.goto(4);
-        gw.refresh();
-      },
-      { title: 'Upload the fixed ' + kind.many + ' over the originals?', verb: 'Yes, upload them' });
+    // Ticked old-format files are replaced rather than overwritten, and the
+    // question says so: "over the originals" was not true for them.
+    const replacing = () => {
+      const ticked = new Set(gw.picked.map(String));
+      return ((gw.state && gw.state.items) || []).some(it => ticked.has(String(it.id)) && it.converted);
+    };
+    const apply = () => {
+      const swap = replacing();
+      runJobConfirmed(swap ? 'Uploading and replacing' : 'Uploading the fixed ' + kind.many,
+        token => api(docsBase(courseId, kind.id) + '/push',
+          { body: { apply: true, confirm: token, keys: gw.picked } }),
+        res => {
+          const n = ((res && res.uploaded) || []).length;
+          setStatus(n ? n + ' file(s) sent to Canvas' : 'nothing was uploaded', n ? 'ok' : 'err');
+          announce(n + ' file(s) sent to Canvas');
+          gw.goto(4);
+          gw.refresh();
+        },
+        { title: swap ? 'Replace the old files in Canvas?'
+          : 'Upload the fixed ' + kind.many + ' over the originals?',
+          verb: swap ? 'Yes, replace them' : 'Yes, upload them' });
+    };
 
     const polish = () => {
       /* The state here carries no step, so the gateway would open at List

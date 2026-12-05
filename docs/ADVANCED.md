@@ -77,6 +77,9 @@ pasted there, and Claude still has to be signed in.
   Later, `python -m courseforge tools` reports the same thing,
   `python -m courseforge tools --install --yes` does the install, and
   `python -m courseforge tools --ask-again` brings the first-run offer back.
+- Optional, to convert old `.ppt` and `.doc` files: **Microsoft PowerPoint and
+  Word** (any Microsoft 365 install), or **LibreOffice**. Without either, old
+  files are listed and flagged but left for converting by hand.
 
 ## Setup
 
@@ -118,6 +121,48 @@ python -m courseforge doctor
 To try it without touching a live course, follow "How to test this build" in
 [CUT-LIST.md](CUT-LIST.md). [TEST-PLAN.md](TEST-PLAN.md) is Studio's full plan
 and still has grading steps; skip those.
+
+## Old .ppt and .doc files
+
+Ally marks the old binary Office formats down hardest, and nothing can check
+or fix inside them, so the PowerPoint and Word tabs convert them.
+
+1. **Fetch & scan** downloads each `.ppt` or `.doc` and converts it to `.pptx`
+   or `.docx` on this computer, with PowerPoint or Word running in the
+   background (the same converter as File > Save As), or LibreOffice when
+   Office is not installed. The original download is kept beside it. A
+   PowerPoint or Word you already have open is never closed.
+2. The converted copy is scanned and fixed like any other file: alt text,
+   slide titles, header rows, all in Review.
+3. **Upload** replaces the old file everywhere in the course. It uploads the
+   new file into the old one's folder, rewrites every page, assignment,
+   discussion, quiz description and the syllabus that links to the old file so
+   it links to the new one (and shows the new name), recreates each module item
+   that opened the old file in the same place, pointing at the new one, and
+   hides the old file. Nothing is deleted. The confirmation names how many
+   links and module items will move, and any accessibility issues still left in
+   the file: a converted copy goes up as soon as it passes every safety check
+   (it opens; slides, text and pictures match), even with alt text still to
+   write, because the old file in Canvas has those issues plus the old format.
+4. **Put the originals back** undoes a replacement: the old file is shown
+   again, the links and module items open it again, and the converted copy is
+   hidden. Links are rewritten from what each page says now, so an edit made
+   since is kept.
+
+What it changes in Canvas is recorded beside the file (`replace.json`), so an
+undo knows exactly which links and module items to move back.
+
+## Viewing a file
+
+Review on the PowerPoint and Word tabs has **View the deck** (or **View the
+document**): page through the file inside the app, as it is now (for an old
+format, as converted) or **with your fixes**, which builds the fixed copy on
+this computer first and shows exactly what Upload would send. It is drawn by
+the bundled `@silurus/ooxml` viewer (MIT), from the copy on this computer; no
+fonts or anything else are fetched from the internet. It is close to how
+Office shows the file, not identical: unusual fonts, SmartArt and animations
+can look different, so it is for checking content and alt text, not for
+proofing a design.
 
 ## Running it
 

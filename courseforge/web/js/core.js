@@ -142,7 +142,8 @@ function askConfirm(info, proceed, opts = {}) {
         return `<ul class="cfList">${parsed.map(d => `<li><b>${esc(d.label)}</b>
           <span class="cfFrom">${esc(shownValue(d.from))}</span>
           <span class="cfArrow">→</span>
-          <span class="cfTo">${esc(shownValue(d.to))}</span></li>`).join('')}</ul>`;
+          <span class="cfTo">${esc(shownValue(d.to))}</span>${d.note
+            ? `<span class="cfRowNote">${esc(d.note)}</span>` : ''}</li>`).join('')}</ul>`;
       }
     } catch (_) { /* detail is free text, or absent */ }
     return info.detail ? `<div class="cfDetail">${esc(info.detail)}</div>` : '';

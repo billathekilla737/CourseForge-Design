@@ -105,6 +105,14 @@ class FilesOps:
     def file_info(self, file_id) -> dict:
         return self.get(f"/files/{file_id}")
 
+    def set_file_hidden(self, file_id, hidden: bool = True) -> dict:
+        """Hide a file from students in Files, or show it again. Not a delete:
+        the file and its id stay, and the instructor still sees it."""
+        import json as _json
+        body = _json.dumps({"hidden": bool(hidden)}).encode("utf-8")
+        payload, _ = self._request("PUT", f"/files/{file_id}", body, "application/json")
+        return payload
+
     def folder_files(self, folder_id) -> list[dict]:
         return list(self.paged(f"/folders/{folder_id}/files"))
 

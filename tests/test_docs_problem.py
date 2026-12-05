@@ -116,20 +116,22 @@ class UploadCountsOnlyWhatCanGo(unittest.TestCase):
         self.docs = (WEB / "js" / "docs.js").read_text(encoding="utf-8")
 
     def test_the_rule_matches_the_server(self):
-        # docs/gateway.py plan(): fetched, not legacy, scanned, has fixes;
-        # already-pushed rows are not uploaded again.
+        # docs/gateway.py plan(): the source copy is here and scanned, it is not
+        # an old format left unconverted, and it has something to send (fixes,
+        # or the conversion itself). Already-sent rows are not sent again.
         self.assertIn("const docsCanUpload = it => !!it.scanned && !!it.has_fixes", self.docs)
-        self.assertIn("it.state !== 'unsupported' && it.state !== 'pushed'", self.docs)
+        self.assertIn("!['unsupported', 'pushed', 'replaced'].includes(it.state)", self.docs)
         src = (Path(gateway.__file__)).read_text(encoding="utf-8")
-        self.assertIn("not it.legacy and it.report is not None", src)
-        self.assertIn("kind.adapter.has_fixes(it.report, it.fixes)", src)
+        self.assertIn("(not it.legacy or it.converts)", src)
+        self.assertIn("it.report is not None and it.has_changes()", src)
 
     def test_both_the_button_and_its_count_use_it(self):
         self.assertIn("canApply: docsCanUpload", self.docs)
         self.assertIn("docsCanUpload(it)).length", self.docs)
 
     def test_review_says_why_a_ticked_file_is_missing(self):
-        self.assertIn("in an old format", self.docs)
+        self.assertIn("could not be converted", self.docs)
+        self.assertIn("r.convert_error", self.docs, "the converter's own reason is shown")
         self.assertIn("not scanned yet", self.docs)
         self.assertIn("r.scanned && r.state !== 'unsupported'", self.docs,
                       "an old format with a report must not be offered for review")
