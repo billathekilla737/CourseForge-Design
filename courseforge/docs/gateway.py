@@ -407,6 +407,8 @@ def kind_of(kind_id: str) -> Kind:
 
 
 CONTENT_TYPES = {ext: ct for ct, ext in canvas_files.DOC_TYPES.items()}
+# What an old binary Office file becomes when it is converted here.
+MODERN = {".ppt": ".pptx", ".doc": ".docx", ".xls": ".xlsx"}
 
 
 # --------------------------------------------------------------------------- helpers
@@ -553,8 +555,24 @@ class Item:
         return self.dir / f"original{self.ext}"
 
     @property
+    def work_ext(self) -> str:
+        """The format the file is worked on in: an old .ppt is worked on as
+        the .pptx it was converted to."""
+        return MODERN.get(self.ext, self.ext) if self.legacy else self.ext
+
+    @property
+    def converted(self) -> Path:
+        return self.dir / f"converted{self.work_ext}"
+
+    @property
+    def source(self) -> Path:
+        """What is scanned, fixed and checked: the original, or for an old
+        format, the copy converted from it on this computer."""
+        return self.converted if self.legacy else self.original
+
+    @property
     def fixed(self) -> Path:
-        return self.dir / f"fixed{self.ext}"
+        return self.dir / f"fixed{self.work_ext}"
 
     @property
     def work(self) -> Path:
@@ -736,7 +754,7 @@ def scan_item(app, cid, kind: Kind, it: Item, options: dict | None = None, log=Q
     if kind.needs_pattern and not options.get("pattern"):
         options["pattern"] = current_pattern(app, cid, kind)
     it.work.mkdir(parents=True, exist_ok=True)
-    report = kind.adapter.scan(it.original, it.work, options)
+    report = kind.adapter.scan(it.source, it.work, options)
     if kind.needs_pattern:
         report["pattern"] = options.get("pattern") or ""
     report["scanned_at"] = now_iso()
@@ -853,7 +871,7 @@ def save_fixes(app, cid, kind: Kind, file_id, incoming: dict) -> dict:
     it = next((i for i in items(app, cid, kind, [file_id])), None)
     if it is None:
         raise FileNotFoundError(f"file {file_id} is not in the {kind.label} list; refresh the list first")
-    if not it.original.is_file():
+    if not it.source.is_file():
         raise FileNotFoundError(f"{it.meta.get('display_name')} has not been fetched yet")
     current = it.fixes or {}
     if kind.fixes_name == "map.json":
@@ -905,13 +923,13 @@ def prepare(app, cid, kind: Kind, it: Item, options: dict | None = None, log=QUI
     try:
         if it.fixed.exists():
             it.fixed.unlink()
-        applied = kind.adapter.apply(it.original, fixes, it.fixed, options)
+        applied = kind.adapter.apply(it.source, fixes, it.fixed, options)
         result["applied"] = applied
         if applied.get("refused") or applied.get("ok") is False:
             result.update(ok=False, checks={}, problems=applied.get("problems") or
                           [applied.get("reason") or "apply failed"], refused=bool(applied.get("refused")))
         else:
-            ver = kind.adapter.verify(it.original, it.fixed, fixes, options)
+            ver = kind.adapter.verify(it.source, it.fixed, fixes, options)
             result.update(ver)
             result["ok"] = bool(ver.get("ok"))
     except Exception as exc:  # noqa: BLE001
@@ -919,11 +937,11 @@ def prepare(app, cid, kind: Kind, it: Item, options: dict | None = None, log=QUI
     if not result["ok"] and it.fixed.exists():
         # a file that failed verify must never be mistaken for one that passed
         try:
-            it.fixed.rename(it.dir / f"rejected{it.ext}")
+            it.fixed.rename(it.dir / f"rejected{it.work_ext}")
         except OSError:
             it.fixed.unlink(missing_ok=True)
     result["fixed_size"] = it.fixed.stat().st_size if it.fixed.is_file() else None
-    result["original_size"] = it.original.stat().st_size if it.original.is_file() else None
+    result["original_size"] = it.source.stat().st_size if it.source.is_file() else None
     write_json(it.dir / "verify.json", result)
     it.verify = result
     return result

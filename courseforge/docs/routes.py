@@ -209,6 +209,35 @@ def _register(kind: gateway.Kind) -> None:
                  ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp"}.get(ext, "image/png")
         return FileResponse(Path(path), ctype)
 
+    @route("GET", f"{base}/file/{{fid}}/view", area="docs")
+    def view(req):
+        """The copy on this computer, for the in-app viewer. Never Canvas."""
+        cid, fid = req.params["cid"], req.params["fid"]
+        it = next(iter(gateway.items(req.app, cid, kind, [fid])), None)
+        if it is None:
+            raise HTTPError(404, "no such file in this course")
+        which = req.q("which", "source")
+        path = {"original": it.original, "source": it.source,
+                "converted": it.converted, "fixed": it.fixed}.get(which)
+        if path is None:
+            raise HTTPError(400, "which is original, source, converted or fixed")
+        if not path.is_file():
+            raise HTTPError(404, f"there is no {which} copy of this file on this computer yet")
+        ctype = gateway.CONTENT_TYPES.get(path.suffix.lower()) or "application/octet-stream"
+        return FileResponse(path, ctype)
+
+    @route("POST", f"{base}/file/{{fid}}/prepare", area="docs")
+    def prepare_one(req):
+        """Build the fixed copy of one file here and check it, so the viewer
+        can show exactly what Upload would send. Nothing reaches Canvas."""
+        cid, fid = req.params["cid"], req.params["fid"]
+        it = next(iter(gateway.items(req.app, cid, kind, [fid])), None)
+        if it is None or not it.source.is_file() or it.report is None:
+            raise HTTPError(409, "scan this file before previewing its fixes")
+        res = gateway.prepare(req.app, cid, kind, it, req.body.get("options") or {})
+        return {"ok": res.get("ok"), "problems": res.get("problems", []),
+                "has_fixed": it.fixed.is_file(), "fixed_size": res.get("fixed_size")}
+
     @route("GET", f"{base}/file/{{fid}}/report", area="docs")
     def report(req):
         cid = req.params["cid"]

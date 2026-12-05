@@ -350,8 +350,72 @@
     }
     if (String(mem.file) !== String(fid) || !host.isConnected) return;   // moved on while it loaded
     mem.report = report;
-    if (kind.alt) docsAltPane(host, courseId, kind, fid, report);
-    else docsMapPane(host, courseId, kind, fid, report);
+    if (!kind.alt) { docsMapPane(host, courseId, kind, fid, report); return; }
+    host.innerHTML = docsViewShell(kind, mem) + '<div id="docsFixesPane"></div>';
+    docsWireView(host, courseId, kind, fid);
+    docsAltPane($('#docsFixesPane'), courseId, kind, fid, report);
+  }
+
+  /* ------------------------------------------------- the in-app viewer */
+  /* Page through the file here rather than opening PowerPoint or Word. The
+     original is the copy downloaded from Canvas (for an old .ppt or .doc, the
+     copy converted from it); "With your fixes" builds the fixed copy on this
+     computer first and shows exactly what Upload would send. */
+  function docsViewShell(kind, mem) {
+    const which = mem.view || 'source';
+    return `<details class="docsView"${mem.viewOpen ? ' open' : ''}>
+        <summary>View the ${esc(kind.one)}</summary>
+        <div class="docsViewBar" role="group" aria-label="Which copy to show">
+          <button type="button" class="chip" data-view="source" aria-pressed="${which === 'source'}">As it is now</button>
+          <button type="button" class="chip" data-view="fixed" aria-pressed="${which === 'fixed'}">With your fixes</button>
+          <span class="hint docsViewNote" role="status"></span>
+        </div>
+        <div class="docsViewHost" tabindex="0" aria-label="The ${esc(kind.one)}, drawn here"></div>
+        <p class="hint docsViewCaveat">Drawn here, close to how ${esc(kind.label)} shows it; unusual
+          fonts and animations can look different. Nothing is uploaded.</p>
+      </details>`;
+  }
+
+  function docsWireView(host, courseId, kind, fid) {
+    const mem = docsMem(kind.id);
+    const box = host.querySelector('.docsView');
+    const view = host.querySelector('.docsViewHost');
+    const note = host.querySelector('.docsViewNote');
+    if (!box || !view) return;
+    const url = which => '/api' + docsBase(courseId, kind.id) + '/file/' + encodeURIComponent(fid)
+      + '/view?which=' + which + '&t=' + Date.now();
+    const say = (text, bad) => { note.textContent = text; note.classList.toggle('bad', !!bad); };
+    const show = async which => {
+      mem.view = which;
+      box.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === which)));
+      if (typeof window.OfficeView !== 'object') { say('The viewer did not load.', true); return; }
+      try {
+        if (which === 'fixed') {
+          say('Building the fixed copy here…');
+          const res = await api(docsBase(courseId, kind.id) + '/file/' + encodeURIComponent(fid) + '/prepare', { body: {} });
+          if (!res.has_fixed) {
+            say('The fixed copy did not pass its check: ' + ((res.problems || []).join('; ') || 'no reason given'), true);
+            OfficeView.dispose(view); view.replaceChildren();
+            return;
+          }
+        }
+        say('Opening…');
+        const n = await OfficeView.mount(view, url(which), kind.id);
+        if (String(docsMem(kind.id).file) !== String(fid)) return;
+        const unit = kind.id === 'pptx' ? 'slide' : 'page';
+        say((which === 'fixed' ? 'With your fixes · ' : '') + n + ' ' + unit + (n === 1 ? '' : 's'));
+      } catch (err) {
+        say('Could not show it: ' + firstLine(err.message), true);
+      }
+    };
+    box.addEventListener('toggle', () => {
+      mem.viewOpen = box.open;
+      if (box.open && !view.childElementCount) show(mem.view || 'source');
+      if (!box.open && window.OfficeView) OfficeView.dispose(view);
+    });
+    box.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => show(b.dataset.view); });
+    if (box.open) show(mem.view || 'source');
+    onLeave(() => { if (window.OfficeView) OfficeView.dispose(view); });
   }
 
   /* --------------------------------------------- pptx and docx: the fixes */

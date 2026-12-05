@@ -54,3 +54,13 @@
 .docsGaps{margin:0 0 12px}
 .docsGaps p{margin:0}
 .docsGaps p + p{margin-top:6px}
+
+/* The in-app viewer in Review. */
+.docsView{margin:0 0 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.docsView>summary{cursor:pointer;padding:10px 14px;font-weight:600}
+.docsView>summary:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.docsViewBar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 14px 10px}
+.docsViewNote.bad{color:var(--danger)}
+.docsViewHost{height:70vh;min-height:360px;overflow:auto;background:var(--bg);border-top:1px solid var(--line);position:relative}
+.docsViewHost:focus-visible{outline:2px solid var(--zone);outline-offset:-2px}
+.docsViewCaveat{margin:0;padding:8px 14px}

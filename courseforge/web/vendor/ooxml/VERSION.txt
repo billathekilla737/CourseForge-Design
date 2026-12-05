@@ -1,6 +1,6 @@
-@silurus/ooxml 0.88.0
+@silurus/ooxml 0.91.1
 https://github.com/yukiyokotani/office-open-xml-viewer
 MIT
-Docx files only. useGoogleFonts stays off; nothing is fetched off this machine.
-dist/ holds only what docx.mjs loads: its import graph, docx_parser_bg.wasm
-and assets/render-worker-BlvJybji.js. Taken from `npm pack @silurus/ooxml@0.88.0`.
+Docx and pptx only. No font source is passed (fonts: []), so nothing is fetched off this machine.
+dist/ holds only what docx.mjs and pptx.mjs load: their import graph, both parser .wasm files and
+the two render workers under assets/. Taken from `npm pack @silurus/ooxml@0.91.1`.
