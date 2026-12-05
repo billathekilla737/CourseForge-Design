@@ -380,6 +380,14 @@
     return bits.join(' ');
   }
 
+  // Why a row has no checks yet, in words that say whether it ever will.
+  function unverifiedWhy(it) {
+    const st = gwState(it);
+    if (st === 'unsupported') return 'old format: cannot be checked here';
+    if (/^not (fetched|scanned)/.test(st)) return 'not scanned yet';
+    return 'not verified yet';
+  }
+
   const GW_FILTERS = [
     { id: 'all', label: 'All', test: () => true },
     { id: 'unfetched', label: 'Not fetched', test: it => /^(not|new|listed|unfetched|pending)/.test(gwState(it)) },
@@ -661,7 +669,7 @@
           <table class="gwTable"><caption class="srOnly">Verification per item</caption>
           <thead><tr><th scope="col">Item</th><th scope="col">Checks</th></tr></thead>
           <tbody>${list.map(it => `<tr><td><b>${esc(gwTitle(it))}</b></td>
-            <td>${verifyHtml(it) || '<span class="muted">not verified yet</span>'}</td></tr>`).join('')}</tbody></table>`;
+            <td>${verifyHtml(it) || `<span class="muted">${esc(unverifiedWhy(it))}</span>`}</td></tr>`).join('')}</tbody></table>`;
       } else {
         const done = gw.result && (gw.result.items || gw.result.pushed || gw.result.applied || gw.result.results);
         const rows = Array.isArray(done) && done.length ? done

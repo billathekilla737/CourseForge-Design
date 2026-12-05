@@ -105,5 +105,37 @@ class ProblemColumnOnScreen(unittest.TestCase):
         self.assertIn("spec.defaultSort", comp)
 
 
+
+class UploadCountsOnlyWhatCanGo(unittest.TestCase):
+    """Ticking an old .ppt that had never been fetched showed "Upload 1" next
+    to a Review that said nothing had been scanned. Upload now counts only
+    what the server's push would send, and Review names why a ticked file
+    is missing from it."""
+
+    def setUp(self):
+        self.docs = (WEB / "js" / "docs.js").read_text(encoding="utf-8")
+
+    def test_the_rule_matches_the_server(self):
+        # docs/gateway.py plan(): fetched, not legacy, scanned, has fixes;
+        # already-pushed rows are not uploaded again.
+        self.assertIn("const docsCanUpload = it => !!it.scanned && !!it.has_fixes", self.docs)
+        self.assertIn("it.state !== 'unsupported' && it.state !== 'pushed'", self.docs)
+        src = (Path(gateway.__file__)).read_text(encoding="utf-8")
+        self.assertIn("not it.legacy and it.report is not None", src)
+        self.assertIn("kind.adapter.has_fixes(it.report, it.fixes)", src)
+
+    def test_both_the_button_and_its_count_use_it(self):
+        self.assertIn("canApply: docsCanUpload", self.docs)
+        self.assertIn("docsCanUpload(it)).length", self.docs)
+
+    def test_review_says_why_a_ticked_file_is_missing(self):
+        self.assertIn("in an old format", self.docs)
+        self.assertIn("not scanned yet", self.docs)
+        self.assertIn("r.scanned && r.state !== 'unsupported'", self.docs,
+                      "an old format with a report must not be offered for review")
+        comp = (WEB / "js" / "components.js").read_text(encoding="utf-8")
+        self.assertIn("old format: cannot be checked here", comp)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -147,6 +147,11 @@
       listColumns: docsColumns(kind),
       // Worst first, as on PDFs: the point of the list is where to start.
       defaultSort: kind.alt ? 'issues' : 'canvas',
+      // Upload counts what the server would actually send: fetched, scanned,
+      // not an old format, with a fix saved, and not already uploaded as is.
+      canApply: docsCanUpload,
+      notReady: 'None of the ticked files has a fix to upload yet. Scan them, then make or '
+        + 'accept fixes here in Review.',
       reviewRenderer: (rhost, state) => docsReview(rhost, state, courseId, kind),
       confirmTitle: kind.report ? 'Nothing is ever uploaded from here'
         : 'Upload the fixed ' + kind.many + ' over the originals?',
@@ -177,6 +182,10 @@
     });
   }
 
+  // What the server's push would actually send: fetched, scanned, not an old
+  // format, with a fix saved, and not already uploaded as it stands.
+  const docsCanUpload = it => !!it.scanned && !!it.has_fixes
+    && it.state !== 'unsupported' && it.state !== 'pushed';
   const DOCS_PROBLEM_PILL = { 3: 'v-fail', 2: 'v-warn', 1: 'v-unknown', 0: 'v-pass' };
   function docsProblem(it) {
     const p = it.problem;
@@ -273,17 +282,45 @@
   }
 
   /* ----------------------------------------------------- the review panes */
+  /* Why a ticked file is not in the review. "No files have been scanned yet"
+     was technically true for an old .ppt nobody can scan, and said nothing
+     about what to do with it. Each reason names the files and the next step. */
+  function docsReviewGaps(kind, old, waiting) {
+    const names = list => list.slice(0, 3).map(r => r.name).join(', ')
+      + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
+    const are = n => (n === 1 ? ' is ' : ' are ');
+    const bits = [];
+    if (old.length) {
+      const modern = kind.id === 'pptx' ? '.pptx' : '.docx';
+      bits.push(`<p><b>${old.length}${are(old.length)}in an old format</b> (${esc(names(old))}). `
+        + `${old.length === 1 ? 'It' : 'They'} cannot be checked or fixed here. Open `
+        + `${old.length === 1 ? 'it' : 'each one'} in ${esc(kind.label)}, save as ${modern}, and upload `
+        + `that copy to Canvas; it then shows up here as a new file.</p>`);
+    }
+    if (waiting.length) {
+      bits.push(`<p><b>${waiting.length}${are(waiting.length)}not scanned yet</b> (${esc(names(waiting))}). `
+        + 'Go back to <b>Scan</b> and click <b>Fetch &amp; scan</b>. Nothing is uploaded.</p>');
+    }
+    return bits.length ? `<div class="callout docsGaps">${bits.join('')}</div>` : '';
+  }
+
   function docsReview(host, state, courseId, kind) {
     const rows = (state && state.items) || [];
-    const ready = rows.filter(r => r.scanned);
+    // An old .ppt or .doc can carry a report that only says it is unsupported;
+    // that is not something to review.
+    const old = rows.filter(r => r.state === 'unsupported');
+    const waiting = rows.filter(r => r.state !== 'unsupported' && !r.scanned);
+    const ready = rows.filter(r => r.scanned && r.state !== 'unsupported');
+    const gaps = docsReviewGaps(kind, old, waiting);
     if (!ready.length) {
-      host.replaceChildren(emptyState('No ' + kind.many + ' have been scanned yet. Fetch & scan '
+      host.innerHTML = gaps || '';
+      if (!gaps) host.replaceChildren(emptyState('No ' + kind.many + ' have been scanned yet. Fetch & scan '
         + 'downloads a copy of each one and reads it; nothing is uploaded.'));
       return;
     }
     const mem = docsMem(kind.id);
     if (!ready.some(r => String(r.id) === String(mem.file))) mem.file = String(ready[0].id);
-    host.innerHTML = `<div class="docsPick">
+    host.innerHTML = `${gaps}<div class="docsPick">
         <label for="docsFile">File</label>
         <select id="docsFile">${ready.map(r => `<option value="${esc(r.id)}"
           ${String(r.id) === String(mem.file) ? 'selected' : ''}>${esc(r.name)}${
@@ -568,7 +605,9 @@
           act.textContent = 'Upload';
           act.title = 'PDF triage never uploads a file.';
         } else {
-          const n = gw.picked.length;
+          const ticked = new Set(gw.picked.map(String));
+          const n = ((gw.state && gw.state.items) || [])
+            .filter(it => ticked.has(String(it.id)) && docsCanUpload(it)).length;
           act.textContent = n ? 'Upload ' + n : 'Upload';
           act.onclick = apply;
         }
