@@ -390,12 +390,16 @@
 
   const byName = (a, b) => String(gwTitle(a)).localeCompare(String(gwTitle(b)), undefined,
     { numeric: true, sensitivity: 'base' });
+  const gwSeverity = it => (it.problem && typeof it.problem.severity === 'number' ? it.problem.severity : -1);
   const when = it => { const t = Date.parse(it.modified || it.updated_at || ''); return isNaN(t) ? -Infinity : t; };
   const sizeOf = it => (typeof it.size === 'number' ? it.size : -1);
   const GW_SORTS = [
     { id: 'canvas', label: 'Canvas order', cmp: null },
     { id: 'name', label: 'Name (A to Z)', cmp: byName },
-    { id: 'issues', label: 'Most issues first', cmp: (a, b) => (gwIssueCount(b) - gwIssueCount(a)) || byName(a, b) },
+    // A row that carries a problem (Word, PowerPoint) ranks by how serious it
+    // is; one that only counts issues (pages) ranks by the count.
+    { id: 'issues', label: 'Worst first', cmp: (a, b) => (gwSeverity(b) - gwSeverity(a))
+        || (gwIssueCount(b) - gwIssueCount(a)) || byName(a, b) },
     { id: 'modified', label: 'Recently modified', cmp: (a, b) => (when(b) - when(a)) || byName(a, b) },
     { id: 'size', label: 'Largest first', cmp: (a, b) => (sizeOf(b) - sizeOf(a)) || byName(a, b) },
     { id: 'type', label: 'Type', cmp: (a, b) => String(a.kind || a.type || a.ext || '')
@@ -409,7 +413,7 @@
     const E = (spec && spec.endpoints) || {};
     const gw = {
       spec, host, state: null, items: [], step: 1, touched: false, picked: new Set(),
-      filter: 'all', sort: 'canvas', anchor: null, print: '', result: null, stop: null, error: null,
+      filter: 'all', sort: (spec && spec.defaultSort) || 'canvas', anchor: null, print: '', result: null, stop: null, error: null,
     };
 
     host.innerHTML = `<div class="gw" data-kind="${esc(spec.kind || '')}">

@@ -70,6 +70,63 @@ class Adapter:
         """Plain phrases for the dry-run row: '3 alt texts', '1 slide title'."""
         return []
 
+    def problem(self, report: dict | None) -> dict | None:
+        """What is wrong with the original, worst first, or None if this kind
+        does not judge accessibility (find and replace)."""
+        return None
+
+
+# What a Word or PowerPoint scan finds, as the Problem column says it. The
+# column describes the original file, as the PDF one does; the Alt text
+# column is where progress on the fixes shows. Severity is how hard Ally
+# marks it down, so Worst first puts the files to open first at the top.
+#   (severity, headline, one, many)
+OFFICE_FINDINGS = [
+    ("alt", 3, "Missing alt text", "picture with no usable description",
+     "pictures with no usable description"),
+    ("no_headings", 3, "No headings", "long document with no Heading styles",
+     "long documents with no Heading styles"),
+    ("untitled", 2, "Untitled slides", "slide with no title", "slides with no title"),
+    ("tables", 2, "Tables without headers", "table with no header row",
+     "tables with no header row"),
+    ("skipped", 1, "Skipped heading level", "skipped heading level",
+     "skipped heading levels"),
+    ("faux", 1, "Bold used as headings", "bold line that looks like a heading",
+     "bold lines that look like headings"),
+    ("contrast", 1, "Low contrast", "run of text below 4.5:1, to check by eye",
+     "runs of text below 4.5:1, to check by eye"),
+]
+
+
+def office_problem(report: dict | None) -> dict | None:
+    if not report:
+        return None
+    if report.get("unsupported") or report.get("unreadable"):
+        return LEGACY_PROBLEM
+    issues = report.get("issues") or []
+    types = [str(i.get("type") or "") for i in issues]
+    counts = {
+        "alt": sum(1 for im in (report.get("images") or []) if im.get("needs_alt")),
+        "no_headings": types.count("no real headings"),
+        "untitled": len(report.get("untitled") or []),
+        "tables": sum(1 for t in (report.get("tables") or []) if not t.get("header_row")),
+        "skipped": types.count("skipped heading level"),
+        "faux": len(report.get("faux_heading_candidates") or []),
+        "contrast": sum(1 for t in types if t.startswith("low-contrast")),
+    }
+    found = [(sev, head, "%d %s" % (counts[k], one if counts[k] == 1 else many))
+             for k, sev, head, one, many in OFFICE_FINDINGS if counts[k]]
+    if not found:
+        return {"label": "No problems found", "why": "", "severity": 0, "count": 0}
+    sev, head, _ = found[0]          # OFFICE_FINDINGS is already worst first
+    return {"label": head, "why": " · ".join(f[2] for f in found),
+            "severity": sev, "count": sum(counts.values())}
+
+
+LEGACY_PROBLEM = {"label": "Old format", "severity": 3, "count": 1,
+                  "why": "A .ppt or .doc file: save it as .pptx or .docx before it can be "
+                         "checked or fixed here"}
+
 
 class _AltAdapter(Adapter):
     """pptx and docx: alt text, structure, opt-in appearance changes."""
@@ -106,6 +163,9 @@ class _AltAdapter(Adapter):
                                          if not t.get("header_row")),
             "heading_candidates": len(report.get("faux_heading_candidates") or []),
         }
+
+    def problem(self, report):
+        return office_problem(report)
 
     def has_fixes(self, report, fixes):
         fixes = fixes or {}
@@ -567,8 +627,16 @@ class Item:
                        if self.verify else None),
             "pushed_at": (self.push or {}).get("at"),
             "canvas_changed": bool(self.extra.get("canvas_changed")),
+            "problem": self._problem(),
             **s,
         }
+
+    def _problem(self):
+        # A .ppt or .doc is known to be a problem from its name alone, before
+        # anything is downloaded; everything else needs the scan.
+        if self.legacy and self.kind.adapter.problem({"unsupported": True}) is not None:
+            return LEGACY_PROBLEM
+        return self.kind.adapter.problem(self.report) if self.report else None
 
 
 def _meta_from_canvas(f: dict) -> dict:

@@ -145,6 +145,8 @@
         push: docsBase(courseId, kindId) + '/push',
       },
       listColumns: docsColumns(kind),
+      // Worst first, as on PDFs: the point of the list is where to start.
+      defaultSort: kind.alt ? 'issues' : 'canvas',
       reviewRenderer: (rhost, state) => docsReview(rhost, state, courseId, kind),
       confirmTitle: kind.report ? 'Nothing is ever uploaded from here'
         : 'Upload the fixed ' + kind.many + ' over the originals?',
@@ -175,12 +177,23 @@
     });
   }
 
+  const DOCS_PROBLEM_PILL = { 3: 'v-fail', 2: 'v-warn', 1: 'v-unknown', 0: 'v-pass' };
+  function docsProblem(it) {
+    const p = it.problem;
+    if (!p) return '<span class="muted">not scanned yet</span>';
+    return pill(p.label, DOCS_PROBLEM_PILL[p.severity] || 'v-unknown')
+      + (p.why ? `<span class="muted docsWhy">${esc(p.why)}</span>` : '');
+  }
+
   /* The list table. The component's default columns read `kind`/`type`, which
      these rows do not carry; these read what the rows actually have. */
   function docsColumns(kind) {
     const cols = [
       { label: 'Name', key: 'name', render: it => `<b>${esc(it.name || it.id)}</b>`
         + (it.folder ? `<span class="muted"> · ${esc(it.folder)}</span>` : '') },
+      // What is wrong with the original, worst finding as the label and the
+      // whole list under it; the server builds it from the scan.
+      ...(kind.alt ? [{ label: 'Problem', key: 'problem', render: it => docsProblem(it) }] : []),
       { label: 'Type', key: 'ext', render: it => esc((it.ext || '').replace(/^\./, '') || '—') },
       { label: 'Size', key: 'size', render: it => `<span class="num">${esc(fmtBytes(it.size))}</span>` },
       { label: 'Modified', key: 'modified', render: it => `<span class="muted">${esc(fmtDate(it.modified) || '')}</span>` },

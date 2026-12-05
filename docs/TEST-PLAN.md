@@ -187,6 +187,7 @@ slow but harmless.
 | 6.14 | **Upload** | a dry-run job, then **WRITE**: the confirmation lists files with sizes. **Cancel.** Same for **Roll back**. |
 | 6.15 | `#/c/<cid>/pdf` typed directly | the same PDF screen with the seven tabs and PDFs held down |
 | 6.16 | **PDFs: Problem column** | after Back up only, every PDF shows Scanned image / Untagged text / Tagged / Locked / Signed with a one-line reason; Sort by defaults to Worst first; the "Scanned, needs OCR" chip counts them; an old `#/c/<cid>/a11y/triage` or `#/c/<cid>/docs/triage` link lands on PDFs; the hub's PDFs line counts the scanned ones |
+| 6.17 | **PowerPoint and Word: Problem column** | before scanning, a .ppt or .doc already says Old format and the rest say not scanned yet; after Fetch & scan each file shows its worst finding (Missing alt text, No headings, Untitled slides, Tables without headers, Skipped heading level, Bold used as headings, Low contrast, or No problems found) with everything found listed under it; Sort by opens on Worst first |
 | 6.17 | **in PDFs**: type a word in "Look for" and press Enter | a scan job; status says scanned, nothing changed; matches or "no matches" per file |
 | 6.18 | **in Office files** | the same for .docx, .pptx, .xlsx |
 | 6.19 | From `#/`, **Batch Course Restyle** | term select, course cards, look cards with **Example** buttons; Dry run with nothing picked says pick a course first |

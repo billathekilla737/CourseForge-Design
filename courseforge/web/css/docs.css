@@ -48,3 +48,6 @@
   .docsPat input{width:100%}
   .docsPat{width:100%}
 }
+
+/* The Problem column: the worst finding as a pill, everything found under it. */
+.docsWhy{display:block;font-size:11.5px;line-height:1.45;margin-top:3px;max-width:46ch}
