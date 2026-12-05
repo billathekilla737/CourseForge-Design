@@ -273,6 +273,100 @@ class LaneTest(unittest.TestCase):
             self.assertIn("PDF", st["summary"])
 
 
+# ------------------------------------------------------- the Problem column
+
+def make_scanned_pdf(path):
+    """A page that is only a picture: the shape of a phone scan."""
+    import pymupdf as fitz
+    doc = fitz.open()
+    page = doc.new_page()
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 60), False)
+    pix.clear_with(180)
+    page.insert_image(fitz.Rect(72, 72, 400, 500), pixmap=pix)
+    doc.save(str(path))
+    doc.close()
+    return str(path)
+
+
+class ProblemColumnTest(unittest.TestCase):
+    """PDF triage had a tab of its own and downloaded its own copies. Its
+    answer, which PDFs are worst, is now worked out from the PDF fixer's
+    backups and shown as a column of the PDF table."""
+
+    def _course(self, td):
+        app = FakeApp(td)
+        wd = core.workdir(app, "101")
+        files = []
+        for fid, name, maker in (("201", "handout.pdf", make_pdf),
+                                 ("202", "scan.pdf", make_scanned_pdf)):
+            sub = wd / fid
+            sub.mkdir(parents=True, exist_ok=True)
+            maker(sub / "original.pdf")
+            files.append({"id": fid, "display_name": name, "folder_id": 7,
+                          "folder": "course files", "size": (sub / "original.pdf").stat().st_size,
+                          "url": "https://files.example.edu/%s" % fid})
+        core.write_json(wd / "files.json", {"at": core.now_iso(), "files": files,
+                                            "folders": {}, "total_files": len(files)})
+        return app, wd
+
+    def test_backups_are_ranked_and_shown(self):
+        with tempfile.TemporaryDirectory() as td:
+            app, _wd = self._course(td)
+            self.assertEqual(core.classify_all(app, "101"), 2)
+            rows = {r["id"]: r for r in core.state(app, "101")["files"]}
+            self.assertEqual(rows["201"]["problem"]["cls"], "text-untagged")
+            self.assertEqual(rows["202"]["problem"]["cls"], "scanned-image")
+            self.assertGreater(rows["202"]["problem"]["severity"],
+                               rows["201"]["problem"]["severity"], "scanned must rank worst")
+            self.assertTrue(rows["202"]["problem"]["why"])
+
+    def test_the_polled_state_never_reads_a_pdf(self):
+        """state() runs every few seconds; only the cache is read there."""
+        with tempfile.TemporaryDirectory() as td:
+            app, _wd = self._course(td)
+            core.classify_all(app, "101")
+            boom = lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("classified again"))
+            real = engine.classify
+            engine.classify = boom
+            try:
+                core.state(app, "101")
+                core.classify_all(app, "101")       # cached: nothing to redo
+            finally:
+                engine.classify = real
+
+    def test_a_refetched_original_is_looked_at_again(self):
+        with tempfile.TemporaryDirectory() as td:
+            app, wd = self._course(td)
+            core.classify_all(app, "101")
+            make_scanned_pdf(wd / "201" / "original.pdf")   # a different file now
+            core.classify_all(app, "101")
+            rows = {r["id"]: r for r in core.state(app, "101")["files"]}
+            self.assertEqual(rows["201"]["problem"]["cls"], "scanned-image")
+
+    def test_the_fix_has_the_last_word(self):
+        with tempfile.TemporaryDirectory() as td:
+            app, wd = self._course(td)
+            core.classify_all(app, "101")
+            result_json(wd / "201", class_before="tagged")
+            rows = {r["id"]: r for r in core.state(app, "101")["files"]}
+            self.assertEqual(rows["201"]["problem"]["cls"], "tagged")
+
+    def test_not_backed_up_has_no_problem_yet(self):
+        with tempfile.TemporaryDirectory() as td:
+            app, wd = self._course(td)
+            (wd / "202" / "original.pdf").unlink()
+            core.classify_all(app, "101")
+            rows = {r["id"]: r for r in core.state(app, "101")["files"]}
+            self.assertIsNone(rows["202"]["problem"])
+
+    def test_the_hub_counts_the_scanned_ones(self):
+        with tempfile.TemporaryDirectory() as td:
+            app, _wd = self._course(td)
+            core.classify_all(app, "101")
+            line = core.hub_status(app, "101")["lines"][0]
+            self.assertIn("1 scanned with no text", line)
+
+
 # ---------------------------------------------------------------------- push
 
 class PushTest(unittest.TestCase):

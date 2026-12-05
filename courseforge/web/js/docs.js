@@ -1,5 +1,5 @@
 /* docs.js: the Documents part of Accessibility -- PowerPoint, Word, PDF text,
-   Office text and the read-only PDF triage.
+   and Office text. (PDF triage is the Problem column of the PDFs tab now.)
 
    a11y.js owns the area chrome (the kind tabs) and calls in here through
    Studio.a11yKinds[kind]; the same openers are registered as their own area so
@@ -74,15 +74,6 @@
         + 'for it. Nothing is uploaded, and nothing is replaced until you write the '
         + 'replacement yourself.',
     },
-    {
-      id: 'triage', label: 'PDF triage', one: 'PDF', many: 'PDF files', report: true,
-      group: FIX,
-      title: 'Which PDFs are worst, before fixing any of them. Reads only.',
-      blurb: 'Which PDFs are hurting the Ally score, worst first. Detection only: it never '
-        + 'changes a file.',
-      empty: 'Fetch & scan downloads a copy of each PDF and classifies it: scanned image, '
-        + 'untagged text, or tagged. It never changes a file and never uploads one.',
-    },
   ];
   const docsKindOf = id => DOCS_KINDS.find(k => k.id === id) || null;
   const docsBase = (cid, kindId) => '/a11y/' + encodeURIComponent(cid) + '/' + kindId;
@@ -99,6 +90,8 @@
      not, so the area is never a blank screen. */
   async function openDocs(courseId, rest) {
     rest = Array.isArray(rest) ? rest : [];
+    // PDF triage is now the PDFs tab's Problem column and worst-first sort.
+    if (rest[0] === 'triage') { location.replace('#/c/' + courseId + '/a11y/pdf'); return; }
     const kindId = docsKindOf(rest[0]) ? rest[0] : 'pptx';
     if (typeof openA11y === 'function') {
       return openA11y(courseId, [kindId].concat(rest.slice(1)));
@@ -161,10 +154,10 @@
     docsFitGateway($('#docsGw'), courseId, kind, gw);
   }
 
-  /* a11y.js paints six kind tabs and PDF triage is not one of them, so a
-     person who arrives there from the hub would see no tab held down at all.
-     Take the tabs that are already up, add the one that is missing, and keep
-     every other tab pointing where it pointed before. */
+  /* If a kind is ever opened that the strip a11y.js painted does not carry,
+     a person would see no tab held down at all. Take the tabs that are
+     already up, add the one that is missing, and keep every other tab
+     pointing where it pointed before. */
   function docsEnsureTab(courseId, kindId) {
     const host = $('#areaTabs');
     if (!host) return;
@@ -177,7 +170,7 @@
       tabs.push({ id: kindId, label: (docsKindOf(kindId) || {}).label || kindId });
     }
     areaTabs(tabs, kindId, id => {
-      const owner = (id === 'triage' || typeof openA11y !== 'function') ? 'docs' : 'a11y';
+      const owner = typeof openA11y !== 'function' ? 'docs' : 'a11y';
       location.hash = '#/c/' + courseId + '/' + owner + '/' + id;
     });
   }
@@ -268,7 +261,6 @@
 
   /* ----------------------------------------------------- the review panes */
   function docsReview(host, state, courseId, kind) {
-    if (kind.report) return docsTriagePane(host, state, courseId, kind);
     const rows = (state && state.items) || [];
     const ready = rows.filter(r => r.scanned);
     if (!ready.length) {
@@ -486,38 +478,6 @@
     });
   }
 
-  /* --------------------------------------------------------- PDF triage */
-  function docsTriagePane(host, state, courseId, kind) {
-    const rows = (state && state.triage) || [];
-    const mem = docsMem(kind.id);
-    if (!rows.length) {
-      host.replaceChildren(emptyState('No PDFs have been triaged yet. Fetch & scan downloads a '
-        + 'copy of each PDF and classifies it. It never changes a file and never uploads one.'));
-      return;
-    }
-    const help = mem.classes || {};
-    const words = { 3: 'worst', 2: 'bad', 1: 'odd', 0: 'ok' };
-    host.innerHTML = `<div class="callout">PDF triage only reports. Real PDF tagging is a job
-      for Acrobat and a person; this says which files are worth that time, worst first.</div>
-      <div class="gwTableWrap"><table class="gwTable">
-        <caption class="srOnly">Every PDF in this course, ranked worst first</caption>
-        <thead><tr><th scope="col">File</th><th scope="col">Pages</th>
-          <th scope="col">Class</th><th scope="col">What it means</th></tr></thead>
-        <tbody>${rows.map(r => `<tr>
-          <th scope="row">${esc(r.name || r.id)}${r.folder ? `<span class="muted"> · ${esc(r.folder)}</span>` : ''}</th>
-          <td class="num">${esc(r.pages == null ? '—' : r.pages)}</td>
-          <td>${pill(r.cls || 'not scanned', 'tri-' + String(r.cls || 'none').replace(/[^a-z]+/g, '-'))}
-            <span class="srOnly">severity ${esc(words[r.severity] || 'unknown')}</span></td>
-          <td class="muted">${esc(help[r.cls] || r.note || '')}</td></tr>`).join('')}
-        </tbody></table></div>`;
-    if (!mem.classes) {
-      api(docsBase(courseId, kind.id) + '/report').then(res => {
-        mem.classes = (res && res.classes) || {};
-        if (host.isConnected) docsTriagePane(host, state, courseId, kind);
-      }).catch(() => { mem.classes = {}; });
-    }
-  }
-
   /* ------------------------------------------------------- the translator */
   /* Three things the Documents backend says differently from what the gateway
      component expects. Rather than paraphrasing the server anywhere else, the
@@ -532,7 +492,8 @@
           separate dry run: the push runs every check itself, and its confirm
           sentence names each file it would upload before anything is sent.
 
-     Triage has no push at all: Upload is disabled with a sentence saying why. */
+     A report-only kind (none is shown on screen now) gets Upload disabled
+     with a sentence saying why. */
   function docsFitGateway(host, courseId, kind, gw) {
     const root = host && host.querySelector('.gw');
     if (!root || !gw) return;

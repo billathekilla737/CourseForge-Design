@@ -1656,7 +1656,6 @@ a.card,a.card:visited{color:var(--ink);text-decoration:none}
   letter-spacing:.04em;text-transform:uppercase;color:var(--muted);
   white-space:nowrap;user-select:none}
 .subTabGroup:first-child{margin-left:0;padding-left:0;border-left:0}
-.pdfTriageLink{margin-left:8px;color:var(--zone);font-weight:600;white-space:nowrap}
 
 
 /* ================================================= the course list (home)

@@ -128,6 +128,9 @@ def list_(req):
 
     def job(log):
         out = core.list_files(req.app, cid, log)
+        # Originals backed up before the Problem column existed get ranked
+        # here; ones already ranked are read from their cache.
+        core.classify_all(req.app, cid, log)
         out["state"] = _state(req.app, cid)
         return out
     return _locked_job(req, cid, "pdf.list", job)

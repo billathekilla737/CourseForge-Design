@@ -1117,10 +1117,8 @@ def hub_status(app, cid) -> dict:
         rows = [it.row() for it in items(app, cid, kind)]
         n = len(rows)
         if kind.report_only:
-            tri = (read_json(base / "triage.json") or {}).get("rows", [])
-            worst = sum(1 for r in tri if (r.get("severity") or 0) >= 3)
-            lines.append(f"{kind.label}: {n} files, {worst} scanned images with no text" if tri
-                         else f"{kind.label}: {n} files, not yet triaged")
+            # Triage has no screen of its own now: the PDFs line on the same
+            # card counts the scanned files, from the PDF fixer's backups.
             continue
         bits = [f"{n} {kind.plural if n != 1 else kind.singular}"]
         if kind.has_alt:
@@ -1151,5 +1149,4 @@ def hub_status(app, cid) -> dict:
                      "reads them; nothing is pushed.")
     actions.append({"label": "PowerPoint", "href": f"#/c/{cid}/docs/pptx"})
     actions.append({"label": "Word", "href": f"#/c/{cid}/docs/docx"})
-    actions.append({"label": "PDF triage", "href": f"#/c/{cid}/docs/triage"})
     return {"lines": lines, "badge": badge or None, "needs": needs, "actions": actions}

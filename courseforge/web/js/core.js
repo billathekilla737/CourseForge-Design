@@ -82,8 +82,11 @@ function noticeServerDown() {
     runs it has been closed, or was never opened. Open CourseForge Design again,
     keep that window open, then reload this page. Nothing here is a Canvas or
     token problem.
-    <button class="btn" onclick="location.reload()">Reload</button>`;
+    <button class="btn" type="button" id="downReload">Reload</button>`;
   document.body.prepend(bar);
+  // Wired here: the page's content security policy refuses inline onclick,
+  // which left this button doing nothing exactly when it was needed.
+  bar.querySelector('#downReload').onclick = () => location.reload();
 }
 
 function noticeKeyStale() {

@@ -171,7 +171,7 @@ slow but harmless.
 
 | # | Do | Expect |
 |---|---|---|
-| 6.1 | Area bar **Accessibility** | seven tabs in two groups: **Fix accessibility** (Pages, PowerPoint, Word, PDFs, PDF triage) and **Find and replace** (in PDFs, in Office files). The same seven on every tab. |
+| 6.1 | Area bar **Accessibility** | six tabs in two groups: **Fix accessibility** (Pages, PowerPoint, Word, PDFs) and **Find and replace** (in PDFs, in Office files). The same six on every tab. |
 | 6.2 | **Pages** | the four-step List, Scan, Review, Apply strip; Sort by, Select all, Select the N with issues, Clear; Shift- and Ctrl-click selection; Review and Apply disabled with nothing ticked; verbs "Bold used as structure", "Bordered boxes", "Restore previous bodies"; an empty state if nothing is fetched |
 | 6.3 | **Refresh list** (reads names only) then **Fetch & scan** | a job that names each page as it goes; the count of items and hard issues; nothing pushed |
 | 6.4 | Step 3 **Review**, pick a look (Clean, Hybrid, Rich) and **Transform** | a job; the review shows before and after for an item |
@@ -186,7 +186,7 @@ slow but harmless.
 | 6.13 | Filter chips on the PDF table | each narrows the table; counts are not all zero when files exist |
 | 6.14 | **Upload** | a dry-run job, then **WRITE**: the confirmation lists files with sizes. **Cancel.** Same for **Roll back**. |
 | 6.15 | `#/c/<cid>/pdf` typed directly | the same PDF screen with the seven tabs and PDFs held down |
-| 6.16 | **PDF triage** | a ranked table or an empty state; Dry run and Apply disabled with a title explaining why |
+| 6.16 | **PDFs: Problem column** | after Back up only, every PDF shows Scanned image / Untagged text / Tagged / Locked / Signed with a one-line reason; Sort by defaults to Worst first; the "Scanned, needs OCR" chip counts them; an old `#/c/<cid>/a11y/triage` or `#/c/<cid>/docs/triage` link lands on PDFs; the hub's PDFs line counts the scanned ones |
 | 6.17 | **in PDFs**: type a word in "Look for" and press Enter | a scan job; status says scanned, nothing changed; matches or "no matches" per file |
 | 6.18 | **in Office files** | the same for .docx, .pptx, .xlsx |
 | 6.19 | From `#/`, **Batch Course Restyle** | term select, course cards, look cards with **Example** buttons; Dry run with nothing picked says pick a course first |

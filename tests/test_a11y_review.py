@@ -345,7 +345,20 @@ class KindTabsAgree(unittest.TestCase):
         tabs = set(self._ids("a11y.js", "KINDS"))
         for kind in self._ids("docs.js", "DOCS_KINDS"):
             self.assertIn(kind, tabs, "docs.js kind %r has no tab in a11y.js" % kind)
-        self.assertIn("triage", tabs)
+
+    def test_pdf_triage_is_folded_into_the_pdfs_tab(self):
+        """Triage was a tab beside PDFs answering "which are worst". That is
+        the PDFs table's Problem column and default sort now; the tab is gone
+        and old links to it land on PDFs."""
+        for name, const in (("a11y.js", "KINDS"), ("pdf.js", "KINDS"), ("docs.js", "DOCS_KINDS")):
+            self.assertNotIn("triage", self._ids(name, const), name)
+        pdf = (WEB / "js" / "pdf.js").read_text(encoding="utf-8")
+        self.assertIn("'Problem'", pdf)
+        self.assertIn("id: 'worst'", pdf)
+        for name in ("a11y.js", "docs.js"):
+            src = (WEB / "js" / name).read_text(encoding="utf-8")
+            self.assertIn("=== 'triage'", src, "%s does not send old triage links on" % name)
+            self.assertIn("/a11y/pdf", src)
 
 
 if __name__ == "__main__":

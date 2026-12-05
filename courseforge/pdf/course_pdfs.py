@@ -324,8 +324,74 @@ def fetch(app, cid, log=QUIET, file_ids=None, refresh: bool = True) -> dict:
     _stamp_timing(wd, "fetch", time.perf_counter() - t0,
                   {"found": len(rows), "downloaded": len(todo) - len(failures)})
     log("%s backed up on this computer" % _plural(have, "original"))
+    classify_all(app, cid, log)
     return {"found": len(rows), "downloaded": len(todo) - len(failures),
             "kept": kept, "have": have, "failures": failures}
+
+
+# ------------------------------------------------------------ what is wrong
+# What PDF triage answered on a screen of its own, now a column of the PDF
+# table: which files are worst, known as soon as the originals are backed up
+# and before anything is fixed. Severity sorts worst first.
+PROBLEMS = {
+    "scanned-image": (3, "Scanned image",
+                      "Pictures of pages with no text layer: needs OCR, ideally the source document"),
+    "encrypted": (2, "Locked", "Password-protected, so it cannot be read or fixed here"),
+    "text-untagged": (2, "Untagged text",
+                      "The words are there, but no headings or reading order for a screen reader"),
+    "signed": (1, "Signed", "Digitally signed: changing it would break the signature"),
+    "empty/odd": (1, "Empty or odd", "No text and no pictures, or it could not be read"),
+    "tagged": (0, "Tagged", "Has a tag structure already; spot-check it by hand"),
+}
+TRIAGE = "triage.json"
+
+
+def problem_of(cls) -> dict | None:
+    if not cls:
+        return None
+    severity, label, why = PROBLEMS.get(cls, (1, str(cls), ""))
+    return {"cls": cls, "label": label, "why": why, "severity": severity}
+
+
+def classify_original(sub: Path) -> dict | None:
+    """The backed-up original's class, cached beside it.
+
+    Worked out once per download: the cache records the size and time of the
+    original it describes, so a re-fetched file is looked at again and the
+    PDF screen, which polls, only ever reads the cache.
+    """
+    orig = Path(sub) / "original.pdf"
+    if not orig.is_file():
+        return None
+    st = orig.stat()
+    stamp = {"size": st.st_size, "mtime": int(st.st_mtime)}
+    have = read_json(Path(sub) / TRIAGE, None)
+    if have and all(have.get(k) == v for k, v in stamp.items()):
+        return have
+    try:
+        r = engine.classify(str(orig))
+    except Exception:  # noqa: BLE001 -- no engine, or a file it chokes on
+        return None
+    out = {**stamp, "cls": r.get("cls"), "pages": r.get("pages"),
+           "note": r.get("note") or "", "at": now_iso()}
+    write_json(Path(sub) / TRIAGE, out)
+    return out
+
+
+def classify_all(app, cid, log=QUIET) -> int:
+    """Classify every backed-up original that has no current answer."""
+    wd = workdir(app, cid)
+    subs = [wd / str(m["id"]) for m in (listed(app, cid).get("files") or [])]
+    subs = [d for d in subs if (d / "original.pdf").is_file()]
+    if subs:
+        log("ranking %s worst first" % _plural(len(subs), "PDF"))
+    n = 0
+    for d in subs:
+        if cancel_flag(cid).is_set():
+            break
+        if classify_original(d):
+            n += 1
+    return n
 
 
 def backup_only(app, cid, log=QUIET) -> dict:
@@ -1315,11 +1381,15 @@ def state(app, cid) -> dict:
         waiting = per_dir.get(str(m["id"]), 0)
         total_figs = int(figures.get("total") or 0)
         no_pic = no_picture_of.get(m["display_name"], 0)
+        # The fix records the class it found; before a fix, the backup did.
+        tri = read_json(sub / TRIAGE, None) or {}
+        cls = (res or {}).get("class_before") or tri.get("cls")
         rows.append({
             "id": str(m["id"]), "name": m["display_name"], "folder": m.get("folder") or "",
             "folder_id": m.get("folder_id"), "size": m.get("size"),
             "fixed_size": fixed.stat().st_size if fixed.is_file() else None,
-            "pages": (res or {}).get("pages"),
+            "pages": (res or {}).get("pages") or tri.get("pages"),
+            "problem": problem_of(cls),
             "lane": lane, "state": file_state,
             "status": (res or {}).get("status"),
             "class_before": (res or {}).get("class_before"),
@@ -1417,11 +1487,14 @@ def hub_status(app, cid) -> dict:
                           "every PDF and repairs it on this computer; nothing is pushed."],
                 "badge": None, "needs": missing, "actions": action}
     n = len(ls["files"])
-    fixed = verified = queued = not_pushed = 0
+    fixed = verified = queued = not_pushed = scanned = 0
     pushed = ((read_json(wd / "push.json", {}) or {}).get("files") or {})
     for m in ls["files"]:
         sub = wd / str(m["id"])
         res = read_json(sub / "result.json", None)
+        cls = (res or {}).get("class_before") or (read_json(sub / TRIAGE, None) or {}).get("cls")
+        if cls == "scanned-image":
+            scanned += 1
         if not res:
             continue
         if (sub / "fixed.pdf").is_file():
@@ -1435,6 +1508,8 @@ def hub_status(app, cid) -> dict:
     validation = read_json(wd / "validation.json", {}) or {}
     alt = read_json(wd / "alt-summary.json", {}) or {}
     bits = ["%s" % _plural(n, "PDF")]
+    if scanned:
+        bits.append("%d scanned with no text (worst for Ally)" % scanned)
     if fixed:
         bits.append("%d fixed and verified" % verified)
     if validation.get("files"):

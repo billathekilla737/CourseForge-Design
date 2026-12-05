@@ -15,7 +15,7 @@
   window.Studio = window.Studio || {};
   Studio.a11yKinds = Studio.a11yKinds || {};
   window.S = window.S || {};
-  S.pdf = S.pdf || { filter: 'all', dirty: {}, sub: '' };
+  S.pdf = S.pdf || { filter: 'all', sort: 'worst', dirty: {}, sub: '' };
 
   const has = name => typeof window[name] === 'function';
   const base = cid => '/pdf/' + encodeURIComponent(cid);
@@ -31,8 +31,6 @@
       title: 'Alt text, table header rows and heading structure inside .docx files' },
     { id: 'pdf', label: 'PDFs', group: FIX,
       title: 'Tag tree, reading order, OCR, alt text and PDF/UA-1 compliance for .pdf files' },
-    { id: 'triage', label: 'PDF triage', group: FIX,
-      title: 'Which PDFs are worst, before fixing any of them. Reads only.' },
     { id: 'pdf-text', label: 'in PDFs', group: FIND,
       title: 'Change the words inside PDFs -- a retired name, an old course code. '
         + 'Nothing to do with accessibility.' },
@@ -47,6 +45,7 @@
   ];
   const FILTERS = [
     { id: 'all', label: 'All' },
+    { id: 'scanned', label: 'Scanned, needs OCR' },
     { id: 'todo', label: 'Not backed up' },
     { id: 'fixed', label: 'Fixed' },
     { id: 'person', label: 'Needs a person' },
@@ -55,12 +54,27 @@
   ];
   const PASSES = {
     all: () => true,
+    scanned: r => !!(r.problem && r.problem.cls === 'scanned-image'),
     todo: r => r.state === 'not fetched',
     fixed: r => r.fixed_size != null,
     person: r => ['queued', 'refused', 'review'].indexOf(r.lane) >= 0,
     unpushed: r => r.state === 'fixed, not uploaded',
     placeholder: r => !!(r.alt && (r.alt.waiting || r.alt.no_picture)),
   };
+
+  /* Worst first is the default because it is the question PDF triage used to
+     answer on a tab of its own: of these forty, which do I fix first? */
+  const sev = r => (r.problem ? r.problem.severity : -1);
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
+  const SORTS = [
+    { id: 'worst', label: 'Worst first', cmp: (a, b) => (sev(b) - sev(a)) || ((b.pages || 0) - (a.pages || 0)) || byName(a, b) },
+    { id: 'name', label: 'Name (A to Z)', cmp: byName },
+    { id: 'pages', label: 'Most pages', cmp: (a, b) => ((b.pages || 0) - (a.pages || 0)) || byName(a, b) },
+    { id: 'size', label: 'Largest first', cmp: (a, b) => ((b.size || 0) - (a.size || 0)) || byName(a, b) },
+    { id: 'state', label: 'State', cmp: (a, b) => String(a.state).localeCompare(String(b.state)) || byName(a, b) },
+    { id: 'canvas', label: 'Canvas order', cmp: null },
+  ];
+  const PROBLEM_PILL = { 3: 'v-fail', 2: 'v-warn' };
 
   const pillOf = (text, cls) => (has('pill') ? pill(text, cls)
     : '<span class="pill ' + esc(cls || '') + '">' + esc(text) + '</span>');
@@ -138,7 +152,8 @@
     const c = st.counts || {};
     return [st.listed_at, st.busy, c.files, c.fetched, c.fixed, c.verified, c.compliant,
       c.queued, c.not_uploaded, c.uploaded, c.alt_waiting,
-      (st.alt_items || []).length, (st.census || {}).compliant].join('|');
+      (st.alt_items || []).length, (st.census || {}).compliant,
+      (st.files || []).filter(r => r.problem).length].join('|');
   }
 
   function paint(cid, st, sub) {
@@ -146,15 +161,7 @@
     body.innerHTML = ''
       + '<div id="pdfNeeds"></div>'
       + '<div class="pdfVerbs" id="pdfVerbs"></div>'
-      + '<p class="hint pdfSummary">' + esc(st.summary || '')
-      /* PDF triage has a screen and no way in: it is not one of the kind tabs,
-         because a seventh tab reading "PDF triage" next to "PDFs" is the very
-         confusion this row was just untangled from. It belongs here instead,
-         where somebody is looking at a long file list wondering where to
-         start. */
-      + ' <a class="pdfTriageLink" href="#/c/' + esc(cid) + '/a11y/triage"'
-      + ' title="Ranks the PDFs worst first and changes nothing">'
-      + 'Not sure where to start? Rank them worst first.</a></p>'
+      + '<p class="hint pdfSummary">' + esc(st.summary || '') + '</p>'
       + '<div id="pdfStats"></div>'
       + '<nav class="pdfSub" aria-label="PDF views">' + SUBS.map(s =>
         '<a class="subTab" href="' + hashFor(cid, s.id) + '"'
@@ -272,7 +279,9 @@
   function renderFiles(cid, st, host) {
     const rows = (st.files || []);
     const filter = PASSES[S.pdf.filter] ? S.pdf.filter : 'all';
+    const sort = SORTS.find(x => x.id === S.pdf.sort) || SORTS[0];
     const shown = rows.filter(PASSES[filter]);
+    if (sort.cmp) shown.sort(sort.cmp);
     if (!rows.length) {
       host.innerHTML = '<div id="pdfEmpty"></div><div id="pdfQueue"></div>';
       const empty = $('#pdfEmpty');
@@ -294,20 +303,33 @@
         '<button type="button" class="chip" data-filter="' + f.id + '" aria-pressed="'
         + (f.id === filter) + '">' + esc(f.label) + ' <span class="muted">'
         + rows.filter(PASSES[f.id]).length + '</span></button>').join('') + '</div>'
+      + '<div class="gwSelBar"><label class="gwSort">Sort by <select id="pdfSort">' + SORTS.map(o =>
+        '<option value="' + o.id + '"' + (o.id === sort.id ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('')
+      + '</select></label>'
+      + (rows.some(r => r.problem) ? '' : '<span class="muted">The Problem column fills in once the '
+        + 'originals are backed up: Back up only is enough, and changes nothing.</span>')
+      + '</div>'
       + '<div class="pdfTableWrap"><table class="pdfTable">'
       + '<caption>' + esc(n1(shown.length, 'file') + ' shown of ' + rows.length)
       + '. Nothing is uploaded until you press Upload.</caption>'
       + '<thead><tr>'
-      + ['Name', 'Pages', 'Lane', 'State', 'Verify', 'Compliance', 'Alt']
+      + ['Name', 'Problem', 'Pages', 'Lane', 'State', 'Verify', 'Compliance', 'Alt']
         .map(h => '<th scope="col">' + h + '</th>').join('')
       + '</tr></thead><tbody>'
       + (shown.length ? shown.map(r => fileRow(st, r)).join('')
-        : '<tr><td colspan="7" class="muted">Nothing matches that filter.</td></tr>')
+        : '<tr><td colspan="8" class="muted">Nothing matches that filter.</td></tr>')
       + '</tbody></table></div>'
       + '<div id="pdfQueue"></div>';
     host.querySelectorAll('[data-filter]').forEach(b => {
       b.onclick = () => { S.pdf.filter = b.dataset.filter; renderFiles(cid, st, host); };
     });
+    const sortSel = host.querySelector('#pdfSort');
+    if (sortSel) sortSel.onchange = () => {
+      S.pdf.sort = sortSel.value;
+      renderFiles(cid, st, host);
+      const again = host.querySelector('#pdfSort');
+      if (again) again.focus();
+    };
     renderQueue(cid, st, $('#pdfQueue'));
   }
 
@@ -335,6 +357,7 @@
       + (r.prealt ? '<span class="muted pdfWhy">mid-description: the re-check has not '
         + 'finished, so this one cannot be uploaded yet</span>' : '')
       + '</th>'
+      + '<td>' + problemCell(r.problem) + '</td>'
       + '<td class="num">' + (r.pages == null ? '<span class="muted">?</span>' : r.pages) + '</td>'
       + '<td>' + (r.lane ? laneOf(r.lane) : '<span class="muted">not fixed</span>') + '</td>'
       + '<td>' + stateOf(r.state) + (r.fixed_size ? ' <span class="muted">' + esc(bytes(r.fixed_size)) + '</span>' : '') + '</td>'
@@ -342,6 +365,12 @@
       + '<td>' + compliance + '</td>'
       + '<td>' + alt + '</td>'
       + '</tr>';
+  }
+
+  function problemCell(p) {
+    if (!p) return '<span class="muted">not backed up</span>';
+    return pillOf(p.label, PROBLEM_PILL[p.severity] || 'v-unknown')
+      + (p.why ? '<span class="muted pdfWhy">' + esc(p.why) + '</span>' : '');
   }
 
   /* -------------------------------------------------------- the queue panel */
