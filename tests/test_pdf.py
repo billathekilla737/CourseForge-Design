@@ -367,6 +367,47 @@ class ProblemColumnTest(unittest.TestCase):
             self.assertIn("1 scanned with no text", line)
 
 
+class ViewRouteTest(unittest.TestCase):
+    """The PDFs tab's View: serves the local copies, nothing else."""
+
+    def _req(self, app, fid, which="original"):
+        from courseforge import routing
+        return routing.Request(app=app, handler=None, method="GET", path="/api/pdf/101/view/" + fid,
+                               params={"cid": "101", "fid": fid}, query={"which": [which]})
+
+    def test_serves_the_original_and_the_fixed_copy(self):
+        from courseforge.pdf import routes
+        from courseforge.routing import FileResponse, HTTPError
+        with tempfile.TemporaryDirectory() as td:
+            app = FakeApp(td)
+            wd = core.workdir(app, "101")
+            (wd / "301").mkdir()
+            make_pdf(wd / "301" / "original.pdf")
+            core.write_json(wd / "files.json", {"at": core.now_iso(), "files": [
+                {"id": "301", "display_name": "h.pdf", "folder_id": 7, "size": 1, "url": "u"}]})
+            out = routes.view(self._req(app, "301"))
+            self.assertIsInstance(out, FileResponse)
+            self.assertEqual(Path(out.path).name, "original.pdf")
+            self.assertEqual(out.content_type, "application/pdf")
+            with self.assertRaises(HTTPError) as no_fixed:
+                routes.view(self._req(app, "301", "fixed"))
+            self.assertIn("no fixed copy", str(no_fixed.exception))
+            make_pdf(wd / "301" / "fixed.pdf")
+            self.assertEqual(Path(routes.view(self._req(app, "301", "fixed")).path).name, "fixed.pdf")
+
+    def test_refuses_what_the_course_does_not_list(self):
+        from courseforge.pdf import routes
+        from courseforge.routing import HTTPError
+        with tempfile.TemporaryDirectory() as td:
+            app = FakeApp(td)
+            core.write_json(core.workdir(app, "101") / "files.json", {"at": core.now_iso(), "files": []})
+            for fid in ("999", "..", "301/../../x"):
+                with self.assertRaises(HTTPError, msg=fid):
+                    routes.view(self._req(app, fid))
+            with self.assertRaises(HTTPError):
+                routes.view(self._req(app, "999", "../secret"))
+
+
 # ---------------------------------------------------------------------- push
 
 class PushTest(unittest.TestCase):

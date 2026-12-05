@@ -71,3 +71,10 @@
 @media (prefers-reduced-motion:reduce){
   .pdfSub .subTab{transition:none}
 }
+
+/* View: the PDF drawn inside the app. */
+.pdfViewBtn{display:inline-block;margin-top:6px}
+.modal.pdfViewModal{width:min(1000px,100%)}
+.pdfViewHost{height:min(60vh,800px);min-height:300px;overflow:auto;background:var(--bg);
+  border:1px solid var(--line);border-radius:var(--radius);padding:14px 0}
+.pdfViewHost:focus-visible{outline:2px solid var(--zone);outline-offset:2px}

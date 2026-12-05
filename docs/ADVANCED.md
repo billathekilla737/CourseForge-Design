@@ -164,6 +164,11 @@ Office shows the file, not identical: unusual fonts, SmartArt and animations
 can look different, so it is for checking content and alt text, not for
 proofing a design.
 
+On the PDFs tab, every backed-up file has a **View** button: the original as
+it came from Canvas, or the **Fixed** copy once Back up & fix has made one,
+drawn by the bundled pdf.js from this computer. A scanned PDF looks like
+pictures of pages, which is exactly why the Problem column calls it one.
+
 ## Running it
 
 **Windows, no terminal:** double-click **`CourseForge Design.vbs`**. A small

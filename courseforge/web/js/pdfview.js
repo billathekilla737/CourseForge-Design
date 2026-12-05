@@ -1,5 +1,5 @@
-/* Draw a student's PDF in the work pane. The extracted words are what grading
-   reads; they are not the page. Pictures, rules, and charts are on the page,
+/* Draw a PDF inside the app: the PDFs tab's View, so checking a file never
+   means opening another program. Pictures, rules and charts are on the page,
    so the page is what gets shown. PDF JavaScript stays off, and every file
    this loads is on this machine. */
 import {
@@ -67,8 +67,17 @@ function mount(host, url) {
     throw err;
   };
 
-  return fetch(url, { credentials: 'same-origin' }).then(resp => {
-    if (!resp.ok) throw new Error('missing');
+  // The page key goes with the request, and a refusal comes back as the
+  // server's own sentence, not as a viewer that stays blank.
+  const headers = {};
+  const key = typeof window.studioKey === 'function' ? window.studioKey() : '';
+  if (key) headers['X-Studio-Key'] = key;
+  return fetch(url, { credentials: 'same-origin', headers, cache: 'no-store' }).then(async resp => {
+    if (!resp.ok) {
+      let why = 'HTTP ' + resp.status;
+      try { why = (await resp.json()).error || why; } catch (_) { /* not JSON */ }
+      throw new Error(why);
+    }
     return resp.arrayBuffer();
   }).then(buf => {
     if (stopped) return null;
@@ -85,6 +94,7 @@ function mount(host, url) {
   }).then(async doc => {
     if (stopped || !doc) return null;
     pdf = doc;
+    viewer.pages = doc.numPages;
     const shown = Math.min(doc.numPages, MAX_PAGES);
     host.replaceChildren();
     await paintPage(doc, host, 1);

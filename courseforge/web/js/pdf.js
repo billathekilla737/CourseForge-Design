@@ -323,6 +323,12 @@
     host.querySelectorAll('[data-filter]').forEach(b => {
       b.onclick = () => { S.pdf.filter = b.dataset.filter; renderFiles(cid, st, host); };
     });
+    host.querySelectorAll('[data-view-pdf]').forEach(b => {
+      b.onclick = () => {
+        const r = rows.find(x => String(x.id) === b.dataset.viewPdf);
+        if (r) viewPdf(cid, r);
+      };
+    });
     const sortSel = host.querySelector('#pdfSort');
     if (sortSel) sortSel.onchange = () => {
       S.pdf.sort = sortSel.value;
@@ -356,6 +362,9 @@
       + (r.reason ? '<span class="muted pdfWhy">' + esc(r.reason) + '</span>' : '')
       + (r.prealt ? '<span class="muted pdfWhy">mid-description: the re-check has not '
         + 'finished, so this one cannot be uploaded yet</span>' : '')
+      + (r.state !== 'not fetched'
+        ? '<button type="button" class="btn sm pdfViewBtn" data-view-pdf="' + esc(r.id) + '"'
+          + ' aria-label="View ' + esc(r.name) + '">View</button>' : '')
       + '</th>'
       + '<td>' + problemCell(r.problem) + '</td>'
       + '<td class="num">' + (r.pages == null ? '<span class="muted">?</span>' : r.pages) + '</td>'
@@ -365,6 +374,54 @@
       + '<td>' + compliance + '</td>'
       + '<td>' + alt + '</td>'
       + '</tr>';
+  }
+
+  /* ------------------------------------------------------- the viewer */
+  /* Page through a PDF here: the original backed up from Canvas, or the
+     fixed copy, drawn from this computer. Nothing is sent anywhere. */
+  function viewPdf(cid, r) {
+    const hasFixed = r.fixed_size != null;
+    const html = '<h3>' + esc(r.name) + '</h3>'
+      + '<div class="docsViewBar" role="group" aria-label="Which copy to show">'
+      + '<button type="button" class="chip" data-which="original" aria-pressed="true">Original</button>'
+      + '<button type="button" class="chip" data-which="fixed" aria-pressed="false"'
+      + (hasFixed ? '' : ' disabled title="Back up &amp; fix makes the fixed copy"') + '>Fixed</button>'
+      + '<span class="hint pdfViewNote" role="status"></span></div>'
+      + '<div class="pdfViewHost" tabindex="0" aria-label="' + esc(r.name) + ', drawn here"></div>'
+      + '<div class="foot"><span class="hint">Drawn on this computer; nothing is uploaded.</span>'
+      + '<span class="spacer"></span><button type="button" class="btn" id="pdfViewClose">Close</button></div>';
+    const dialog = has('openModal') ? openModal(html, { cls: 'wide pdfViewModal', label: 'View ' + r.name })
+      : modal(html).querySelector('.modal');
+    const view = dialog.querySelector('.pdfViewHost');
+    const note = dialog.querySelector('.pdfViewNote');
+    const url = which => '/api' + base(cid) + '/view/' + encodeURIComponent(r.id)
+      + '?which=' + which + '&t=' + Date.now();
+    let current = null;
+    const show = async which => {
+      dialog.querySelectorAll('[data-which]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.which === which)));
+      if (!window.PdfView) { note.textContent = 'The viewer did not load.'; return; }
+      PdfView.dispose([]);
+      view.replaceChildren();
+      note.textContent = 'Opening…';
+      const u = url(which);
+      current = u;
+      try {
+        const v = await PdfView.mount(view, u);
+        if (current !== u) return;
+        const n = (v && v.pages) || 0;
+        note.textContent = (which === 'fixed' ? 'Fixed · ' : 'Original · ') + n + ' page' + (n === 1 ? '' : 's');
+      } catch (err) {
+        if (current === u) note.textContent = 'Could not show it: ' + firstLine(err.message);
+      }
+    };
+    dialog.querySelectorAll('[data-which]').forEach(b => { b.onclick = () => show(b.dataset.which); });
+    dialog.querySelector('#pdfViewClose').onclick = () => shut();
+    // However the dialog goes (Close, Escape), the PDF it drew goes with it.
+    const watch = new MutationObserver(() => {
+      if (!dialog.isConnected) { watch.disconnect(); if (window.PdfView) PdfView.dispose([]); }
+    });
+    watch.observe(document.getElementById('modalHost'), { childList: true, subtree: true });
+    show('original');
   }
 
   function problemCell(p) {

@@ -120,6 +120,25 @@ def picture(req):
     return FileResponse(path, "image/png")
 
 
+@route("GET", PREFIX + "/view/{fid}", AREA)
+def view(req):
+    """A PDF on this computer, for the in-app viewer: the backed-up original
+    or the fixed copy. Never fetched from Canvas, and only files this course
+    lists: the id cannot walk the folder."""
+    cid, fid = req.params["cid"], str(req.params["fid"])
+    listed = {str(m.get("id")) for m in (core.listed(req.app, cid).get("files") or [])}
+    if fid not in listed or not fid.isdigit():
+        raise HTTPError(404, "No such PDF in this course.")
+    which = req.q("which", "original")
+    if which not in ("original", "fixed"):
+        raise HTTPError(400, "which is original or fixed")
+    path = core.workdir(req.app, cid) / fid / f"{which}.pdf"
+    if not path.is_file():
+        raise HTTPError(404, "There is no backed-up original of this PDF on this computer yet."
+                        if which == "original" else "This PDF has no fixed copy yet.")
+    return FileResponse(path, "application/pdf")
+
+
 # --------------------------------------------------------- read-only jobs
 
 @route("POST", PREFIX + "/list", AREA)
