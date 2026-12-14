@@ -70,6 +70,25 @@
   }
 
 
+  /* What is already in the shell, in a sentence. This tool fills the course
+     that exists; it never makes a new one. */
+  function shellLine(canvas) {
+    const sh = canvas && canvas.shell;
+    if (!sh) return '';
+    const bits = [];
+    if (sh.modules) bits.push(n1(sh.modules, 'module'));
+    if (sh.has_syllabus) bits.push('a syllabus');
+    const state = sh.published ? ' It is published: students can see what is published in it.' : ' It is unpublished.';
+    if (!bits.length && sh.modules === 0) {
+      return `<p class="boShell">The shell is empty: no modules and no syllabus yet.${esc(state)} This fills
+        that shell; it does not make a new course.</p>`;
+    }
+    if (!bits.length) return '';
+    return `<p class="boShell">The course already has ${esc(bits.join(' and '))}.${esc(state)} What is built here is
+      added after it: nothing already there is changed or deleted${sh.has_syllabus
+        ? ', and the syllabus is replaced only if you tick that at the end' : ''}.</p>`;
+  }
+
   /* ------------------------------------------------------------ step 1 */
   function paintSetup(cid, body, st) {
     const plan = st.plan || {};
@@ -77,6 +96,17 @@
     const known = st.known || {};
     const level = plan.level || S.buildout.level || 'skeleton';
     const v = (a, b) => esc(a != null && a !== '' ? a : (b || ''));
+    // What the form opens with: the saved plan's own value, else what Canvas
+    // says. After "Read them from Canvas again", Canvas wins.
+    const canvas = st.canvas || null;
+    const said = (canvas && canvas.said) || {};
+    const pick = key => {
+      const mine = info[key], theirs = known[key];
+      if (S.buildout.preferCanvas && theirs) return theirs;
+      return (mine != null && mine !== '') ? mine : (theirs || '');
+    };
+    const missing = [['title', 'the title'], ['code', 'the course code'], ['instructor', 'who teaches it']]
+      .filter(([k]) => !pick(k)).map(([, word]) => word);
     body.innerHTML = `
       ${plan.weeks ? stepsRow(st, 'setup') : ''}
       <form class="bdForm boForm" id="boForm" novalidate>
@@ -95,31 +125,45 @@
           <input id="boBuilt" type="number" min="1" max="30" step="1" value="${v((plan.options || {}).built_weeks === st.all_weeks ? '' : (plan.options || {}).built_weeks, 3)}">
           <span class="bdHint">Counted from week 1. The other weeks get their overview page.</span></label>
 
+        <section class="boCanvas" aria-labelledby="boCanvasH">
+          <h3 id="boCanvasH" class="gwH">This course in Canvas</h3>
+          <p class="boFacts" id="boFacts"></p>
+          ${shellLine(canvas)}
+          ${canvas && canvas.error ? `<p class="bdHint">Canvas could not be read just now (${esc(canvas.error)}), so check these by hand.</p>` : ''}
+          <details class="boChange" id="boChange"${missing.length ? ' open' : ''}>
+            <summary>${missing.length ? 'Canvas does not say ' + esc(missing.join(' or ')) + ': fill it in here'
+              : 'Change any of these'}</summary>
+            <div class="bdRow">
+              <label class="bdField"><span>Course title</span>
+                <input id="boTitle" type="text" autocomplete="off" value="${v(pick('title'))}"></label>
+              <label class="bdField"><span>Course code</span>
+                <input id="boCode" type="text" autocomplete="off" value="${v(pick('code'))}" placeholder="ENG 1113"></label>
+            </div>
+            <div class="bdRow">
+              <label class="bdField"><span>Instructor</span>
+                <input id="boInstructor" type="text" autocomplete="off" value="${v(pick('instructor'))}"></label>
+              <label class="bdField"><span>Section <span class="boOpt">(optional)</span></span>
+                <input id="boSection" type="text" autocomplete="off" value="${v(pick('section'))}"></label>
+            </div>
+            ${plan.weeks ? '<div class="bdActs"><button class="btn sm" type="button" id="boReread">Read them from Canvas again</button></div>' : ''}
+          </details>
+        </section>
+
         <div class="bdRow">
-          <label class="bdField"><span>Course title</span>
-            <input id="boTitle" type="text" autocomplete="off" value="${v(info.title, known.title)}"></label>
-          <label class="bdField"><span>Course code</span>
-            <input id="boCode" type="text" autocomplete="off" value="${v(info.code, known.code)}" placeholder="ENG 1113"></label>
-        </div>
-        <div class="bdRow">
-          <label class="bdField"><span>Instructor</span>
-            <input id="boInstructor" type="text" autocomplete="off" value="${v(info.instructor, known.instructor)}"></label>
-          <label class="bdField"><span>Section <span class="boOpt">(optional)</span></span>
-            <input id="boSection" type="text" autocomplete="off" value="${v(info.section)}"></label>
-        </div>
-        <div class="bdRow">
-          <label class="bdField"><span>Instructor's email <span class="boOpt">(optional)</span></span>
-            <input id="boEmail" type="email" autocomplete="off" value="${v(info.email)}">
-            <span class="bdHint">Goes on the syllabus. Left empty, the syllabus has a marked blank.</span></label>
           <label class="bdField"><span>How it meets</span>
             <select id="boFormat">${['', 'Online', 'In person', 'Hybrid'].map(f =>
-              `<option value="${esc(f)}"${(info.format || '') === f ? ' selected' : ''}>${esc(f || '(not said)')}</option>`).join('')}</select></label>
+              `<option value="${esc(f)}"${pick('format') === f ? ' selected' : ''}>${esc(f || '(not said)')}</option>`).join('')}</select>
+            <span class="bdHint">${said.format && pick('format') ? 'From ' + esc(said.format) + ' in Canvas.'
+              : canvas ? 'Canvas does not say how this course meets. Pick one, or leave it and the syllabus has a marked blank.' : ''}</span></label>
+          <label class="bdField"><span>Instructor's email <span class="boOpt">(optional)</span></span>
+            <input id="boEmail" type="email" autocomplete="off" value="${v(info.email)}">
+            <span class="bdHint">Canvas does not give this app anyone's email. Left empty, the syllabus has a marked blank.</span></label>
         </div>
 
         <div class="boDates">
           <label class="bdField"><span>First day of class</span>
-            <input id="boStart" type="date" required value="${v(info.start, known.start)}">
-            ${!info.start && known.start_from_canvas ? '<span class="bdHint">From the course in Canvas. Check it: that date can be the day the course opens, not the first class.</span>' : ''}</label>
+            <input id="boStart" type="date" required value="${v(pick('start'))}">
+            ${said.start && !info.start ? `<span class="bdHint">From ${esc(said.start)}. Check it: that can be the day the course opens, not the first class.</span>` : ''}</label>
           <label class="bdField"><span>Last day of the term <span class="boOpt">(optional)</span></span>
             <input id="boEnd" type="date" value="${plan.weeks ? v(info.end) : ''}">
             <span class="bdHint">Left empty, the college calendar's last day is used.</span></label>
@@ -131,7 +175,8 @@
           calendar. You see them before anything is written.</p>
 
         <label class="bdField"><span>Course description and outcomes <span class="boOpt">(optional)</span></span>
-          <textarea id="boDesc" rows="4" placeholder="The catalogue description, and what students should be able to do by the end.">${v(info.description)}</textarea></label>
+          <textarea id="boDesc" rows="4" placeholder="The catalogue description, and what students should be able to do by the end.">${v(pick('description'))}</textarea>
+          ${!info.description && known.description ? '<span class="bdHint">From the course description in Canvas.</span>' : ''}</label>
         <label class="bdField"><span>Textbook and materials <span class="boOpt">(optional)</span></span>
           <input id="boBook" type="text" autocomplete="off" value="${v(info.textbook)}"></label>
         <label class="bdField"><span>Topics, if the instructor already knows them <span class="boOpt">(optional)</span></span>
@@ -163,6 +208,35 @@
       };
     });
     paintTemplate(cid, st);
+    S.buildout.preferCanvas = false;
+
+    // The line that says what Canvas knows follows the boxes under it.
+    const facts = () => {
+      const val = id => ($('#' + id).value || '').trim();
+      const fmt = $('#boFormat').value;
+      const bits = [
+        [val('boCode'), val('boTitle')].filter(Boolean).join(' ') || 'No title in Canvas',
+        val('boSection') ? 'section ' + val('boSection') : '',
+        val('boInstructor') ? 'taught by ' + val('boInstructor') : 'no instructor on the course yet',
+        fmt ? fmt.toLowerCase() : '',
+        known.term || info.term || '',
+      ].filter(Boolean);
+      $('#boFacts').textContent = bits.join(' · ');
+    };
+    ['boTitle', 'boCode', 'boInstructor', 'boSection', 'boFormat'].forEach(id => {
+      $('#' + id).addEventListener('input', facts);
+      $('#' + id).addEventListener('change', facts);
+    });
+    facts();
+    const reread = $('#boReread');
+    if (reread) reread.onclick = () => {
+      reread.disabled = true;
+      api(base(cid) + '?canvas=1').then(fresh => {
+        S.buildout.preferCanvas = true;
+        setStatus('read from Canvas again; nothing is saved until you lay out the term', 'ok');
+        if (alive(cid, body)) paintSetup(cid, body, fresh);
+      }).catch(err => { reread.disabled = false; setStatus(firstLine(err.message), 'err'); });
+    };
 
     const discard = $('#boDiscard');
     if (discard) discard.onclick = () => askConfirm({

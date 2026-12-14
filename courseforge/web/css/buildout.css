@@ -12,6 +12,14 @@
 .boBuilt{max-width:320px}
 .boBuilt[hidden]{display:none}   /* .bdField is display:flex, which beats [hidden] */
 .boLookField{max-width:320px}
+.boCanvas{padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.boCanvas .gwH{margin:0 0 6px}
+.boFacts{margin:0 0 6px;font-size:14px;font-weight:600;color:var(--ink);text-transform:none;letter-spacing:0}
+.boShell{margin:0 0 8px;font-size:12.5px;font-weight:400;line-height:1.55;color:var(--muted);max-width:76ch}
+.boChange summary{cursor:pointer;font-size:12.5px;font-weight:600;color:var(--edit)}
+.boChange summary:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.boChange[open] summary{margin-bottom:10px}
+.boChange .bdRow + .bdRow{margin-top:12px}
 @media (max-width:1000px){.boDates{grid-template-columns:1fr}}
 
 .boTemplate{max-width:860px;margin-top:26px;padding-top:14px;border-top:1px solid var(--line)}

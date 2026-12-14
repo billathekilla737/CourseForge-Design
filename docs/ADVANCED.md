@@ -15,7 +15,8 @@ course. What was removed and why is in [CUT-LIST.md](CUT-LIST.md).
 
 Find a course on the home page (the courses you are enrolled in as designer,
 teacher or TA, or the search box: a name, a course code like `ENG 1113`, an
-instructor's name, or a Canvas course id), open it, and you get these areas.
+instructor's name, a Canvas course id, or the course's link pasted from the
+browser's address bar), open it, and you get these areas.
 Use any of them alone. The search uses Canvas's own course search when your
 account administers a sub-account; otherwise it searches your enrolled courses
 and opens any course by id.
@@ -236,9 +237,17 @@ You choose how far to go today, and can come back and go further:
 
 Four steps, the same at every level:
 
-1. **Set up.** The level, the course and instructor, and the first day of
-   class. The last day and the days off come from the college calendar; give a
-   number of weeks instead for an 8-week or 4-week term.
+1. **Set up.** It fills the shell that already exists in Canvas; it never
+   makes a new course. Find the shell from the home page (paste its Canvas
+   link, or search by code or instructor). The form then opens filled in from
+   Canvas: title, course code, section, who teaches it, how it meets (when the
+   course's code or name says "(Online)" and the like, or its Canvas settings
+   do), the start date and the course description. It also says whether the
+   shell is empty or what it already holds. You choose the level and check
+   the first day of class; **Change any of these** is there if Canvas has
+   something wrong. Canvas does not give this app anyone's email, so that box
+   stays optional. The last day and the days off come from the college
+   calendar; give a number of weeks instead for an 8-week or 4-week term.
 2. **Outline.** Add what the instructor brought (Word, PowerPoint, PDF or
    plain text, up to 10 MB each, or paste text); it is read on this computer
    and not uploaded to Canvas. Then a topic and "students can..." for each

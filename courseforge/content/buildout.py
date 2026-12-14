@@ -281,9 +281,106 @@ def course_info(app, cid) -> dict:
         title = c.get("title") or coursenames.course_title(c) or ""
     except Exception:  # noqa: BLE001
         code, title = c.get("code") or "", c.get("title") or ""
+    names = [str((t.get("display_name") or t.get("name") or "") if isinstance(t, dict) else t).strip()
+             for t in teachers]
     return {"title": title or c.get("name") or "", "code": code, "name": c.get("name") or "",
             "instructor": str(first or ""), "term": c.get("term_label") or "",
-            "start": str(c.get("start_at") or "")[:10]}
+            "start": str(c.get("start_at") or "")[:10], "teachers": [n for n in names if n],
+            "section": section_of(c), "format": format_of(c)[0]}
+
+
+# Section and delivery, as the registrar writes them into a Canvas course:
+# course_code "IMT 1213 001 (Online)", name "202630 IMT 1213 001 Game Theory
+# and Mechanics (Online)". The catalogue number, then the section.
+_AFTER_CODE = re.compile(r"\b[A-Z]{2,4}\s*-?\s*\d{3,4}\b\s*(.*)$", re.S)
+_MODE = (
+    (re.compile(r"\b(online|web|remote|virtual|a?synchronous)\b", re.I), "Online"),
+    (re.compile(r"\b(hybrid|blended)\b", re.I), "Hybrid"),
+    (re.compile(r"\b(in[- ]?person|face[- ]?to[- ]?face|f2f|on[- ]?campus)\b", re.I), "In person"),
+)
+_CANVAS_FORMAT = {"online": "Online", "on_campus": "In person", "blended": "Hybrid"}
+
+
+def section_of(course: dict) -> str:
+    """The section a Canvas course is, from its code or its name: "001",
+    "360", "FOB". Empty when neither says."""
+    code = str(course.get("course_code") or course.get("code") or "").upper()
+    m = _AFTER_CODE.search(code)
+    if m:                                   # in the code, what follows the number is the section
+        rest = re.sub(r"\(.*?\)", " ", m.group(1)).split()
+        if len(rest) == 1 and re.fullmatch(r"\d{1,4}[A-Z]?|[A-Z]{1,4}\d{0,3}", rest[0]):
+            return rest[0]
+    name = str(course.get("name") or "")
+    m = _AFTER_CODE.search(name.upper())
+    if m:                                   # in the name, a title follows: be stricter
+        words = name[len(name) - len(m.group(1)):].split()
+        if len(words) >= 3 and re.fullmatch(r"\d{2,4}|[A-Z]{2,4}", words[0]):
+            return words[0]
+        if len(words) == 2 and re.fullmatch(r"\d{2,4}", words[0]):
+            return words[0]
+    return ""
+
+
+def format_of(course: dict) -> tuple[str, str]:
+    """(how the course meets, where that came from). Only what Canvas says: a
+    delivery word in brackets in the course's code or name, or the Format set
+    in its Canvas settings. A section number is not read as a clue."""
+    for field, said in (("course_code", "its course code"), ("code", "its course code"), ("name", "its name")):
+        for inner in re.findall(r"\(([^)]*)\)", str(course.get(field) or "")):
+            for pattern, word in _MODE:
+                if pattern.search(inner):
+                    return word, said
+    fmt = _CANVAS_FORMAT.get(str(course.get("course_format") or "").lower())
+    return (fmt, "its Canvas settings") if fmt else ("", "")
+
+
+def canvas_facts(app, cid, client=None) -> dict:
+    """Everything the set-up form can take from the course as it stands in
+    Canvas, so the designer types only what Canvas does not know. Reads the
+    course and its module list; reads nobody's roster and writes nothing.
+
+    Not in Canvas, so never filled: the instructor's email (reading another
+    person's profile is outside what this app may do), credit hours,
+    prerequisites and the textbook.
+    """
+    client = client or app.content
+    detail = client.course_detail(cid, include=["term", "teachers", "public_description",
+                                                "syllabus_body"]) or {}
+    teachers = [str(t.get("display_name") or t.get("name") or "").strip()
+                for t in (detail.get("teachers") or []) if isinstance(t, dict)]
+    teachers = [t for t in teachers if t]
+    if not teachers:                         # a found course keeps its teachers in the store
+        teachers = [str(t) for t in (course_info(app, cid).get("teachers") or []) if t]
+    term = detail.get("term") if isinstance(detail.get("term"), dict) else {}
+    fmt, fmt_from = format_of(detail)
+    start = str(detail.get("start_at") or "")[:10]
+    start_from = "the course's start date in Canvas" if start else ""
+    if not start and term.get("start_at"):
+        start, start_from = str(term["start_at"])[:10], "the term's start date in Canvas"
+    try:
+        code = coursenames.course_code(detail) if (detail.get("course_code") or detail.get("name")) else ""
+        title = coursenames.course_title(detail) if detail.get("name") else ""
+    except Exception:  # noqa: BLE001
+        code, title = "", ""
+    try:
+        from .. import terms as termsmod
+        term_label = termsmod.term_of(detail).get("label") or ""
+    except Exception:  # noqa: BLE001
+        term_label = str(term.get("name") or "")
+    description = visible_text(detail.get("public_description") or "")[:6000]
+    facts = {"title": title, "code": code, "section": section_of(detail),
+             "instructor": " and ".join(teachers[:3]), "format": fmt, "start": start,
+             "term": term_label, "description": description, "name": detail.get("name") or ""}
+    try:
+        mods = list(client.modules(cid))
+    except Exception:  # noqa: BLE001 -- the check before sending reads them again
+        mods = None
+    syllabus_words = len(visible_text(detail.get("syllabus_body") or "").split())
+    shell = {"modules": None if mods is None else len(mods), "has_syllabus": syllabus_words > 20,
+             "published": str(detail.get("workflow_state") or "") == "available"}
+    return {"facts": facts, "found": sorted(k for k, v in facts.items() if v and k != "name"),
+            "said": {"format": fmt_from, "start": start_from}, "shell": shell,
+            "teachers": teachers}
 
 
 def new_plan(app, cid, form: dict) -> dict:
@@ -1594,7 +1691,7 @@ def send(app, cid, gate, log=None, client=None, replace_syllabus: bool = False,
                          f"{_n(result.get('count', 0), publish_word(publish) + ' item')} put in the course.")}
 
 
-__all__ = ["LEVELS", "PIECES", "new_plan", "edit_plan", "status", "outline", "write", "send_plan",
+__all__ = ["LEVELS", "PIECES", "canvas_facts", "section_of", "format_of", "new_plan", "edit_plan", "status", "outline", "write", "send_plan",
            "send", "merge_modules", "term_weeks", "planned_items", "modules", "add_material",
            "remove_material", "extract_text", "set_template", "clear_template", "template_info",
            "discard", "to_manifest", "relevant"]

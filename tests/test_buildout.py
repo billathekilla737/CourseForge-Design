@@ -174,6 +174,83 @@ class TheCalendar(Base):
                 self.plan(**over)
 
 
+class WhatCanvasAlreadyKnows(Base):
+    """The set-up form opens filled in: the designer types only what Canvas
+    does not know."""
+
+    def test_the_section_and_how_it_meets_are_read_from_the_registrars_naming(self):
+        cases = [
+            ({"course_code": "IMT 1213 001 (Online)",
+              "name": "202630 IMT 1213 001 Game Theory and Mechanics (Online)"}, "001", "Online"),
+            ({"course_code": "CSC 1123 FOB (Online)",
+              "name": "202630 CSC 1123 FOB Computer Applications I (Online)"}, "FOB", "Online"),
+            ({"course_code": "IMT 2114 360", "name": "202630 IMT 2114 360 3D Game Engine I"}, "360", ""),
+            ({"course_code": "", "name": "202630 CPT 1113 01 Intro to Programming"}, "01", ""),
+            ({"course_code": "ENG 1113", "name": "ENG 1113 AP Literature"}, "", ""),       # AP is the title
+            ({"name": "MAT 1313 Honors College Algebra (Lab)"}, "", ""),                  # (Lab) is not delivery
+            ({"course_code": "HC eSports", "name": "HC eSports", "course_format": "blended"}, "", "Hybrid"),
+            ({"name": "BIO 1134 02 Anatomy (Hybrid)"}, "02", "Hybrid"),
+        ]
+        for course, section, fmt in cases:
+            self.assertEqual(buildout.section_of(course), section, course)
+            self.assertEqual(buildout.format_of(course)[0], fmt, course)
+        # A section number is never read as a clue to how the course meets.
+        self.assertEqual(buildout.format_of({"course_code": "IMT 1213 001", "name": "IMT 1213 001 Online Games"})[0], "")
+
+    def test_the_form_is_filled_from_the_course_and_nothing_is_written(self):
+        canvas = self.canvas
+        asked = []
+
+        def detail(cid, include=None):
+            asked.append(list(include or []))
+            return {"id": 101, "name": "202630 IMT 1213 001 Game Theory and Mechanics (Online)",
+                    "course_code": "IMT 1213 001 (Online)", "start_at": "2026-08-24T05:00:00Z",
+                    "end_at": "2026-12-24T05:00:00Z", "workflow_state": "unpublished",
+                    "term": {"name": "Fall 2026", "start_at": "2026-08-17T05:00:00Z"},
+                    "teachers": [{"id": 9, "display_name": "Avery Chen"}, {"id": 8, "display_name": "Lee Park"}],
+                    "public_description": "<p>How stories are told in games.</p>", "syllabus_body": ""}
+        canvas.course_detail = detail
+        got = buildout.canvas_facts(self.app, 101)
+        f = got["facts"]
+        self.assertEqual((f["code"], f["title"], f["section"]), ("IMT 1213", "Game Theory and Mechanics", "001"))
+        self.assertEqual(f["instructor"], "Avery Chen and Lee Park")
+        self.assertEqual((f["format"], got["said"]["format"]), ("Online", "its course code"))
+        self.assertEqual((f["start"], got["said"]["start"]), ("2026-08-24", "the course's start date in Canvas"))
+        self.assertEqual(f["description"], "How stories are told in games.")
+        self.assertEqual(got["shell"], {"modules": 0, "has_syllabus": False, "published": False})
+        self.assertEqual(canvas.writes, [])
+        # Only the course itself is asked for: no roster, no enrolments, no counts of people.
+        for word in ("students", "enrollments", "total_students", "users", "sections"):
+            self.assertNotIn(word, asked[0])
+        self.assertNotIn("end", f)                       # Canvas's end date is padded: never offered
+
+    def test_a_shell_with_content_says_so_and_a_course_with_no_dates_uses_the_terms(self):
+        self.canvas = self.app.content = Canvas(modules=[{"id": 1, "name": "Old", "position": 1}])
+        self.canvas.course_detail = lambda cid, include=None: {
+            "id": 101, "name": "Sandbox", "workflow_state": "available",
+            "term": {"name": "Fall 2026", "start_at": "2026-08-17T05:00:00Z"},
+            "syllabus_body": "<p>" + "A real syllabus sentence. " * 12 + "</p>"}
+        got = buildout.canvas_facts(self.app, 101)
+        self.assertEqual(got["shell"], {"modules": 1, "has_syllabus": True, "published": True})
+        self.assertEqual(got["said"]["start"], "the term's start date in Canvas")
+        self.assertEqual(got["facts"]["instructor"], "Sam Rivers")      # from the saved course list
+        self.assertEqual(got["facts"]["section"], "")
+        self.assertNotIn("section", got["found"])
+
+    def test_the_page_never_asks_for_what_canvas_has(self):
+        js = (REPO / "courseforge/web/js/buildout.js").read_text(encoding="utf-8")
+        self.assertIn('<details class="boChange" id="boChange"', js)
+        self.assertIn("This fills\n        that shell; it does not make a new course.", js)
+        self.assertIn("Canvas does not give this app anyone's email", js)
+        src = (REPO / "courseforge/content/buildout_routes.py").read_text(encoding="utf-8")
+        self.assertIn("buildout.canvas_facts(req.app, cid)", src)
+        # Building a course out never creates a course: there is no such call anywhere in it.
+        for name in ("buildout.py", "buildout_routes.py"):
+            text = (REPO / "courseforge/content" / name).read_text(encoding="utf-8")
+            self.assertNotIn("create_course", text)
+            self.assertNotIn('"/courses")', text)
+
+
 class TheLevels(Base):
     def keys(self, **over):
         return [it["key"] for it in buildout.planned_items(self.plan(**over))]

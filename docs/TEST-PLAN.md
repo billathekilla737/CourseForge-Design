@@ -248,6 +248,8 @@ slow but harmless.
 | 7.34 | **Due dates: roll back** | after dating an item that had no date, Roll back clears it again and the confirmation says how many dates are cleared and how many moved back |
 | 7.35 | **Back up a quiz with a question group** | a quiz with a "pick 5 of 20" group is copied with the group and its pick count; if a group cannot be copied the result says the copy asks every question, and never "copied and checked" |
 | 7.36 | **Export asks first** | Export now shows a confirmation that names the course and says nothing in it changes; Cancel sends nothing |
+| 7.37 | **Find a course by its link** | pasting a course's Canvas link into Find a course opens that course at once; a link to a different Canvas says which one this app is connected to; a link to a course the account cannot open says so |
+| 7.38 | **Build a whole course: filled in from Canvas** | the set-up screen opens with "This course in Canvas" naming the code, title, section, instructor, how it meets and term, and whether the shell is empty; nothing has to be typed but the level; an "(Online)" course shows Online with where that came from, and a course whose name does not say leaves it to pick; Change any of these opens the boxes; no new course is ever created |
 
 ---
 

@@ -49,18 +49,23 @@ def _plain(fn):
 def get_state(req):
     cid = req.params["cid"]
     out = buildout.status(req.app, cid)
-    if out.get("plan") is None and not (out.get("known") or {}).get("start"):
-        # Nothing laid out yet: ask Canvas once for the course's start date so
-        # the form does not open empty. A read; and only a suggestion, since a
-        # course's date in Canvas can be the day access opens, not day one.
+    if out.get("plan") is None or req.flag("canvas"):
+        # Nothing laid out yet (or the designer asked again): read the course
+        # as it stands in Canvas, so the form opens filled in and only what
+        # Canvas does not know is typed. A read. Anything Canvas does not
+        # answer is left for the designer.
         try:
-            detail = req.app.content.course_detail(cid) or {}
-            start = str(detail.get("start_at") or "")[:10]
-            if start:
-                out["known"]["start"] = start
-                out["known"]["start_from_canvas"] = True
-        except Exception:  # noqa: BLE001 -- the designer types it
-            pass
+            got = buildout.canvas_facts(req.app, cid)
+            known = out.setdefault("known", {})
+            for key, value in got["facts"].items():
+                if value:
+                    known[key] = value
+            out["canvas"] = {"found": got["found"], "said": got["said"], "shell": got["shell"],
+                             "teachers": got["teachers"]}
+        except Exception as exc:  # noqa: BLE001
+            from ..routing import error_text
+            out["canvas"] = {"found": [], "said": {}, "shell": None, "teachers": [],
+                             "error": error_text(exc)}
     return out
 
 

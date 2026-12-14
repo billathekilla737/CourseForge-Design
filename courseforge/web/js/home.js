@@ -186,7 +186,7 @@ function renderSearch() {
       <label for="homeSearchQ" class="homeSearchLabel">Find a course</label>
       <div class="homeSearchRow">
         <input type="search" id="homeSearchQ" autocomplete="off" spellcheck="false"
-          placeholder="Course name, code like ENG 1113, instructor, or Canvas course id"
+          placeholder="Course name, code like ENG 1113, instructor, or paste the course's Canvas link"
           value="${esc(last.q || '')}">
         <button class="btn primary" type="submit" id="homeSearchGo">Search</button>
       </div>
@@ -210,6 +210,8 @@ async function runSearch(q) {
     if (seq !== S.searchSeq) return;
     S.search = { q, result };
     paintSearch(result);
+    // A pasted Canvas link names exactly one course: go straight to it.
+    if (result.direct && (result.courses || []).length === 1) openFound(result.courses[0]);
   } catch (err) {
     if (seq !== S.searchSeq) return;
     out.innerHTML = `<p class="callout bad">${esc(firstLine(err.message))}</p>`;

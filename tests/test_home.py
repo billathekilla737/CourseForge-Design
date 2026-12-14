@@ -133,6 +133,35 @@ class TheSearch(Base):
         self.assertEqual(out["courses"][0]["how"], "id")
         self.assertEqual(out["courses"][0]["code"], "ENG 1113")
 
+    def test_a_pasted_canvas_link_opens_exactly_that_course(self):
+        from types import SimpleNamespace
+        self.app.cfg = SimpleNamespace(base_url="https://mgccc.instructure.com")
+        for link in ("https://mgccc.instructure.com/courses/555",
+                     "https://mgccc.instructure.com/courses/555/modules",
+                     "mgccc.instructure.com/courses/555/pages/start-here?module_item_id=9",
+                     " https://MGCCC.instructure.com/courses/555#top "):
+            self.app.client.calls.clear()
+            out = hub.search_courses(self.app, link)
+            self.assertEqual(out["direct"], 555, link)
+            self.assertEqual([c["id"] for c in out["courses"]], [555])
+            # Nothing else is searched: the link already says which course.
+            self.assertEqual(self.app.client.calls, [("course", "555")])
+
+    def test_a_link_to_another_canvas_or_a_course_that_cannot_be_opened_says_so(self):
+        from types import SimpleNamespace
+        self.app.cfg = SimpleNamespace(base_url="https://mgccc.instructure.com")
+        out = hub.search_courses(self.app, "https://other.instructure.com/courses/555")
+        self.assertEqual(out["courses"], [])
+        self.assertIn("other.instructure.com", out["notes"][0])
+        self.assertIn("mgccc.instructure.com", out["notes"][0])
+        self.assertEqual(self.app.client.calls, [])              # nothing was asked of Canvas
+        out = hub.search_courses(self.app, "https://mgccc.instructure.com/courses/999")
+        self.assertEqual(out["courses"], [])
+        self.assertIn("999", out["notes"][0])
+        # Text that merely mentions a path is still an ordinary search.
+        self.assertIsNone(hub.course_from_link(self.app, "courses/555 biology"))
+        self.assertIsNone(hub.course_from_link(self.app, "ENG 1113"))
+
     def test_an_unknown_id_says_so(self):
         out = hub.search_courses(self.app, "999")
         self.assertTrue(any("999" in n for n in out["notes"]))

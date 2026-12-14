@@ -12,6 +12,7 @@ administers an account, Canvas's own course search by name, code or teacher.
 from __future__ import annotations
 
 import importlib
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -234,6 +235,29 @@ def remember_found(app, row: dict) -> None:
     app.store.write(Path(app.store.root) / FOUND_FILE, rows[:50])
 
 
+LINK = re.compile(r"^(?:https?://)?([\w.-]+\.[a-z]{2,})(?::\d+)?/courses/(\d+)(?:[/?#].*)?$", re.I)
+
+
+def course_from_link(app, q: str) -> dict | None:
+    """{"id"} when `q` is a Canvas course link on the Canvas this app is
+    connected to, {"error"} when it is a course link somewhere else, and None
+    when it is not a link at all."""
+    m = LINK.match((q or "").strip())
+    if not m:
+        return None
+    host, cid = m.group(1).lower(), m.group(2)
+    ours = ""
+    try:
+        from urllib.parse import urlparse
+        ours = (urlparse(str(getattr(app.cfg, "base_url", "") or "")).hostname or "").lower()
+    except ValueError:
+        ours = ""
+    if ours and host != ours:
+        return {"error": f"That link is on {host}, but this app is connected to {ours}. "
+                         "Open the course there and copy its link, or search by name."}
+    return {"id": cid}
+
+
 def search_courses(app, q: str) -> dict:
     """A course id, then the enrolled list, then each administered account's
     own search by course and by teacher. Every step reads only, through the
@@ -243,6 +267,20 @@ def search_courses(app, q: str) -> dict:
         raise HTTPError(400, "Type at least two letters of a course name, code or teacher.")
     out: dict[str, dict] = {}
     notes: list[str] = []
+
+    # A link copied from the browser's address bar while the course is open
+    # in Canvas: the instructor's surest way of saying which shell they mean.
+    link = course_from_link(app, q)
+    if link:
+        if link.get("error"):
+            return {"q": q, "courses": [], "admin": False, "notes": [link["error"]], "link": True}
+        try:
+            row = _row(app.client.course(link["id"]), "id")
+        except Exception:  # noqa: BLE001
+            return {"q": q, "courses": [], "admin": False, "link": True,
+                    "notes": [f"That link is to course {link['id']}, which your account cannot open."]}
+        return {"q": q, "courses": [row], "admin": False, "notes": [], "link": True,
+                "direct": row.get("id")}
 
     def add(row):
         key = str(row.get("id"))
