@@ -122,6 +122,38 @@ To try it without touching a live course, follow "How to test this build" in
 [CUT-LIST.md](CUT-LIST.md). [TEST-PLAN.md](TEST-PLAN.md) is Studio's full plan
 and still has grading steps; skip those.
 
+## The visit
+
+For the hour an instructor spends with a designer on one course. **Visit** is
+the first tab in every course, and none of it writes to Canvas.
+
+1. **Get courses ready** (home page, under Across courses, or the button on a
+   course's report card). Ahead of the visit it reads the pages, downloads and
+   checks the PowerPoint, Word and PDF files (converting old `.ppt` and `.doc`,
+   and by default repairing copies of the PDFs here), and checks the syllabus
+   for the required statements. Tick tomorrow's courses and start it before you
+   leave; the CourseForge Design window has to stay open. A step that fails is
+   named and the rest carry on. Pages that were already read are left alone,
+   because reading them again clears a restyle in progress.
+2. **Report card.** One page to open with: the score before and now, a short
+   "start here" list, what was found in each kind of file in plain words, the
+   syllabus statements, and how many questions are waiting. **Start the visit**
+   takes the instructor's name and marks where the summary begins.
+3. **Questions for the instructor.** Everything only they can answer, one at a
+   time: what a picture shows (they say it, you type it, **Tidy it with Claude**
+   shortens it to a description of at most 110 characters that you can still
+   edit), what an untitled slide is about, whether a bold line is meant as a
+   heading. Answers are saved where Review and Upload already look, marked as
+   written by a person, so a later "Describe images with Claude" leaves them
+   alone. Answers about PDF pictures need one more click, **Write them into the
+   PDFs**, which also checks the files again.
+4. **Summary.** What was changed in Canvas during the visit (from the record),
+   the score, what is still with the instructor and what is still with the
+   designer. **Print or save as PDF**, or **Copy as text** for an email.
+
+Its files live in `<course>/visit/`: `prep.json`, `policies.json`, `ask.json`,
+`session.json` and `sessions.json` (earlier visits).
+
 ## Old .ppt and .doc files
 
 Ally marks the old binary Office formats down hardest, and nothing can check

@@ -1,0 +1,107 @@
+"""HTTP routes for the visit.
+
+    /api/visit/prep                 POST  {course_ids, fix_pdfs}   (job) look at courses ahead
+    /api/visit/prep/status          POST  {course_ids}             when each was last prepared
+    /api/visit/{cid}/card           GET   the report card
+    /api/visit/{cid}/ask            GET   the questions for the instructor
+    /api/visit/{cid}/ask/answer     POST  {id, text, decorative, skip, heading}
+    /api/visit/{cid}/ask/polish     POST  {said, context, what}    Claude turns it into alt text
+    /api/visit/{cid}/ask/finish     POST                           (job) write PDF answers in
+    /api/visit/{cid}/session        POST  {action: start|end, instructor}
+    /api/visit/{cid}/summary        GET   ?since=session|today|week|all
+
+None of these writes to Canvas. Prep reads it; answers are saved on this
+computer next to the files they belong to; uploads stay in the areas, behind
+their own confirmation.
+"""
+from __future__ import annotations
+
+from ..routing import HTTPError, route
+from . import core
+
+AREA = "visit"
+PREFIX = "/api/visit/{cid}"
+
+
+def install(app) -> None:
+    """Routes register at import; nothing to hang on the app."""
+
+
+def _ids(body) -> list[str]:
+    ids = (body or {}).get("course_ids") or []
+    if not isinstance(ids, list):
+        ids = [ids]
+    return [str(x) for x in ids if str(x).strip()]
+
+
+@route("POST", "/api/visit/prep", AREA)
+def prep(req):
+    ids = _ids(req.body)
+    if not ids:
+        raise HTTPError(400, "Pick at least one course to prepare.")
+    fix_pdfs = (req.body or {}).get("fix_pdfs", True) is not False
+
+    def job(log):
+        return core.prepare(req.app, ids, fix_pdfs=fix_pdfs, log=log)
+    return req.job("visit.prep", job)
+
+
+@route("POST", "/api/visit/prep/status", AREA)
+def prep_status(req):
+    return {"courses": core.prep_status(req.app, _ids(req.body))}
+
+
+@route("GET", PREFIX + "/card", AREA)
+def card(req):
+    return core.card(req.app, req.params["cid"])
+
+
+@route("GET", PREFIX + "/ask", AREA)
+def ask(req):
+    return core.ask_state(req.app, req.params["cid"])
+
+
+@route("POST", PREFIX + "/ask/answer", AREA)
+def ask_answer(req):
+    body = req.body or {}
+    if not body.get("id"):
+        raise HTTPError(400, "Which question is this the answer to?")
+    try:
+        return core.answer(req.app, req.params["cid"], body["id"], text=body.get("text") or "",
+                           decorative=bool(body.get("decorative")), skip=bool(body.get("skip")),
+                           heading=body.get("heading"))
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+@route("POST", PREFIX + "/ask/polish", AREA)
+def ask_polish(req):
+    body = req.body or {}
+    try:
+        return core.polish(req.app, body.get("said") or "", context=body.get("context") or "",
+                           what=body.get("what") or "image")
+    except ValueError as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+@route("POST", PREFIX + "/ask/finish", AREA)
+def ask_finish(req):
+    cid = req.params["cid"]
+
+    def job(log):
+        return core.finish_answers(req.app, cid, log)
+    return req.job("visit.ask.finish", job)
+
+
+@route("POST", PREFIX + "/session", AREA)
+def session(req):
+    cid = req.params["cid"]
+    body = req.body or {}
+    if body.get("action") == "end":
+        return core.end_session(req.app, cid)
+    return core.start_session(req.app, cid, instructor=body.get("instructor") or "")
+
+
+@route("GET", PREFIX + "/summary", AREA)
+def summary(req):
+    return core.summary(req.app, req.params["cid"], since=req.q("since") or None)

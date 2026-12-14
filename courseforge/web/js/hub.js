@@ -156,6 +156,8 @@
       <span class="hint">several at once</span></div>
     <div class="acrossCol">
     <section class="acrossStack" aria-labelledby="acrossH">
+      ${item('#/prep', 'visit', 'Get courses ready for a visit',
+        'Look at tomorrow\'s courses today: pages, files and the syllabus. Reads Canvas; changes nothing.', batchOn)}
       ${item('#/batch', 'a11y', 'Batch Course Restyle',
         'Restyle and verify pages across several courses at once. Dry run first.', batchOn)}
       ${item('#/files', 'a11y', 'ADA file compliance',

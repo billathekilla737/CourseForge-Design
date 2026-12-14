@@ -1,0 +1,86 @@
+/* The visit: report card, questions for the instructor, summary, prep.
+   An instructor is often looking at these screens, over a shoulder or on a
+   shared screen, so the type is a step larger and there is one thing to read
+   at a time. Colours come from the tokens in style.css. */
+
+.vsSession{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;
+  padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+.vsWho{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+.vsWho input{width:22em;max-width:60vw;padding:6px 9px;border:1px solid var(--muted);
+  border-radius:var(--radius);background:var(--panel);color:var(--ink);font-weight:400}
+.vsWho input:focus-visible{outline:2px solid var(--zone);outline-offset:1px}
+
+.vsCard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:0 0 12px}
+.vsCard>h2{margin:0 0 14px;font:700 22px/1.25 var(--serif)}
+.vsScore{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:0 0 16px;
+  padding:14px 16px;background:var(--bg);border-radius:var(--radius)}
+.vsNum{text-align:center;min-width:86px}
+.vsNum b{display:block;font:700 44px/1 var(--mono);color:var(--muted)}
+.vsNum.now b{color:var(--ink)}
+.vsNumLbl{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:4px}
+.vsArrow{font-size:26px;color:var(--muted)}
+.vsScoreNote{flex:1 1 320px;font-size:14px}
+.vsScoreNote p{margin:0 0 4px}
+.vsScoreNote details{font-size:12.5px;margin-top:4px}
+.vsScoreNote summary{cursor:pointer;color:var(--edit)}
+.vsFirst{margin:0 0 16px}
+.vsFirst h3,.vsSec h3{margin:0 0 6px;font-size:15px}
+.vsFirst ol{margin:0;padding-left:22px;font-size:14.5px;line-height:1.7}
+.vsGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.vsSec{border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;background:var(--panel)}
+.vsSec p{margin:0 0 6px;font-size:13.5px}
+.vsSec h3 a{color:inherit}
+.vsFind{list-style:none;margin:6px 0 0;padding:0;font-size:13.5px;line-height:1.5}
+.vsFind li{margin:0 0 5px}
+.vsGood{color:var(--ink);font-weight:600}
+
+/* --- questions --- */
+.vsAskSum{margin:0 0 8px;font-size:13px;color:var(--muted)}
+.vsAsk{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start;margin-top:10px}
+@media (max-width:1000px){.vsAsk{grid-template-columns:1fr}}
+.vsAskPane{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.vsAskHead{margin:0 0 6px;font-size:12.5px;font-weight:600}
+.vsAskQ{margin:0 0 12px;font:700 21px/1.3 var(--serif)}
+.vsAskPic{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);
+  padding:12px;text-align:center;margin:0 0 10px}
+.vsAskPic img{max-width:100%;max-height:46vh;object-fit:contain;background:#fff}
+.vsNear{margin:0 0 10px;font-size:13.5px}
+.vsQuote{margin:0 0 12px;padding:10px 14px;border-left:4px solid var(--zone);background:var(--bg);
+  font-size:15px;border-radius:0 var(--radius) var(--radius) 0}
+.vsAskLbl{display:block;font-weight:600;font-size:13px;margin:0 0 4px}
+.vsAskPane textarea,.vsAskPane input[type=text]{width:100%;font-size:15px;padding:10px 12px;
+  border:1px solid var(--muted);border-radius:var(--radius);background:var(--panel);color:var(--ink)}
+.vsAskPane textarea:focus-visible,.vsAskPane input[type=text]:focus-visible{outline:2px solid var(--zone);outline-offset:1px}
+.vsAskActs{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.vsAskList{list-style:none;margin:0;padding:0;max-height:70vh;overflow:auto;
+  border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.vsAskItem{display:block;width:100%;text-align:left;padding:8px 12px;border:0;border-bottom:1px solid var(--line);
+  background:transparent;cursor:pointer;font-size:12.5px;color:var(--ink)}
+.vsAskItem:hover{background:var(--bg)}
+.vsAskItem[aria-current="true"]{background:var(--zone-soft);box-shadow:inset 3px 0 0 var(--zone)}
+.vsAskItem:focus-visible{outline:2px solid var(--zone);outline-offset:-2px}
+.vsAskKind{display:block;font-weight:600}
+
+/* --- summary --- */
+.vsSumBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.vsSumBar select{padding:5px 8px;border:1px solid var(--muted);border-radius:var(--radius);
+  background:var(--panel);color:var(--ink)}
+.vsPaper{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+  padding:28px 34px;max-width:820px;font-size:14.5px;line-height:1.6}
+.vsPaper h2{margin:0 0 4px;font:700 24px/1.25 var(--serif)}
+.vsPaper h3{margin:20px 0 6px;font-size:15.5px;border-bottom:2px solid var(--gold);padding-bottom:3px}
+.vsPaperMeta{margin:0 0 12px}
+.vsPaperScore{margin:0;padding:10px 14px;background:var(--bg);border-radius:var(--radius)}
+.vsPaper ul{margin:0;padding-left:20px}
+.vsPaper li{margin:0 0 4px}
+.vsCopyBox{width:100%;max-width:820px;margin-top:12px;font:13px/1.5 var(--mono)}
+
+.vsPrepWhat{max-width:80ch;font-size:13.5px}
+
+/* On paper: the page itself, not the tool around it. */
+@media print{
+  #areaBar,.areaHead,#areaTabs,.vsNoPrint,#jobDock,.staleBar{display:none!important}
+  #viewArea,#viewArea .wrap{overflow:visible!important;height:auto!important;max-width:none;padding:0}
+  .vsPaper,.vsCard{border:0;padding:0;max-width:none}
+  .vsSec{break-inside:avoid}
+}

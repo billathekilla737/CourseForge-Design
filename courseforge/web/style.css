@@ -1348,6 +1348,8 @@ body[data-area="courseops"]{--zone:var(--tools);--zone-soft:var(--tools-soft)}
 body[data-area="ai"],
 body[data-area="assistant"]{--zone:var(--ai);--zone-soft:var(--ai-soft)}
 body[data-area="record"]{--zone:var(--record);--zone-soft:var(--record-soft)}
+/* The visit wears the college's own pair: navy on light, gold on dark. */
+body[data-area="visit"]{--zone:var(--accent);--zone-soft:var(--accent-soft)}
 body[data-area="grade"]{--zone:var(--accent);--zone-soft:var(--accent-soft)}
 
 /* Gold is a rule, never a fill and never text on a light surface. */
@@ -1768,6 +1770,7 @@ a.pickRow,a.pickRow:visited{color:var(--ink);text-decoration:none}
   background:var(--zone)}
 .acrossItem .ic.a11y{background:var(--a11y)}
 .acrossItem .ic.grade{background:var(--accent)}
+.acrossItem .ic.visit{background:var(--accent)}
 .acrossItem .t{display:block;font-size:13px;font-weight:600;line-height:1.3}
 /* The sentence under each name says what the tool does, and it is the reason
    this column exists: a name alone ("Reports", "Students") sends people to

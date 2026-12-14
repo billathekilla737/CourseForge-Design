@@ -392,6 +392,7 @@ function missingOpener(label) {
 const TITLES = {
   reports: 'Reports · CourseForge Design', batch: 'Batch Course Restyle · CourseForge Design',
   files: 'ADA file compliance · CourseForge Design',
+  prep: 'Get courses ready · CourseForge Design',
 };
 function route() {
   const r = parseRoute();
@@ -404,6 +405,8 @@ function route() {
   let opened;
   if (parts[0] === 'batch') {
     opened = typeof openBatch === 'function' ? openBatch() : missingOpener('Batch Course Restyle');
+  } else if (parts[0] === 'prep') {
+    opened = typeof openPrep === 'function' ? openPrep() : missingOpener('Get courses ready');
   } else if (parts[0] === 'reports') {
     opened = typeof openReports === 'function' ? openReports(parts[1]) : missingOpener('Reports');
   } else if (parts[0] === 'files') {
@@ -569,6 +572,8 @@ async function courseCrumbs(courseId, tail, href) {
    script is not loaded is shown but says so, rather than vanishing and
    leaving the person to wonder whether the feature exists. */
 const AREA_TABS = [
+  // First, because it is where a visit with an instructor starts and ends.
+  { id: 'visit', label: 'Visit', zone: 'visit', alias: [] },
   { id: 'a11y', label: 'Accessibility', zone: 'a11y', alias: [] },
   { id: 'build', label: 'Build', zone: 'build', alias: ['content'] },
   { id: 'tools', label: 'Tools', zone: 'tools', alias: ['courseops'] },
