@@ -111,8 +111,10 @@ class ContentOps:
 
     # --------------------------------------------------- assignments (content)
     def assignments_content(self, course_id) -> list[dict]:
+        # No include[]=assignment_visibility: that asks Canvas for the ids of
+        # the students who can see each assignment, and canvas_policy refuses it.
         return list(self.paged(f"/courses/{course_id}/assignments",
-                               **{"include": ["assignment_visibility"], "order_by": "position"}))
+                               **{"order_by": "position"}))
 
     def create_assignment(self, course_id, **fields) -> dict:
         clean = {k: v for k, v in fields.items() if k in ASSIGNMENT_CONTENT_FIELDS}

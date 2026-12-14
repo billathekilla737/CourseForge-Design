@@ -252,6 +252,35 @@ def _apply_overrides(f: dict, overrides: dict | None) -> dict:
         b = o["breaks"]
         out["breaks"] = cal.parse_breaks_text(b) if isinstance(b, str) else [str(x) for x in b]
         out["sources"] = {**out["sources"], "breaks": "typed in"}
+    # A start date typed in (a sandbox or a new shell has none in Canvas) names
+    # a term, and the academic calendar knows that term's finals week and days
+    # off. Without this lookup a typed start left the days off empty with no
+    # warning, and the table ran straight through Labor Day and Thanksgiving.
+    if o.get("start") and out["start"] != f.get("start"):
+        term = cal.term_name(out["start"])
+        try:
+            found = cal.lookup(out["start"])
+        except (OSError, ValueError):
+            found = None
+        # The page sends every box back, filled or not. A finals date or days
+        # off that only repeat what the old start date gave are not typed in:
+        # they belong to the old term and must not follow the course into a new one.
+        kept = {k: bool(o.get(k)) and out.get(k) != f.get(k) for k in ("finals_end", "breaks")}
+        if not o.get("term") or str(o["term"]) == str(f.get("term") or ""):
+            out["term"] = term
+            o = {**o, "term": None}
+        if found:
+            if not kept["finals_end"]:
+                out["finals_end"] = found["finals_end"]
+                out["sources"] = {**out["sources"], "finals_end": f"{term} in the academic calendar"}
+            if not kept["breaks"]:
+                out["breaks"] = found["breaks"]
+                out["sources"] = {**out["sources"], "breaks": f"{term} in the academic calendar"}
+        else:
+            for key in ("finals_end", "breaks"):
+                if not kept[key]:
+                    out[key] = None if key == "finals_end" else []
+                    out["sources"] = {**out["sources"], key: f"{term} is not in the academic calendar"}
     if o.get("term"):
         out["term"] = str(o["term"])
     if o.get("weekday"):

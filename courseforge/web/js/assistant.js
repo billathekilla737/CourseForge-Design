@@ -535,9 +535,8 @@
       <p class="what"><b>What:</b> ${esc(want.what || want.summary || 'it did not say')}</p>
       ${want.description ? `<p class="says">Claude describes it as: ${esc(want.description)}</p>` : ''}
       ${want.why ? `<p class="why">Why it asks: ${esc(want.why)}</p>` : ''}
-      ${want.leaks_names ? `<p class="why warn">Real names: the swap covers what you type
-        and what comes back, not what Claude reads. Anything in this file goes to
-        Anthropic exactly as it is written.</p>` : ''}
+      ${want.leaks_names ? `<p class="why warn">Anything in this file goes to Anthropic
+        exactly as it is written. Do not allow it for a file with student names in it.</p>` : ''}
       <pre class="cmd">${esc(want.command || '')}</pre>
       <div class="row">
         <button class="btn" type="button" data-deny="1">Deny</button>

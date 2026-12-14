@@ -671,10 +671,10 @@ class Session:
 # --------------------------------------------------------------- quick jobs
 
 QUICK_JOBS = [
-    {"label": "How is the class doing",
-     "prompt": "Give me a read on this class from what CourseForge has graded so far: "
-               "who is behind, who is flagged for a person, and anything that looks "
-               "like a pattern rather than one bad week. Use the tags."},
+    {"label": "Where does this course stand",
+     "prompt": "Tell me where this course stands for accessibility: what has been "
+               "checked so far, what still has problems (pages, PowerPoint, Word and "
+               "PDF files), and what you would fix first. Read only; change nothing."},
     {"label": "ADA compliance",
      "prompt": "Make this course ADA and Ally compliant: fix the pages, assignments, "
                "discussions, quiz descriptions and the syllabus. Do a dry run first and "

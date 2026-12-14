@@ -147,8 +147,9 @@ def cli_path() -> str:
     found = shutil.which("claude")
     if not found:
         raise ClaudeError(
-            "`claude` was not found on PATH. Install Claude Code "
-            "(https://claude.com/claude-code), then re-open your terminal."
+            "Claude Code is not installed on this computer (or is not on PATH). "
+            "Install it from https://claude.com/claude-code, sign in, then close "
+            "CourseForge Design and open it again."
         )
     return found
 

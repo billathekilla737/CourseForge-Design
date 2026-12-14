@@ -183,8 +183,11 @@
     host.innerHTML = ''
       + '<section class="toolsSection"><h3>What the term looks like</h3>'
       + (missing.length
-        ? note('Canvas could not answer ' + missing.join(', ')
-          + '. Type it in below and the table is computed from it. Nothing is sent while you do.')
+        ? note('Still needed: ' + missing.map(k => (FACTS.find(f => f.id === k) || {}).label || k)
+          .join(', ').toLowerCase() + '. Canvas and the academic calendar could not supply '
+          + (missing.length === 1 ? 'it' : 'them') + ', so type '
+          + (missing.length === 1 ? 'it' : 'them') + ' in below and click Compute the week table. '
+          + 'Nothing is sent while you do.')
         : '')
       + '<div class="toolsFacts">' + FACTS.map(f => factField(f, facts)).join('')
       + '<label class="toolsField"><span class="toolsLbl">Due weekday</span>'
@@ -202,8 +205,10 @@
       + (rows.length
         ? table('One row per module, with the date each week\'s work is due',
           ['Week', 'Assignments and quizzes', 'Due now', 'Proposed due', 'Note'], tableRows)
-        : '<div class="toolsNone">No Week N modules were found, so there is nothing to date. '
-          + 'Modules named "Week 1", "Week 2" and so on are what this reads.</div>')
+        : '<div class="toolsNone">' + (missing.length
+          ? 'The table appears once the highlighted boxes above are filled in.'
+          : 'No Week N modules were found, so there is nothing to date. '
+            + 'Modules named "Week 1", "Week 2" and so on are what this reads.') + '</div>')
       + '<div class="toolsVerbs">'
       + '<button class="btn danger" id="dtApply"' + (plan.writes ? '' : ' disabled title="Every item already has its proposed date"')
       + '>Apply ' + (plan.writes || 0) + ' due date' + (plan.writes === 1 ? '' : 's') + '</button>'
@@ -356,7 +361,7 @@
           + accountField('imAccount', plan)
         : '')
       + '</section>'
-      + planPane(plan)
+      + planPane(plan, true)
       + '<div class="toolsVerbs">'
       + '<button class="btn primary" id="imDry">Dry run</button>'
       + '<button class="btn danger" id="imGo"' + (plan && !plan.refusal ? '' : ' disabled title="Do the dry run first"')
@@ -372,12 +377,17 @@
       + '</section>';
 
     host.querySelectorAll('[data-mode]').forEach(el => {
-      el.onclick = () => { S.tools.importMode = el.dataset.mode; S.tools.importPlan = null; renderImport(cid, host, state); };
+      el.onclick = () => { keepTyped(); S.tools.importMode = el.dataset.mode; S.tools.importPlan = null; S.tools.importForce = false; renderImport(cid, host, state); };
     });
     host.querySelectorAll('[data-dest]').forEach(el => {
-      el.onclick = () => { S.tools.importDest = el.dataset.dest; S.tools.importPlan = null; renderImport(cid, host, state); };
+      el.onclick = () => { keepTyped(); S.tools.importDest = el.dataset.dest; S.tools.importPlan = null; S.tools.importForce = false; renderImport(cid, host, state); };
     });
     $('#imDry').onclick = () => runImport(cid, host, state, false);
+    const force = $('#imForce');
+    if (force) force.onchange = () => {
+      S.tools.importForce = force.checked;
+      runImport(cid, host, state, false);      // count again with the new answer
+    };
     const go = $('#imGo');
     if (go) go.onclick = () => runImport(cid, host, state, true);
   }
@@ -402,10 +412,22 @@
       .map(([k, v]) => v + ' ' + k).join(', ') || 'nothing';
   }
 
+  /* Switching the source or the destination redraws the form; what was typed
+     in it used to vanish, because it was only remembered on a dry run. */
+  function keepTyped() {
+    const grab = (id, key) => { const el = $('#' + id); if (el) S.tools[key] = el.value.trim(); };
+    grab('imSource', 'importSource'); grab('imPath', 'importPath');
+    grab('imName', 'importName'); grab('imAccount', 'importAccount');
+  }
+
   function importBody(cid, apply, token) {
     const mode = S.tools.importMode || 'course';
     const dest = S.tools.importDest || 'this';
-    const body = { force: on('imForce'), apply: !!apply, confirm: token };
+    // "Add anyway" is remembered here. It used to be read off the checkbox,
+    // which is only drawn while the plan is refused: the second dry run
+    // cleared the refusal, the box went with it, and Import was then sent
+    // without it and refused again, for ever.
+    const body = { force: !!S.tools.importForce, apply: !!apply, confirm: token };
     if (mode === 'course') body.source_course = S.tools.importSource = val('imSource');
     else body.imscc_path = S.tools.importPath = val('imPath');
     if (dest === 'new') {
@@ -428,12 +450,13 @@
         const r = (res && res.result) || {};
         setStatus('imported into ' + (r.dest_name || 'the course'), 'ok');
         S.tools.importPlan = null;
+        S.tools.importForce = false;
         reopen(cid);
       },
       { title: 'Copy this content into the course?', verb: 'Yes, import it' });
   }
 
-  function planPane(plan) {
+  function planPane(plan, canForce) {
     if (!plan) {
       return '<section class="toolsSection"><div class="toolsNone">No dry run yet. The dry run '
         + 'counts what the source holds and what the destination already has, and sends '
@@ -449,10 +472,15 @@
       + '<div class="toolsHint">' + esc(d.new ? 'created unpublished' : (d.summary || '')) + '</div></div></div>'
       + (rows.length ? '<div class="applyList">' + rows.join('') + '</div>' : '')
       + (plan.refusal
-        ? '<div class="callout toolsWarn"><b>' + esc(plan.refusal) + '</b>'
-          + '<label class="toolsTick"><input type="checkbox" id="imForce"' + (plan.force ? ' checked' : '')
-          + '> Add anyway</label></div>'
+        ? '<div class="callout toolsWarn"><b>' + esc(plan.refusal) + '</b></div>'
         : '<div class="toolsSentence">' + esc(plan.sentence || '') + '</div>')
+      // Offered whenever the destination already holds content, refused or
+      // not, so the tick stays on screen and can be taken back.
+      + (canForce && d.populated
+        ? '<label class="toolsTick"><input type="checkbox" id="imForce"'
+          + (S.tools.importForce ? ' checked' : '') + '> Add anyway: import on top of what is '
+          + 'already there</label>'
+        : '')
       + '</section>';
   }
 
@@ -654,7 +682,12 @@
       res => { setStatus(firstLine(res.conclusion), res.resolved ? 'ok' : 'err'); refreshSlo(cid, host); });
     const fetchBtn = $('#sloFetch');
     if (fetchBtn) fetchBtn.onclick = () => runJob('Reading the framework and the course',
-      () => api(base(cid) + '/slo/fetch', { body: { slug: pickedSlug(host), use_prior: on('sloPrior') } }),
+      // The code typed in step 1 goes too. Without it the server went back to
+      // Canvas's own course code, which is the one that failed to match.
+      () => api(base(cid) + '/slo/fetch', { body: {
+        slug: pickedSlug(host) || ((st.resolve && st.resolve.resolved) || {}).slug || '',
+        course_code: val('sloCode') || ((st.resolve && st.resolve.query) || {}).course_code || '',
+        use_prior: on('sloPrior') } }),
       res => { setStatus((res.outcomes || 0) + ' outcomes read; nothing pushed', 'ok'); refreshSlo(cid, host); });
     const alignBtn = $('#sloAlign');
     if (alignBtn) alignBtn.onclick = () => runJob('Judging the alignment with Claude',

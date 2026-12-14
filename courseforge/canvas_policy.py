@@ -70,7 +70,7 @@ _ALLOW_ROOT = re.compile(
 _QUERY_DENY = re.compile(
     r"^(students?|users|user_ids?|enrollments?|assessments|submissions?|"
     r"graded_submissions_exist|observed_users|current_grading_period_scores|"
-    r"total_scores|peer_reviews|assignee_ids?)$", re.I)
+    r"total_scores|peer_reviews|assignee_ids?|assignment_visibility)$", re.I)
 
 
 class PolicyDenied(PermissionError):

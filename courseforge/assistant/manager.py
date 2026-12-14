@@ -50,7 +50,7 @@ MODE_HINTS = {
 MODE_NOTICES = {
     "plan": "Plan mode. It can read and think; anything that would change Canvas or this PC is refused until you switch to Ask or Auto.",
     "ask": "Ask mode. Content drafts it just wrote are read without asking. Live Canvas writes still stop for Allow.",
-    "auto": "Auto mode. Local file reads run without asking. Live Canvas writes, grading files, and unknown commands still stop for Allow.",
+    "auto": "Auto mode. Local file reads run without asking. Live Canvas writes, anything outside its folder, and unknown commands still stop for Allow.",
 }
 
 
@@ -289,7 +289,7 @@ class Manager:
         "egress": "Claude wants to contact a website other than Canvas",
         "run": "Claude wants to run a command CourseForge cannot vouch for",
         "read": "Claude wants to read a file outside the workspace folder",
-        "student-data": "Claude wants to touch grading data",
+        "student-data": "Claude wants to touch student records",
         "unknown": "Claude wants to use a tool CourseForge does not know",
     }
 

@@ -24,7 +24,7 @@ from courseforge.content import (check_quiz, check_style, diff_content, generate
                                  manifest as mf, place, push_pages, push_project,
                                  rubrics, state as statemod, verify_slots)
 from courseforge.content.paths import BuildDir  # noqa: E402
-from courseforge.style import HUMANIZE_RULES  # noqa: E402
+from courseforge.style import PAGE_RULES  # noqa: E402
 
 GOOD_HTML = (
     '<div style="max-width: 980px; margin: 0 auto; font-family: Inter, Arial, sans-serif; '
@@ -681,7 +681,10 @@ class GenerateTests(unittest.TestCase):
         system = generate.system_prompt(brand, "hybrid")
         for hexv in ("#061E3F", "#E9A821", "#236192", "#C11F31", "#2c3a4d", "#1565C0"):
             self.assertIn(hexv, system, hexv)
-        self.assertIn(HUMANIZE_RULES, system)
+        self.assertIn(PAGE_RULES, system)
+        # The grader-comment rules are for a comment on one student's work.
+        self.assertNotIn("tired, fair instructor", system)
+        self.assertNotIn("student's actual words", system)
         self.assertIn("No em dashes or en dashes", system)
         self.assertIn("exactly one JSON object", system)
         self.assertIn("Exactly ONE <h2>", system)

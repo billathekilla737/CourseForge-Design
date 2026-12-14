@@ -619,6 +619,8 @@
       S.a11y.batchPicked = hidden.map(c => String(c.id));
       const n = $('#batchPicked');
       if (n) n.textContent = String(S.a11y.batchPicked.length);
+      // The cards kept their "picked" highlight after Clear unticked them.
+      body.querySelectorAll('.a11yCourse').forEach(lb => lb.classList.remove('on'));
     };
     const result = $('#batchResult');
     if (last && last.rows && last.rows.length) renderBatchSummary(result, last, true);

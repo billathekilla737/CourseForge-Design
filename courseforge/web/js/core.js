@@ -267,7 +267,6 @@ async function boot() {
   const skip = $('#skipLink');
   if (skip) skip.onclick = skipToContent;
   route();
-  api('/claude-check').then(info => { S.health.claude = info; renderBanners(); }).catch(() => {});
   document.dispatchEvent(new CustomEvent('studio:booted'));
 }
 
@@ -294,6 +293,20 @@ function banner(kind, html) {
   div.innerHTML = html;
   $('#banners').appendChild(div);
 }
+let CLAUDE_CHECKING = false;
+function recheckClaude(asked) {
+  if (CLAUDE_CHECKING) return;
+  CLAUDE_CHECKING = true;
+  if (asked) setStatus('checking Claude…');
+  api('/claude-check').then(info => {
+    S.health.claude = info;
+    if (asked) setStatus(info.logged_in ? 'Claude is signed in' : 'Claude is still not ready', info.logged_in ? 'ok' : 'err');
+  }).catch(err => {
+    // Leave an answer behind, or the banner would ask again for ever.
+    S.health.claude = { logged_in: false, cli: 'unknown', detail: 'the check itself failed: ' + firstLine(err.message) };
+  }).finally(() => { CLAUDE_CHECKING = false; renderBanners(); });
+}
+
 function renderBanners() {
   $('#banners').innerHTML = '';
   const h = S.health;
@@ -338,11 +351,24 @@ function renderBanners() {
   }
   const c = h.claude || {};
   if (c.logged_in === false) {
-    banner('err', '<b>Claude CLI is not logged in</b>, so Build, the Assistant and the fixers that write with Claude are off. ' +
-      'Open a plain terminal, run <code>claude</code>, then <code>/login</code>, and restart this tool from that terminal.' +
-      (c.detail ? ' <span style="opacity:.75">(' + esc(c.detail).slice(0, 160) + ')</span>' : ''));
+    // Not installed and not signed in are different errands; "run claude" is
+    // no help to someone who does not have it.
+    const off = ', so Build, the Assistant and the fixers that write with Claude are off. ';
+    const fix = c.cli
+      ? '<b>Claude is not signed in</b>' + off + 'Open a terminal (press Start, type <code>cmd</code>, '
+        + 'press Enter), type <code>claude</code>, then <code>/login</code> and follow it. '
+      : '<b>Claude Code is not installed on this computer</b>' + off
+        + 'Install it from <a href="https://claude.com/claude-code" target="_blank" rel="noopener">'
+        + 'claude.com/claude-code</a> and sign in. ';
+    banner('err', fix + '<button class="btn sm" type="button" id="bnClaudeAgain">Check again</button>' +
+      (c.cli && c.detail ? ' <span style="opacity:.75">(' + esc(c.detail).slice(0, 160) + ')</span>' : ''));
+    const again = $('#bnClaudeAgain');
+    if (again) again.onclick = () => recheckClaude(true);
   } else if (c.logged_in == null) {
-    banner('warn', 'Checking the Claude CLI login…');
+    banner('warn', 'Checking that Claude is signed in…');
+    // Nothing else may be asking (after a token is saved, the first check is
+    // thrown away), and a banner that says "checking" has to be checking.
+    recheckClaude(false);
   }
 }
 
@@ -399,7 +425,7 @@ window.addEventListener('hashchange', route);
 /* Which of the three views is on screen. Everything the last view left
    running stops here, the zone colour follows the route, and the area bar
    shows wherever a course is open. */
-const VIEWS = { picker: '#viewPicker', hub: '#viewHub', area: '#viewArea' };
+const VIEWS = { picker: '#viewPicker', hub: '#viewHub', area: '#viewArea', reports: '#viewReports' };
 function showView(which) {
   for (const [name, sel] of Object.entries(VIEWS)) {
     const el = $(sel);
@@ -1191,8 +1217,8 @@ function paintJobModal(J) {
       msg.innerHTML = '<span style="color:var(--danger)"><b>Failed.</b> '
         + esc(J.error || '') + '</span>';
       if (J.needsLogin) {
-        msg.innerHTML += '<br>Run <code>claude</code> then <code>/login</code> in a plain terminal, ' +
-          'and restart this tool from there.';
+        msg.innerHTML += '<br>Claude is not signed in. Open a terminal, type <code>claude</code>, '
+          + 'then <code>/login</code>, and try this again.';
       }
     } else if (J.state === 'stopped') {
       msg.innerHTML = '<b>Stopped.</b> ' + esc(String(J.msg || '').replace(/^Stopped\.\s*/, ''));

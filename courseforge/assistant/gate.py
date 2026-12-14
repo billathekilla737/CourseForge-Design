@@ -671,7 +671,7 @@ def _segment_problem(seg, cwd):
             return (u, "egress")
         for addr in _URL.findall(s):
             if _is_student_data_target(addr):
-                return ("grading data", "student-data")
+                return ("student records", "student-data")
         # only what the request SAVES is a path; -Uri values are addresses
         for i, a in enumerate(args):
             if a.lower() in ("-o", "--output", "-outfile", "-outfile:") and i + 1 < len(args):
@@ -703,10 +703,10 @@ def _segment_problem(seg, cwd):
             return (u, "egress")
         for addr in _URL.findall(s):
             if _is_student_data_target(addr):
-                return ("grading data", "student-data")
+                return ("student records", "student-data")
         for tok in _path_like(args):
             if _is_student_data_target(tok):
-                return ("%s: grading data" % head, "student-data")
+                return ("%s: student records" % head, "student-data")
             prob = _read_path_problem(tok, cwd)
             if prob:
                 return ("%s: %s" % (head, prob), "read")
@@ -745,13 +745,13 @@ def classify(tool_name, tool_input, cwd):
             if path:
                 if _is_student_data_target(path):
                     return _verdict("ask", "student-data", summary,
-                                    "grading data; grades are CourseForge's own screens and "
-                                    "never go through the Assistant", what)
+                                    "student records (grades, submissions or a roster); "
+                                    "CourseForge Design works on course content only", what)
                 prob = _read_path_problem(path, cwd)
                 if prob:
                     return _verdict("ask", "read", summary,
-                                    "reading %s; the folders next to the workspace hold "
-                                    "grading" % prob, what)
+                                    "reading %s; the Assistant works inside its own "
+                                    "folder unless you allow more" % prob, what)
         return _verdict("allow", "read", summary, "read-only tool", what)
 
     if tool_name in WEB_TOOLS:
@@ -760,8 +760,8 @@ def classify(tool_name, tool_input, cwd):
         if url.lower().startswith("https://") and host and host == _canvas_host():
             if _is_student_data_target(url):
                 return _verdict("ask", "student-data", summary,
-                                "grading data; grades are CourseForge's own screens and "
-                                "never go through the Assistant", what)
+                                "student records (grades, submissions or a roster); "
+                                "CourseForge Design works on course content only", what)
             return _verdict("allow", "read", summary, "a page on the connected Canvas site", what)
         return _verdict("ask", "egress", summary,
                         "a web request to %s, outside the connected Canvas site; "
@@ -771,9 +771,9 @@ def classify(tool_name, tool_input, cwd):
     if tool_name in FILE_TOOLS:
         path = str(ti.get("file_path") or ti.get("notebook_path") or "")
         if path and _is_student_data_target(path):
-            return _verdict("ask", "student-data", "Change grading data: %s" % path,
-                            "grading data; grades are CourseForge's own screens and never "
-                            "go through the Assistant", what)
+            return _verdict("ask", "student-data", "Change student records: %s" % path,
+                            "student records (grades, submissions or a roster); CourseForge "
+                            "Design works on course content only", what)
         prob = _local_path_problem(path, cwd) if path else "a file with no path"
         if prob is None:
             return _verdict("allow", "local", summary, "file inside the workspace folder", what)
@@ -791,8 +791,8 @@ def classify(tool_name, tool_input, cwd):
         scanned = _strip_prose_args(cmd)
         if _TOKEN.search(scanned):
             return _verdict("ask", "system", summary,
-                            "touches the Canvas token; Canvas is already connected in the "
-                            "Studio and the token never moves", what)
+                            "touches the Canvas token; Canvas is already connected in "
+                            "CourseForge Design and the token never moves", what)
         if _http_write(scanned):
             return _verdict("ask", "canvas-write", summary,
                             "a direct web request that changes data", what)

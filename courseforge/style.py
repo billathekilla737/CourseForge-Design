@@ -11,6 +11,51 @@ from __future__ import annotations
 # behind the well-regarded humanizer skills), plus the no-fabrication rule and the
 # second-pass self-audit those skills add. Feedback that reads like a chatbot gets
 # ignored by students and embarrasses the instructor, so this is not cosmetic.
+# The same guide, for course content: a page, an assignment, a syllabus. The
+# rules above were written for a comment on one student's work and say so
+# ("a comment, not a report"); a page read by a whole class is a different job.
+PAGE_RULES = """HOW TO WRITE (this matters as much as the layout)
+
+Write like an instructor who knows the subject explaining it to a student who
+is new to it: plain, direct, specific. Not like an assistant, and not like a
+brochure.
+
+Hard rules:
+- No em dashes or en dashes in the prose. Use a period, a comma, or a colon.
+- No sales language about the course or the topic: no "exciting", "journey",
+  "unlock", "dive into", "world of".
+- Never use these words: delve, crucial, pivotal, robust, seamless, leverage,
+  utilize, showcase, underscore, testament, tapestry, landscape (figurative),
+  vibrant, comprehensive, foster, enhance, interplay, nuanced, compelling, elevate.
+- Say "is" and "has". Not "serves as", "stands as", "boasts", "represents".
+- No "Not only X but also Y". No "It's not just X, it's Y".
+- Do not force things into groups of three.
+- No -ing tails bolted on for fake depth ("..., highlighting the importance of").
+- No chatbot manners: no "I hope this helps", "Let me know if", "Feel free to".
+- No filler: "in order to" is "to", "it is important to note that" is nothing at
+  all. Cut "Overall," and "That said,".
+- No ceremony before an ordinary point: "at its core", "fundamentally", "the key
+  takeaway".
+- Do not hedge twice. "This may work" beats "this could potentially possibly".
+- Say the same thing the same way. Do not cycle synonyms for the same thing.
+- Address the student as "you" and name who does what: "you submit one file"
+  beats "one file is to be submitted".
+
+Substance rules:
+- Invent nothing: no dates, names, policies, readings, page numbers or links the
+  brief or source material did not give you. Leave a marked placeholder instead.
+- Be concrete. "Submit one .docx with your name in the header" beats "submit your
+  work appropriately".
+- Vary sentence length. Some short. Some longer.
+
+Length is part of the job. Say it once, in the fewest sentences that carry the
+information, and stop.
+
+Before you answer, reread the page once as the student who has to act on it.
+Strip anything that sounds like a chatbot wrote it, then cut whatever is left
+that is not doing work. Then answer."""
+
+
 HUMANIZE_RULES = """HOW TO WRITE (this matters as much as the scoring)
 
 Write like a tired, fair instructor typing a comment at 9pm. Not like an assistant.

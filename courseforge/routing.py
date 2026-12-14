@@ -147,6 +147,32 @@ def dispatch(app, handler, method: str, url, query: dict, body: dict) -> bool:
     return True
 
 
+# Errors that mean the program itself tripped, not that Canvas, Claude or a
+# file said no. Their messages are written for a programmer, so they are framed.
+_BUG_TYPES = (KeyError, AttributeError, TypeError, IndexError, NameError,
+              AssertionError, ImportError, UnboundLocalError)
+
+
+def error_text(exc: BaseException) -> str:
+    """What a failure says on the page.
+
+    Every area raises errors whose message is a sentence for the person
+    ("Canvas reported the export failed", "Verify fails, so nothing was
+    pushed"). The page used to get only the class name, "RuntimeError", and
+    the sentence went to a console nobody has open.
+    """
+    name = type(exc).__name__
+    msg = str(exc).strip()
+    if isinstance(exc, KeyError) and msg:
+        msg = "missing " + msg
+    if not msg:
+        return f"Something went wrong and gave no reason ({name}). Nothing further was done."
+    if isinstance(exc, _BUG_TYPES):
+        return (f"Something went wrong inside CourseForge Design ({name}: {msg[:200]}). "
+                "Nothing further was done. If it keeps happening, report this message.")
+    return msg[:900]
+
+
 def _error_payload(exc: Exception) -> dict:
     """Shape an unexpected exception the way the grader's chains do."""
     name = type(exc).__name__
@@ -172,4 +198,4 @@ def _error_payload(exc: Exception) -> dict:
     if isinstance(exc, (ValueError, KeyError, FileNotFoundError)):
         return {"error": f"{name}: {exc}", "_status": 400}
     traceback.print_exception(exc)
-    return {"error": name, "_status": 500}
+    return {"error": error_text(exc), "_status": 500}

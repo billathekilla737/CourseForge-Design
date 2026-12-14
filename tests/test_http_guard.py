@@ -146,11 +146,11 @@ class LiveApiGuard(unittest.TestCase):
         self.assertIn(self.key.encode(), raw)
         self.assertIn(server.STUDIO_COOKIE, headers.get("set-cookie", ""))
 
-    def test_job_error_has_no_trace(self):
+    def _run(self, exc):
         jobs = server.Jobs()
 
         def boom(_log):
-            raise RuntimeError("secret path C:\\\\hidden")
+            raise exc
 
         job_id = jobs.start("boom", boom)
         snap = None
@@ -161,9 +161,30 @@ class LiveApiGuard(unittest.TestCase):
             time.sleep(0.02)
         self.assertIsNotNone(snap)
         self.assertEqual(snap["state"], "error")
+        return snap
+
+    def test_job_error_has_no_trace(self):
+        """A failed job never carries a stack trace to the page."""
+        snap = self._run(RuntimeError("Canvas reported the export failed"))
         self.assertNotIn("trace", snap)
-        self.assertEqual(snap["error"], "RuntimeError")
-        self.assertNotIn("hidden", json.dumps(snap))
+        self.assertNotIn("Traceback", json.dumps(snap))
+        self.assertNotIn("File \"", json.dumps(snap))
+
+    def test_job_error_reads_as_the_sentence_that_was_raised(self):
+        """Every area raises failures as sentences for the person ("Canvas
+        reported the export failed"). The page used to be handed only the
+        class name, "RuntimeError", which tells a designer nothing."""
+        snap = self._run(RuntimeError("Canvas reported the export failed"))
+        self.assertEqual(snap["error"], "Canvas reported the export failed")
+
+    def test_a_bug_is_framed_as_one_and_kept_short(self):
+        """A programming error is not a sentence anybody wrote for a person:
+        it is named as the program's fault, and its text is cut short."""
+        snap = self._run(AttributeError("'list' object has no attribute 'get'" + " x" * 400))
+        self.assertIn("Something went wrong inside CourseForge Design", snap["error"])
+        self.assertIn("AttributeError", snap["error"])
+        self.assertLess(len(snap["error"]), 420)
+        self.assertEqual(self._run(RuntimeError())["error"].count("RuntimeError"), 1)
 
     def test_a_stale_confirmation_in_a_job_reads_as_its_sentence(self):
         """A Yes left open past the ten minutes is refused inside the job. The
@@ -188,11 +209,17 @@ class LiveApiGuard(unittest.TestCase):
 
 
 class RoutingFiveHundred(unittest.TestCase):
-    def test_unexpected_error_is_type_only(self):
-        out = _error_payload(RuntimeError("C:\\secret\\path"))
-        self.assertEqual(out["error"], "RuntimeError")
+    def test_unexpected_error_carries_its_sentence_and_no_trace(self):
+        out = _error_payload(RuntimeError("Canvas did not return the new quiz"))
+        self.assertEqual(out["error"], "Canvas did not return the new quiz")
+        self.assertEqual(out["_status"], 500)
         self.assertNotIn("trace", out)
-        self.assertNotIn("secret", json.dumps(out))
+        self.assertNotIn("Traceback", json.dumps(out))
+
+    def test_a_bug_is_framed_not_dumped(self):
+        out = _error_payload(TypeError("unsupported operand" + " y" * 400))
+        self.assertIn("Something went wrong inside CourseForge Design (TypeError", out["error"])
+        self.assertLess(len(out["error"]), 420)
 
 
 if __name__ == "__main__":

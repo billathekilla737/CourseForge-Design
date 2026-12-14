@@ -246,8 +246,7 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
         return out
 
     def assignments(self, course_id: int | str) -> list[dict]:
-        return list(self.paged(f"/courses/{course_id}/assignments",
-                               include=["assignment_visibility"], order_by="due_at"))
+        return list(self.paged(f"/courses/{course_id}/assignments", order_by="due_at"))
 
     def assignments_with_overrides(self, course_id: int | str) -> list[dict]:
         """Assignments plus their due-date overrides, in one read.

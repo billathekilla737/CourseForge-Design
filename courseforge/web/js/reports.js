@@ -16,8 +16,8 @@
   ];
 
   async function openReports(which) {
-    showView('inbox');                       // shares the plain full-width view
-    const host = $('#viewInbox');
+    showView('reports');
+    const host = $('#viewReports');
     mem().tab = TABS.some(t => t.id === which) ? which : mem().tab;
     crumbs([{ label: 'Courses', href: '#/' }, { label: 'Reports' }]);
     $('#headerActions').innerHTML = '';

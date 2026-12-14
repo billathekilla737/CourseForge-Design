@@ -285,7 +285,7 @@ class Jobs:
                 plain = type(exc).__name__ in PLAIN_ERRORS or isinstance(exc, PermissionError)
                 with self._lock:
                     self._jobs[job_id].update(state="error",
-                                              error=str(exc) if plain else type(exc).__name__,
+                                              error=str(exc) if plain else routing.error_text(exc),
                                               items={}, updated=time.time())
 
         threading.Thread(target=target, daemon=True).start()
@@ -706,16 +706,16 @@ def make_handler(app: App):
                 return True
             if not api_host_allowed(self.headers.get("Host") or "", self._listen_port()):
                 self._json({"error": "This request did not target the CourseForge "
-                                     "Studio server on this machine, so it was "
+                                     "Design server on this machine, so it was "
                                      "refused."}, 403)
                 return False
             is_permission = method == "POST" and parts[1:] == ["assistant", "permission"]
             if is_permission and self._hook_secret_ok(body):
                 return True
             if not self._studio_key_ok():
-                self._json({"error": "Studio was restarted, so this page is out "
-                                     "of date. Reload this browser page, then "
-                                     "try again."}, 403)
+                self._json({"error": "CourseForge Design was restarted, so this "
+                                     "page is out of date. Reload this browser "
+                                     "page, then try again."}, 403)
                 return False
             return True
 
@@ -956,8 +956,8 @@ def make_handler(app: App):
             if not (is_permission and self._hook_secret_ok(body)):
                 if not self._same_origin():
                     return self._json(
-                        {"error": "Studio was restarted, so this page is out of "
-                                  "date. Reload this browser page, then try again."},
+                        {"error": "CourseForge Design was restarted, so this page is "
+                                  "out of date. Reload this browser page, then try again."},
                         403)
 
             if routing.dispatch(app, self, "POST", url, {}, body):

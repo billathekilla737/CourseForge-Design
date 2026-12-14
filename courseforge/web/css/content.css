@@ -22,6 +22,7 @@
 .bdField textarea{resize:vertical}
 .bdHint{font-size:11px;font-weight:400;line-height:1.5;color:var(--muted)}
 .bdRow{display:grid;grid-template-columns:2fr 1fr;gap:14px}
+.bdRow[hidden]{display:none}
 .bdLookRow{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .bdLook{text-align:left;font:inherit;font-weight:400;color:inherit;background:var(--panel);
   border:1px solid var(--line);border-radius:var(--radius);padding:9px 11px;cursor:pointer}

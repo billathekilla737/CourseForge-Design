@@ -207,3 +207,35 @@ class ButtonsThatStartWorkExplainThemselves(unittest.TestCase):
         src = (WEB / "js" / "a11y.js").read_text(encoding="utf-8")
         self.assertIn("Reading every body in the course to find bordered boxes", src)
         self.assertIn("Reading every body in the course to find bold used as structure", src)
+
+
+class EveryViewTheScriptsDrawIntoExists(unittest.TestCase):
+    """Reports drew into #viewInbox, a section the grading cut had removed from
+    index.html, so the page was blank with a script error in the header. Every
+    top-level view a script shows or paints must be in the page."""
+
+    def setUp(self):
+        import re
+        self.re = re
+        web = Path(__file__).resolve().parent.parent / "courseforge" / "web"
+        self.html = (web / "index.html").read_text(encoding="utf-8")
+        self.js = {p.name: p.read_text(encoding="utf-8") for p in (web / "js").glob("*.js")}
+
+    def test_every_view_in_the_table_is_in_the_page(self):
+        table = self.re.search(r"const VIEWS = \{([^}]*)\}", self.js["core.js"]).group(1)
+        names = dict(self.re.findall(r"(\w+):\s*'#(\w+)'", table))
+        self.assertIn("reports", names)
+        for name, ident in names.items():
+            self.assertIn('id="%s"' % ident, self.html, "view %r has no section" % name)
+
+    def test_showview_is_only_called_with_views_that_exist(self):
+        table = self.re.search(r"const VIEWS = \{([^}]*)\}", self.js["core.js"]).group(1)
+        known = set(self.re.findall(r"(\w+):\s*'#", table))
+        for name, src in self.js.items():
+            for which in self.re.findall(r"showView\('(\w+)'\)", src):
+                self.assertIn(which, known, "%s shows a view that does not exist: %s" % (name, which))
+
+    def test_every_view_id_a_script_names_is_in_the_page(self):
+        for name, src in self.js.items():
+            for ident in set(self.re.findall(r"\$\('#(view[A-Z]\w*)'\)", src)):
+                self.assertIn('id="%s"' % ident, self.html, "%s paints #%s, which is not in the page" % (name, ident))

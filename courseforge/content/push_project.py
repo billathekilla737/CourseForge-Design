@@ -48,8 +48,8 @@ def module_gate(client, course_id, state: dict | None, rebuild_modules: bool = F
         sentence = (f"This course already has {n} module{'s' if n != 1 else ''} and there is no "
                     "record that this tool built them. Pushing the manifest would delete that "
                     "module structure and rebuild it from the manifest. Nothing has been written. "
-                    "Choose 'Update content, leave modules alone' or turn on 'Rebuild modules' to "
-                    "go ahead anyway.")
+                    "Tick 'Leave the modules alone' to update the content only, or 'Rebuild the "
+                    "modules' to go ahead anyway.")
     elif n == 0:
         sentence = "The course has no modules yet; the manifest's modules will be created."
     elif owned:

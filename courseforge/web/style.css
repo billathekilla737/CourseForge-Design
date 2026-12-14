@@ -1816,7 +1816,7 @@ a.behindItem,a.behindItem:visited{color:var(--ink)}
 .inboxBtn .n{padding:0 6px;border-radius:999px;background:rgba(255,255,255,.22);
   font-size:11px;font-weight:700}
 .inboxBtn.lit .n{background:rgba(0,0,0,.18)}
-#viewInbox{flex:1 1 auto;min-height:0;overflow-y:auto}
+#viewReports{flex:1 1 auto;min-height:0;overflow-y:auto}
 .ibNote{margin:0 0 16px;max-width:78ch}
 .ibCols{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:18px;
   align-items:start}

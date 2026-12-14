@@ -384,9 +384,9 @@ every hash after it. CourseForge checks this with
 
     python -m courseforge record --course <id> --verify
 
-Lines about accommodations name the student, because that is what they are
-for. These files sit in the instructor's own Canvas user files, which a course
-copy, a term rollover and a sandbox cleanup all leave alone.
+No line names a student: CourseForge Design works on course content only.
+These files sit in the designer's own Canvas user files, which a course copy,
+a term rollover and a sandbox cleanup all leave alone.
 
 This is a contemporaneous record made by the tool that did the work. It is not
 a substitute for Canvas's own logs.

@@ -679,7 +679,10 @@ def state(app, course_id) -> dict:
         step = "report"
     elif slos_data:
         step = "align"
-    elif resolved and not resolved.get("ambiguous"):
+    elif resolved and resolved.get("resolved") and not resolved.get("ambiguous"):
+        # Only a search that found exactly one program finishes step 1. A
+        # search that found nothing used to count, which enabled "Read them"
+        # and gave the same refusal back.
         step = "fetch"
     else:
         step = "resolve"

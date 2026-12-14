@@ -80,13 +80,24 @@
     if (did === 'diverged') {
       const who = sync.remote_machine || 'another computer';
       host.innerHTML = `<div class="callout warn">Unpublished drafts also changed on
-        ${esc(String(who))}. Nothing was overwritten.
+        ${esc(String(who))}. Nothing has been overwritten yet: choose which copy to keep.
         <div class="foot" style="margin-top:.6rem">
           <button class="btn" id="bdTakeRemote" type="button">Use the Canvas copy</button>
           <button class="btn" id="bdTakeLocal" type="button">Keep this computer's drafts</button>
         </div></div>`;
       const remote = $('#bdTakeRemote'), local = $('#bdTakeLocal');
-      if (remote) remote.onclick = () => buildResolveSync(courseId, 'remote');
+      if (remote) remote.onclick = () => {
+        if (remote.dataset.armed) return buildResolveSync(courseId, 'remote');
+        remote.dataset.armed = '1';
+        remote.classList.add('danger');
+        remote.textContent = 'Yes, replace this computer\'s drafts';
+        const warn = document.createElement('p');
+        warn.className = 'hint';
+        warn.setAttribute('role', 'status');
+        warn.textContent = 'This replaces the drafts on this computer with the copy from ' + who
+          + '. A draft that exists only here is deleted. Click again to go ahead.';
+        remote.closest('.callout').appendChild(warn);
+      };
       if (local) local.onclick = () => buildResolveSync(courseId, 'local');
       return;
     }
@@ -171,6 +182,10 @@
     const state = S.buildArea.state || await api(buildBase(courseId) + '/state').catch(() => ({}));
     S.buildArea.state = state;
     const look = S.buildArea.look || state.default_look || 'clean';
+    // Only graded things carry points and an assignment group, and the
+    // syllabus is not a module item at all.
+    const graded = ['assignment', 'discussion', 'quiz'].includes(kind.id);
+    const placed = kind.id !== 'syllabus';
     body.innerHTML = `
       <div class="bdBack"><a class="btn sm" href="#/c/${esc(courseId)}/build">← All drafts</a></div>
       <form class="bdForm" id="bdForm" novalidate>
@@ -179,7 +194,7 @@
         <label class="bdField"><span>Title</span>
           <input id="bdTitle" type="text" required autocomplete="off"
             placeholder="What it is called in the module list"></label>
-        <div class="bdRow">
+        <div class="bdRow"${placed ? '' : ' hidden'}>
           <label class="bdField"><span>Module</span>
             <span id="bdModuleWrap"><input id="bdModule" type="text" autocomplete="off"
               placeholder="Reading the module list…"></span>
@@ -188,7 +203,7 @@
             <input id="bdPosition" type="number" min="1" step="1" placeholder="end">
             <span class="bdHint">Which place in that module. Empty means last.</span></label>
         </div>
-        <div class="bdRow">
+        <div class="bdRow"${graded ? '' : ' hidden'}>
           <label class="bdField"><span>Points</span>
             <input id="bdPoints" type="number" min="0" step="0.5" placeholder="0"></label>
           <label class="bdField"><span>Assignment group</span>
