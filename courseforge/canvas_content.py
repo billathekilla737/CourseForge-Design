@@ -110,6 +110,20 @@ class ContentOps:
         return payload
 
     # --------------------------------------------------- assignments (content)
+    def delete_assignment(self, course_id, assignment_id) -> Any:
+        """Delete one assignment. Only "start fresh" in Build a whole course
+        calls this, after a backup, and never when work has been handed in."""
+        payload, _ = self._request("DELETE", f"/courses/{course_id}/assignments/{assignment_id}")
+        return payload
+
+    def delete_discussion(self, course_id, topic_id) -> Any:
+        payload, _ = self._request("DELETE", f"/courses/{course_id}/discussion_topics/{topic_id}")
+        return payload
+
+    def delete_quiz(self, course_id, quiz_id) -> Any:
+        payload, _ = self._request("DELETE", f"/courses/{course_id}/quizzes/{quiz_id}")
+        return payload
+
     def assignments_content(self, course_id) -> list[dict]:
         # No include[]=assignment_visibility: that asks Canvas for the ids of
         # the students who can see each assignment, and canvas_policy refuses it.

@@ -217,7 +217,8 @@ class WhatCanvasAlreadyKnows(Base):
         self.assertEqual((f["format"], got["said"]["format"]), ("Online", "its course code"))
         self.assertEqual((f["start"], got["said"]["start"]), ("2026-08-24", "the course's start date in Canvas"))
         self.assertEqual(f["description"], "How stories are told in games.")
-        self.assertEqual(got["shell"], {"modules": 0, "has_syllabus": False, "published": False})
+        self.assertEqual({k: got["shell"][k] for k in ("modules", "has_syllabus", "published", "empty")},
+                         {"modules": 0, "has_syllabus": False, "published": False, "empty": True})
         self.assertEqual(canvas.writes, [])
         # Only the course itself is asked for: no roster, no enrolments, no counts of people.
         for word in ("students", "enrollments", "total_students", "users", "sections"):
@@ -231,7 +232,8 @@ class WhatCanvasAlreadyKnows(Base):
             "term": {"name": "Fall 2026", "start_at": "2026-08-17T05:00:00Z"},
             "syllabus_body": "<p>" + "A real syllabus sentence. " * 12 + "</p>"}
         got = buildout.canvas_facts(self.app, 101)
-        self.assertEqual(got["shell"], {"modules": 1, "has_syllabus": True, "published": True})
+        self.assertEqual({k: got["shell"][k] for k in ("modules", "has_syllabus", "published", "empty")},
+                         {"modules": 1, "has_syllabus": True, "published": True, "empty": False})
         self.assertEqual(got["said"]["start"], "the term's start date in Canvas")
         self.assertEqual(got["facts"]["instructor"], "Sam Rivers")      # from the saved course list
         self.assertEqual(got["facts"]["section"], "")
@@ -240,7 +242,8 @@ class WhatCanvasAlreadyKnows(Base):
     def test_the_page_never_asks_for_what_canvas_has(self):
         js = (REPO / "courseforge/web/js/buildout.js").read_text(encoding="utf-8")
         self.assertIn('<details class="boChange" id="boChange"', js)
-        self.assertIn("This fills\n        that shell; it does not make a new course.", js)
+        self.assertIn("This fills that shell; it does not make a new course.", " ".join(js.split()))
+        self.assertIn("it does not make a new one.", " ".join(js.split()))       # said for a course with work in it too
         self.assertIn("Canvas does not give this app anyone's email", js)
         src = (REPO / "courseforge/content/buildout_routes.py").read_text(encoding="utf-8")
         self.assertIn("buildout.canvas_facts(req.app, cid)", src)
@@ -648,7 +651,12 @@ class ThePage(unittest.TestCase):
 
     def test_canvas_is_reached_only_through_the_confirmation(self):
         self.assertIn("runJobConfirmed('Putting the course in Canvas'", self.js)
-        self.assertEqual(self.js.count("apply: true") + self.js.count("opts(true)"), 1)
+        # Two things here change Canvas: putting the course in, and clearing out old
+        # work for a fresh start. Each asks for a confirm token, and nothing else applies.
+        self.assertEqual(self.js.count("opts(true)"), 1)
+        self.assertEqual(self.js.count("apply: true"), 1)
+        self.assertIn("api(base(cid) + '/clear', { body: { apply: true, confirm: token } })", self.js)
+        self.assertIn("Object.assign(opts(true), { confirm: token })", self.js)
         for word in ("window.confirm(", "window.alert(", " alert(", " prompt("):
             self.assertNotIn(word, self.js)
 

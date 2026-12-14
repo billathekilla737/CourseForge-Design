@@ -75,18 +75,43 @@
   function shellLine(canvas) {
     const sh = canvas && canvas.shell;
     if (!sh) return '';
+    const c = sh.counts || {};
     const bits = [];
-    if (sh.modules) bits.push(n1(sh.modules, 'module'));
+    [['modules', 'module'], ['pages', 'page'], ['assignments', 'assignment'], ['discussions', 'discussion'],
+      ['quizzes', 'quiz', 'quizzes'], ['files', 'file']].forEach(([k, one, many]) => {
+      if (c[k]) bits.push(n1(c[k], one, many));
+    });
+    if (!bits.length && sh.modules) bits.push(n1(sh.modules, 'module'));
     if (sh.has_syllabus) bits.push('a syllabus');
     const state = sh.published ? ' It is published: students can see what is published in it.' : ' It is unpublished.';
-    if (!bits.length && sh.modules === 0) {
-      return `<p class="boShell">The shell is empty: no modules and no syllabus yet.${esc(state)} This fills
-        that shell; it does not make a new course.</p>`;
+    if (sh.empty || (!bits.length && sh.modules === 0)) {
+      return `<p class="boShell">The shell is empty${c.files ? ' apart from ' + esc(n1(c.files, 'file')) : ''}: no modules
+        and no syllabus yet.${esc(state)} This fills that shell; it does not make a new course.</p>`;
     }
     if (!bits.length) return '';
-    return `<p class="boShell">The course already has ${esc(bits.join(' and '))}.${esc(state)} What is built here is
-      added after it: nothing already there is changed or deleted${sh.has_syllabus
-        ? ', and the syllabus is replaced only if you tick that at the end' : ''}.</p>`;
+    return `<p class="boShell">The instructor has already put work in this course: ${esc(bits.join(', '))}.${esc(state)}
+      Choose below whether to build on it or start fresh. Either way this works in the course that exists;
+      it does not make a new one.</p>`;
+  }
+
+  /* Build on what is there, or back it up and start fresh. Shown only when
+     the course has something in it. */
+  const MODES = [
+    { id: 'build_on', label: 'Build on what is there',
+      blurb: 'Read the course, lay each module the instructor made on its week of the term, and write only '
+        + 'what each week still lacks, to fit beside their work. Their pages, assignments and quizzes stay as they are.' },
+    { id: 'fresh', label: 'Start fresh',
+      blurb: 'Back the course up, keep the old work as material for Claude to draw from, then clear it out '
+        + 'and build new. Nothing is removed without a backup made today, and you are asked first.' },
+  ];
+  function modeChoice(mode) {
+    return `<fieldset class="bdField boModes">
+      <legend>What to do with the work already there</legend>
+      <div class="boLevelRow" role="radiogroup" aria-label="What to do with the work already there">${MODES.map(m => `
+        <button type="button" class="bdLook boLevel boMode" role="radio" data-mode="${m.id}"
+          aria-checked="${m.id === mode}"><b>${esc(m.label)}</b>
+          <span class="bdHint">${esc(m.blurb)}</span></button>`).join('')}</div>
+    </fieldset>`;
   }
 
   /* ------------------------------------------------------------ step 1 */
@@ -95,6 +120,10 @@
     const info = plan.info || {};
     const known = st.known || {};
     const level = plan.level || S.buildout.level || 'skeleton';
+    // A course with work in it asks which way to go; an empty shell does not.
+    const shellNow = (st.canvas && st.canvas.shell) || null;
+    const hasWork = !!(st.existing || (plan.mode && plan.mode !== 'new') || (shellNow && shellNow.empty === false));
+    S.buildout.mode = (plan.mode && plan.mode !== 'new') ? plan.mode : (hasWork ? 'build_on' : 'new');
     const v = (a, b) => esc(a != null && a !== '' ? a : (b || ''));
     // What the form opens with: the saved plan's own value, else what Canvas
     // says. After "Read them from Canvas again", Canvas wins.
@@ -122,13 +151,14 @@
               <span class="bdHint">${esc(l.blurb)}</span></button>`).join('')}</div>
         </fieldset>
         <label class="bdField boBuilt" id="boBuiltWrap" hidden><span>How many weeks to build fully</span>
-          <input id="boBuilt" type="number" min="1" max="30" step="1" value="${v((plan.options || {}).built_weeks === st.all_weeks ? '' : (plan.options || {}).built_weeks, 3)}">
+          <input id="boBuilt" type="number" min="1" max="30" step="1" value="${v((plan.options || {}).built_weeks > 0 && (plan.options || {}).built_weeks !== st.all_weeks ? (plan.options || {}).built_weeks : 3)}">
           <span class="bdHint">Counted from week 1. The other weeks get their overview page.</span></label>
 
         <section class="boCanvas" aria-labelledby="boCanvasH">
           <h3 id="boCanvasH" class="gwH">This course in Canvas</h3>
           <p class="boFacts" id="boFacts"></p>
           ${shellLine(canvas)}
+          ${hasWork ? modeChoice(S.buildout.mode) : ''}
           ${canvas && canvas.error ? `<p class="bdHint">Canvas could not be read just now (${esc(canvas.error)}), so check these by hand.</p>` : ''}
           <details class="boChange" id="boChange"${missing.length ? ' open' : ''}>
             <summary>${missing.length ? 'Canvas does not say ' + esc(missing.join(' or ')) + ': fill it in here'
@@ -199,15 +229,22 @@
     const builtWrap = $('#boBuiltWrap');
     const showBuilt = () => { builtWrap.hidden = (S.buildout.level || level) !== 'starter'; };
     S.buildout.level = level;
+    body.querySelectorAll('.boMode').forEach(btn => {
+      btn.onclick = () => {
+        S.buildout.mode = btn.dataset.mode;
+        body.querySelectorAll('.boMode').forEach(b => b.setAttribute('aria-checked', String(b === btn)));
+      };
+    });
     showBuilt();
-    body.querySelectorAll('.boLevel').forEach(btn => {
+    body.querySelectorAll('.boLevel:not(.boMode)').forEach(btn => {
       btn.onclick = () => {
         S.buildout.level = btn.dataset.level;
-        body.querySelectorAll('.boLevel').forEach(b => b.setAttribute('aria-checked', String(b === btn)));
+        body.querySelectorAll('.boLevel:not(.boMode)').forEach(b => b.setAttribute('aria-checked', String(b === btn)));
         showBuilt();
       };
     });
     paintTemplate(cid, st);
+    if (plan.weeks) wireSteps(cid, body, st);
     S.buildout.preferCanvas = false;
 
     // The line that says what Canvas knows follows the boxes under it.
@@ -264,6 +301,7 @@
         start, end: $('#boEnd').value || null, weeks: $('#boWeeks').value || null,
         description: $('#boDesc').value, textbook: $('#boBook').value,
         topics: $('#boTopics').value, look: $('#boLook').value,
+        mode: S.buildout.mode || 'new',
       };
       if (lvl === 'starter' && $('#boBuilt').value) form.options = { built_weeks: +$('#boBuilt').value };
       $('#boGo').disabled = true;
@@ -272,13 +310,32 @@
           S.buildout.state = res;
           setStatus('the term is laid out: ' + n1((res.modules || []).length, 'module'), 'ok');
           announce('The term is laid out');
-          const next = res.needs_outline ? 'outline' : 'write';
+          // A course with work in it is read before anything is planned, so the
+          // outline opens already knowing what each week has.
+          if (res.mode !== 'new' && !res.existing) {
+            history.replaceState(null, '', '#/c/' + cid + '/build/course/outline');
+            readCourse(cid, body, res);
+            return;
+          }
+          const next = (res.needs_outline || res.mode !== 'new') ? 'outline' : 'write';
           history.replaceState(null, '', '#/c/' + cid + '/build/course/' + next);
           S.buildout.focusStep = true;
           if (alive(cid, body)) paint(cid, body, res, next);
         })
         .catch(err => { $('#boGo').disabled = false; setStatus(firstLine(err.message), 'err'); });
     };
+  }
+
+  /* Read what the instructor already built. A read: Canvas is not changed. */
+  function readCourse(cid, body, st) {
+    runJob('Reading what is already in the course', () => api(base(cid) + '/read', { body: {} }),
+      res => {
+        setStatus('read: ' + (res.read || 'the course'), 'ok');
+        announce('The course has been read');
+        S.buildout.focusStep = true;
+        repaint(cid, body, res.state, 'outline');
+      }, { autoClose: true });
+    if (alive(cid, body)) paint(cid, body, st, 'outline');
   }
 
   /* Which syllabus the new ones are modelled on. The college's own is kept on
@@ -335,6 +392,17 @@
         <span class="stepNum" aria-hidden="true">${i + 1}</span>${esc(s.label)}</button></li>`).join('')}</ol>`;
   }
 
+  /* The numbered steps, on every screen that shows them, set-up included. */
+  function wireSteps(cid, body, st) {
+    body.querySelectorAll('[data-bostep]').forEach(b => {
+      b.onclick = () => {
+        const id = b.dataset.bostep;
+        history.replaceState(null, '', '#/c/' + cid + '/build/course/' + id);
+        if (id === 'setup') paintSetup(cid, body, st); else paint(cid, body, st, id);
+      };
+    });
+  }
+
   function paint(cid, body, st, step) {
     S.buildout.state = st;
     S.buildout.step = step;
@@ -347,13 +415,7 @@
           ? ' and ' + esc(n1(plan.weeks.length - teach, 'week')) + ' with no class' : ''}
         · ${esc(n1((st.items || []).length, 'piece'))} planned</p>
       <div id="boStep"></div>`;
-    body.querySelectorAll('[data-bostep]').forEach(b => {
-      b.onclick = () => {
-        const id = b.dataset.bostep;
-        history.replaceState(null, '', '#/c/' + cid + '/build/course/' + id);
-        if (id === 'setup') paintSetup(cid, body, st); else paint(cid, body, st, id);
-      };
-    });
+    wireSteps(cid, body, st);
     const host = $('#boStep');
     if (step === 'outline') paintOutline(cid, body, host, st);
     else if (step === 'write') paintWrite(cid, body, host, st);
@@ -396,8 +458,17 @@
         </div>
       </section>
 
+      ${existingPanel(st)}
       <section aria-labelledby="boOutH" class="boPanel">
         <h3 id="boOutH" class="gwH">The outline: a topic for each week</h3>
+        <fieldset class="boWide"><legend>For the whole course</legend>
+          ${[['syllabus', 'Syllabus'], ['start_page', 'Start Here page'], ['syllabus_quiz', 'Syllabus quiz']].map(([k, label]) => `
+            <label class="tick"><input type="checkbox" data-wide="${k}" ${(plan.options || {})[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}
+          ${st.mode === 'build_on' ? `<label class="tick"><input type="checkbox" data-wide="rename_modules"
+            ${(plan.options || {}).rename_modules === false ? '' : 'checked'}> Rename the instructor's modules to the calendar names</label>` : ''}
+          ${plan.kept_syllabus && !(plan.options || {}).syllabus ? `<span class="bdHint">The course has a syllabus already, so it is
+            kept. Tick Syllabus to write a new one from the model instead; nothing replaces theirs until you say so at the last step.</span>` : ''}
+        </fieldset>
         ${plan.calendar_note ? `<p class="muted">${esc(plan.calendar_note)}</p>` : ''}
         ${st.needs_outline
           ? `<p class="muted">Each week's pages are written about its topic and what students should be able
@@ -422,7 +493,8 @@
             <tr data-week="${w.n}">
               <th scope="row">${w.kind === 'finals' ? 'Finals week' : 'Week ' + w.n}
                 <span class="boDatesCell">${esc(w.label)}</span>
-                ${w.note ? `<span class="boNote">${esc(w.note)}</span>` : ''}</th>
+                ${w.note ? `<span class="boNote">${esc(w.note)}</span>` : ''}
+                ${weekModule(st, w, i)}</th>
               <td><label class="srOnly" for="boT${i}">Topic for week ${w.n}</label>
                 <input id="boT${i}" class="boTopic" type="text" autocomplete="off" value="${esc(w.topic || '')}"
                   ${missing.includes(w.n) ? 'aria-invalid="true"' : ''}>
@@ -488,8 +560,11 @@
     const collect = () => [...host.querySelectorAll('tr[data-week]')].map(tr => {
       const pieces = {};
       tr.querySelectorAll('[data-piece]').forEach(c => { pieces[c.dataset.piece] = c.checked; });
-      return { n: +tr.dataset.week, topic: tr.querySelector('.boTopic').value,
+      const row = { n: +tr.dataset.week, topic: tr.querySelector('.boTopic').value,
         objectives: tr.querySelector('.boObjs').value, pieces };
+      const pick = tr.querySelector('.boModule');
+      if (pick) row.module = pick.value;
+      return row;
     });
     const saveNow = () => {
       clearTimeout(timer); timer = null;
@@ -502,7 +577,29 @@
       timer = setTimeout(() => saveNow().catch(err => setStatus('could not save: ' + firstLine(err.message), 'err')), 700);
     };
     host.querySelector('.boOutline').addEventListener('input', saveSoon);
-    host.querySelector('.boOutline').addEventListener('change', saveSoon);
+    host.querySelector('.boOutline').addEventListener('change', ev => {
+      // Choosing a different module changes what the week already has, so the
+      // row's ticks and its "already there" line are drawn again.
+      if (ev.target.classList.contains('boModule')) {
+        const n = +ev.target.closest('tr').dataset.week;
+        clearTimeout(timer); timer = null;
+        api(base(cid) + '/plan', { body: { weeks: [{ n, module: ev.target.value, pieces: null }] } })
+          .then(res => { setStatus('saved', 'ok'); repaint(cid, body, res, 'outline'); })
+          .catch(err => setStatus('could not save: ' + firstLine(err.message), 'err'));
+        return;
+      }
+      saveSoon();
+    });
+    host.querySelectorAll('[data-wide]').forEach(box => {
+      box.onchange = () => {
+        (timer ? saveNow() : Promise.resolve())
+          .then(() => api(base(cid) + '/plan', { body: { options: { [box.dataset.wide]: box.checked } } }))
+          .then(res => { setStatus('saved', 'ok'); repaint(cid, body, res, 'outline'); })
+          .catch(err => setStatus('could not save: ' + firstLine(err.message), 'err'));
+      };
+    });
+    const reread = $('#boReadAgain');
+    if (reread) reread.onclick = () => (timer ? saveNow() : Promise.resolve()).then(() => readCourse(cid, body, S.buildout.state || st));
     onLeaveSave(saveNow, () => !!timer);
 
     $('#boPropose').onclick = () => {
@@ -516,6 +613,53 @@
         S.buildout.focusStep = true; repaint(cid, body, res, 'write'); })
         .catch(err => setStatus('could not save: ' + firstLine(err.message), 'err'));
     };
+  }
+
+  /* What was read from the course, and how it sits on the plan. */
+  function existingPanel(st) {
+    const ex = st.existing;
+    if (st.mode === 'new' || (!ex && st.mode !== 'build_on' && st.mode !== 'fresh')) return '';
+    if (!ex) {
+      return `<section class="boPanel" aria-labelledby="boExH"><h3 id="boExH" class="gwH">Already in the course</h3>
+        <p class="muted">The course has not been read yet.</p>
+        <div class="bdActs"><button class="btn" type="button" id="boReadAgain">Read what is in the course</button>
+          <span class="hint">Reads Canvas. Nothing there is changed.</span></div></section>`;
+    }
+    const skipped = ex.files_skipped || [];
+    const left = (ex.modules || []).filter(m => m.week == null && !m.start);
+    return `<section class="boPanel" aria-labelledby="boExH">
+      <h3 id="boExH" class="gwH">Already in the course</h3>
+      <p class="muted">Read on ${esc(fmtDate(ex.at) || '')}: ${esc(ex.sentence)}.
+        ${st.mode === 'build_on'
+          ? 'Each module the instructor made is laid on a week below, by the number in its name or by its order; change any of them in the Week column. Their work stays, and Claude writes to fit beside it.'
+          : 'Starting fresh: this is kept on this computer for Claude to draw from. It is cleared out of the course at the last step, after the backup.'}</p>
+      ${st.mode === 'build_on' && left.length ? `<p class="muted">Not on any week, so left exactly as ${left.length === 1 ? 'it is' : 'they are'}:
+        ${esc(left.map(m => m.name).join(', '))}.</p>` : ''}
+      ${ex.submitted ? `<div class="callout bad">Work has already been handed in to ${esc(n1(ex.submitted, 'assignment'))}.
+        Starting fresh is not offered for this course, because it would delete that work.</div>` : ''}
+      ${(ex.notes || []).length ? `<div class="callout">${ex.notes.map(esc).join('<br>')}</div>` : ''}
+      ${(ex.files_read || []).length || skipped.length ? `<details class="boFilesRead"><summary>${esc(n1((ex.files_read || []).length, 'file'))}
+          read for ${(ex.files_read || []).length === 1 ? 'its' : 'their'} words${skipped.length ? ', ' + esc(String(skipped.length)) + ' not read' : ''}</summary>
+        <ul class="boMaterial">${(ex.files_read || []).map(n => `<li><b>${esc(n)}</b> <span class="muted">· read</span></li>`).join('')}
+          ${skipped.map(f => `<li><b>${esc(f.name)}</b> <span class="muted">· not read: ${esc(f.why)}</span></li>`).join('')}</ul></details>` : ''}
+      <div class="bdActs"><button class="btn sm" type="button" id="boReadAgain">Read the course again</button>
+        <span class="hint">If the instructor changed something in Canvas since. Reads only.</span></div>
+    </section>`;
+  }
+
+  /* Which of the instructor's modules a week is, and what it already holds. */
+  function weekModule(st, w, i) {
+    if (st.mode !== 'build_on' || !st.existing) return '';
+    const mods = st.existing.modules || [];
+    if (!mods.length) return '';
+    const cur = w.existing ? String(w.existing.id) : 'new';
+    const has = (w.existing && w.existing.has) || null;
+    const bits = has ? [['page', 'page'], ['assignment', 'assignment'], ['discussion', 'discussion'], ['quiz', 'quiz', 'quizzes']]
+      .filter(([k]) => has[k]).map(([k, one, many]) => n1(has[k], one, many)) : [];
+    return `<label class="srOnly" for="boM${i}">The module week ${w.n} uses</label>
+      <select id="boM${i}" class="boModule"><option value="new"${cur === 'new' ? ' selected' : ''}>a new module</option>${mods.map(m =>
+        `<option value="${esc(m.id)}"${String(m.id) === cur ? ' selected' : ''}>${esc(m.name || 'Untitled module')}</option>`).join('')}</select>
+      ${has ? `<span class="boNote">Already there: ${esc(bits.join(', ') || 'nothing yet')}. Only what it lacks is ticked.</span>` : ''}`;
   }
 
   /* A week's ticks: its own if the designer set them, else what the level gives. */
@@ -634,6 +778,7 @@
     const c = st.counts || {};
     const ready = (c.written || 0) + (c.changed || 0);
     host.innerHTML = `
+      ${backupPanel(st)}
       <section class="boPanel" aria-labelledby="boCanH">
         <h3 id="boCanH" class="gwH">Put it in Canvas</h3>
         <p class="muted">Everything is created unpublished unless you tick otherwise, so no student sees it
@@ -646,7 +791,7 @@
           the checks and will be left out until fixed. Open ${c.to_fix === 1 ? 'it' : 'them'} from the Write step.</div>` : ''}
         <div class="bdActs">
           <label class="tick"><input type="checkbox" id="boPublish"> Publish what is created</label>
-          <label class="tick" id="boSylWrap" hidden><input type="checkbox" id="boSyl"> Replace the syllabus that is already in the course</label>
+          <label class="tick" id="boSylWrap" hidden><input type="checkbox" id="boSyl"${st.mode === 'fresh' ? ' checked' : ''}> Replace the syllabus that is already in the course</label>
         </div>
         <div class="bdActs">
           <button class="btn primary" type="button" id="boCheck">Check what would happen</button>
@@ -656,6 +801,7 @@
       </section>
       <div id="boPlan"></div>`;
     const opts = apply => ({ apply, publish: $('#boPublish').checked, replace_syllabus: $('#boSyl').checked });
+    wireBackup(cid, body, st);
     const plan = $('#boPlan');
     const showPlan = (p, result) => {
       if (!p) return;
@@ -685,6 +831,81 @@
         if (alive(cid, body)) { paint(cid, body, res.state || st, 'canvas'); paintPlan(cid, $('#boPlan'), res.plan, res); }
       },
       { title: 'Build this in the live course?', verb: 'Yes, build it' });
+  }
+
+  /* The backup, and for a fresh start the clearing out that depends on it. */
+  function backupPanel(st) {
+    if (st.mode === 'new' && !st.existing) return '';
+    const b = st.backup;
+    const fresh = st.mode === 'fresh';
+    const blocked = !!(st.existing && st.existing.submitted);
+    return `<section class="boPanel" aria-labelledby="boBakH">
+      <h3 id="boBakH" class="gwH">${fresh ? 'First: back up, then clear out the old work' : 'Back up what is there first'}</h3>
+      <p class="muted">${b ? `Last backup: <b>${esc(fmtDate(b.at) || '')}</b>, ${esc(b.name || '')}${b.kb ? ' (' + esc(b.kb) + ' KB)' : ''},
+          on this computer. ${b.fresh ? '' : 'It is more than a day old, so it may not hold what is in the course now.'}`
+        : 'No backup of this course is on this computer yet.'}
+        A backup is Canvas's own copy of the whole course. It can be put back from Tools &gt; Import.</p>
+      <div class="bdActs">
+        <button class="btn${b && b.fresh ? '' : ' primary'}" type="button" id="boBackup">Back up the course now</button>
+        <span class="hint">Asks first. Nothing in the course changes.</span>
+      </div>
+      ${fresh ? `
+        <p class="muted">Starting fresh removes the modules, pages, assignments, discussions and quizzes that were in
+          the course before. Its files are kept, and so is anything built here. Do it when the new work is ready to
+          go in, so the course is never left empty.</p>
+        ${blocked ? '<div class="callout bad">Work has already been handed in in this course, so it cannot be cleared out. Go back to Set up and build on what is there instead.</div>' : ''}
+        <div class="bdActs">
+          <button class="btn" type="button" id="boClearCheck"${blocked ? ' disabled' : ''}>Check what would be removed</button>
+          <button class="btn danger" type="button" id="boClear"${blocked || !(b && b.fresh) ? ' disabled' : ''}>Clear out the old work…</button>
+          <span class="hint">${b && b.fresh ? 'You are shown every item and asked before anything is removed.'
+            : 'Needs a backup made in the last day.'}</span>
+        </div>
+        <div id="boClearPlan"></div>` : ''}
+    </section>`;
+  }
+
+  function wireBackup(cid, body, st) {
+    const back = $('#boBackup');
+    if (!back) return;
+    const reopen = () => api(base(cid)).then(fresh => { if (alive(cid, body)) paint(cid, body, fresh, 'canvas'); });
+    back.onclick = () => runJobConfirmed('Backing up the course',
+      token => api('/tools/' + encodeURIComponent(cid) + '/export', { body: { type: 'common_cartridge', confirm: token } }),
+      () => { setStatus('backed up on this computer', 'ok'); announce('The course was backed up'); reopen(); },
+      { title: 'Back up this course?', verb: 'Yes, back it up' });
+    // Looked up each time: clearing repaints the step, and the box that was
+    // here when the buttons were wired is no longer the one on the page.
+    const show = (p, done) => {
+      const host = $('#boClearPlan');
+      if (!host || !p) return;
+      // After the fact, only what really went is listed as removed.
+      const stuck = new Set(((done && done.failures) || []).map(f => f.title));
+      const rows = (p.rows || []).filter(r => !done || !stuck.has(r.title));
+      host.innerHTML = `
+        ${p.refusal ? `<div class="callout bad">${esc(p.refusal)}</div>` : ''}
+        ${done ? `<div class="callout${done.count ? ' ok' : ''}">${done.count ? '<b>Done.</b> ' : ''}${esc(done.sentence || '')}</div>` : ''}
+        ${done && (done.failures || []).length ? `<div class="callout bad"><b>${esc(n1(done.failures.length, 'item'))} could not be removed:</b>
+          <ul>${done.failures.map(f => `<li><b>${esc(f.title)}</b>: ${esc(f.reason)}</li>`).join('')}</ul></div>` : ''}
+        ${rows.length ? `<h3 class="gwH">${done ? 'Removed' : 'Would be removed'} (${rows.length})</h3>
+          <ul class="applyList">${rows.map(r => `<li class="${done ? 'done' : 'planned'}"><b>${esc(r.title || '(untitled)')}</b>
+            <span class="muted"> ${esc(r.kind)}</span></li>`).join('')}</ul>
+          <p class="muted gwNote">${done ? '' : 'A check only. Nothing has been removed.'}</p>`
+          : (p.refusal || done ? '' : '<p class="muted">There is nothing of the old work left to remove.</p>')}`;
+    };
+    const check = $('#boClearCheck');
+    if (check) check.onclick = () => runJob('Checking what would be removed',
+      () => api(base(cid) + '/clear', { body: { apply: false } }),
+      res => { show(res.plan); setStatus('checked; nothing was removed', 'ok'); }, { autoClose: true });
+    const clear = $('#boClear');
+    if (clear) clear.onclick = () => runJobConfirmed('Clearing out the old work',
+      token => api(base(cid) + '/clear', { body: { apply: true, confirm: token } }),
+      res => {
+        if (res.nothing) { setStatus('there was nothing left to remove', 'ok'); show(res.plan); return; }
+        const bad = (res.failures || []).length;
+        setStatus(bad ? 'cleared, but ' + n1(bad, 'item') + ' could not be removed' : 'the old work is cleared out', bad ? 'err' : 'ok');
+        announce('The old work was cleared out of the course');
+        if (res.state && alive(cid, body)) { paint(cid, body, res.state, 'canvas'); show(res.plan, res); }
+      },
+      { title: 'Delete the old work from the live course?', verb: 'Yes, delete it' });
   }
 
   function paintPlan(cid, host, p, done) {

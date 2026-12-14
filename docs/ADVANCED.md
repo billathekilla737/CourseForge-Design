@@ -268,6 +268,38 @@ Four steps, the same at every level:
    syllabus is replaced only if you tick it, and is saved here first. Sending
    again adds nothing twice: only what is new or changed goes.
 
+**A course the instructor already started.** When the shell already holds
+work (modules, pages, an assignment, a quiz or two, files), the set-up screen
+says what is there and asks which way to go:
+
+- **Build on what is there.** The course is read onto this computer: its
+  modules and what is in them, the words of every page, assignment, discussion
+  and quiz, the syllabus, and the text of its Word, PowerPoint and PDF files
+  (the 40 most recent, up to 10 MB each). Each module the instructor made is
+  laid on a week of the term, by the number in its name ("Week 3", "Module 3",
+  "Unit 3") or, with no numbers, by its order; change any of them in the
+  outline's Week column. A "Start Here" or "Welcome" module is the plan's Start
+  Here. A week gets only what its module lacks (a week with a quiz is not
+  given a second one), its topic comes from the module's name and is never
+  replaced, and Claude is shown the instructor's own material for that week
+  and told to write beside it, not over it. When it goes to Canvas the new
+  pieces join the instructor's module, new weeks' modules go straight after the
+  week before, and the instructor's pages, assignments and quizzes are not
+  changed. Their modules are renamed to the calendar names unless you untick
+  that; their syllabus is kept unless you tick Syllabus.
+- **Start fresh.** The old work is still read, as material for Claude to draw
+  from, but the weeks start clear. At the last step, **Back up the course now**
+  saves Canvas's own copy of the whole course on this computer, and **Clear
+  out the old work** deletes the modules, pages, assignments, discussions and
+  quizzes that were there. It lists every item and asks first; it is refused
+  without a backup made in the last 24 hours, and refused outright if any
+  assignment has work handed in. The course's files, its settings and anything
+  built here are kept. Canvas will not delete the page set as the course home
+  page; it is named and left. The way back is the backup: Roll back on the
+  Record tab, or **Tools > Import**, puts the old work in again.
+
+Either way it is the same course in Canvas. A new one is never made.
+
 **The syllabus model.** New syllabi follow a model. Out of the box that is a
 plain layout that leaves a marked blank where each college statement belongs
 (accessibility, Title IX, academic integrity, attendance, withdrawal), because

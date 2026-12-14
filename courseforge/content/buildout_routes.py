@@ -25,7 +25,7 @@ import json
 
 from .. import ledger
 from ..routing import HTTPError, route
-from . import buildout
+from . import buildout, existing
 from .common import course_url
 from .paths import BuildDir
 
@@ -176,6 +176,58 @@ def send(req):
         out["state"] = buildout.status(app, cid)
         return out
     return req.job("build.course.send", job)
+
+
+@route("POST", PREFIX + "/read", AREA)
+def read_existing(req):
+    """Read what the instructor already put in the course onto this computer:
+    its modules, pages, assignments, quizzes, syllabus and the words of its
+    documents. Reads Canvas; changes nothing there."""
+    cid = req.params["cid"]
+    app = req.app
+    if not buildout.load(_build(app, cid)):
+        raise HTTPError(400, "Set the course up first.")
+    files = (req.body or {}).get("files", True) is not False
+
+    def job(log):
+        record = existing.ingest(app, cid, log, read_files=files)
+        return {"read": existing.summary_sentence(record), "state": buildout.status(app, cid)}
+    return req.job("build.course.read", job)
+
+
+@route("POST", PREFIX + "/clear", AREA)
+def clear_existing(req):
+    """Start fresh: delete what was in the course before, after a backup.
+    Without apply, what would go and whether it may. With apply, behind the
+    confirm gate, recorded in the ledger with the backup as the way back."""
+    cid = req.params["cid"]
+    app = req.app
+    do_apply = bool((req.body or {}).get("apply"))
+    token = req.confirm
+
+    def job(log):
+        if not do_apply:
+            log("reading the course")
+            return {"plan": existing.clear_plan(app, cid), "applied": False}
+
+        def gate(payload, sentence, detail):
+            app._gate("build.course.clear", payload, sentence, token, detail=json.dumps(detail[:60]),
+                      what="starting the course fresh")
+        try:
+            out = existing.clear(app, cid, gate, log)
+        except ValueError as exc:
+            from ..courseops.common import Refused
+            raise Refused(str(exc)) from None
+        if out.get("applied"):
+            # The way back is the backup: importing it puts the old work in again.
+            ledger.record(app.course_dir(cid), AREA, out["sentence"],
+                          url=course_url(app.cfg.base_url, cid, "/modules"), count=out["count"],
+                          kind="buildout.clear",
+                          undo={"route": f"/tools/{cid}/import",
+                                "body": {"imscc_path": out["backup"]["path"], "force": True, "apply": True}})
+        out["state"] = buildout.status(app, cid)
+        return out
+    return req.job("build.course.clear", job)
 
 
 @route("POST", PREFIX + "/discard", AREA)

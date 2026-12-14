@@ -264,6 +264,8 @@ def _routes(cid) -> dict[str, re.Pattern]:
         "pdf": re.compile(rf"^/pdf/{c}/rollback$"),
         "dates": re.compile(rf"^/tools/{c}/dates/apply$"),
         "nav": re.compile(rf"^/tools/{c}/nav$"),
+        # Starting a course fresh is undone by importing the backup made first.
+        "import": re.compile(rf"^/tools/{c}/import$"),
     }
 
 

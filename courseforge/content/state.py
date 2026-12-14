@@ -35,7 +35,9 @@ def empty(course_id) -> dict:
             # own key rather than by name, since a module is renamed when its
             # week gets a topic; the page slugs it chose; whether the syllabus
             # in the course is one it put there.
-            "buildout_modules": {}, "buildout_slugs": {}, "buildout_syllabus": False}
+            "buildout_modules": {}, "buildout_slugs": {}, "buildout_syllabus": False,
+            # Modules the instructor made that a week of the plan now uses: theirs, not ours.
+            "buildout_adopted": []}
 
 
 def load(build: BuildDir) -> dict:
