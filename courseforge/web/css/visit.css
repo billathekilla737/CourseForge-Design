@@ -84,3 +84,7 @@
   .vsPaper,.vsCard{border:0;padding:0;max-width:none}
   .vsSec{break-inside:avoid}
 }
+
+/* A feature's own section under the report card (docs/VISIT-EXTENSIONS.md). */
+.vsExtra{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin:0 0 12px}
+.vsExtra>h3{margin:0 0 8px;font-size:15px}

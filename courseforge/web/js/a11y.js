@@ -51,6 +51,22 @@
 
   const has = name => typeof window[name] === 'function';
   const base = cid => '/a11y/' + encodeURIComponent(cid) + '/html';
+
+  /* Open in Canvas. The rows carry `url`, Canvas's own html_url, but the
+     link is built from the connected Canvas address, the course id, the kind
+     and the item's id, so it always points at the Canvas this app talks to. */
+  const CANVAS_PATH = { page: 'pages', assignment: 'assignments', discussion: 'discussion_topics', quiz: 'quizzes' };
+  function itemCanvasUrl(cid, it) {
+    if (!it || !has('canvasUrl')) return '';
+    if (it.kind === 'syllabus') return canvasUrl(cid, 'assignments', 'syllabus');
+    const seg = CANVAS_PATH[it.kind];
+    return seg ? canvasUrl(cid, seg, it.id) : '';
+  }
+  function itemCanvasLink(cid, it) {
+    const href = itemCanvasUrl(cid, it);
+    return href && has('canvasLink')
+      ? '<span class="muted"> · </span>' + canvasLink(href, it.title || it.key || '') : '';
+  }
   const fmtSize = n => (n == null ? '' : (n < 1024 ? n + ' B' : (n / 1024).toFixed(1) + ' KB'));
 
   function pillHtml(text, cls) {
@@ -146,7 +162,8 @@
       listColumns: [
         { label: 'Name', key: 'title',
           render: it => `<b>${esc(it.title || it.key || '')}</b>`
-            + (it.published === false ? '<span class="muted"> · unpublished</span>' : '') },
+            + (it.published === false ? '<span class="muted"> · unpublished</span>' : '')
+            + itemCanvasLink(cid, it) },
         { label: 'Type', key: 'kind', render: it => esc(KIND_WORD[it.kind] || it.kind || '') },
         // The server counts characters of body, not bytes on a disk, which for
         // HTML is close enough to read as a size and is what it is here for:
@@ -335,6 +352,7 @@
     const only = S.a11y.reviewKeys;
     const items = (state.items || []).filter(it => it.fetched && (!only || only.has(String(it.key))));
     const styled = items.filter(it => it.styled);
+    S.a11y.reviewItems = items;                 // for the review header's Canvas link
     const selectedKey = (S.a11y.selected && styled.some(i => i.key === S.a11y.selected))
       ? S.a11y.selected : (styled[0] && styled[0].key);
 
@@ -354,7 +372,7 @@
       + (styled.length ? styled.map(it => itemRow(it, it.key === selectedKey)).join('')
         : '<div class="a11yNone">Nothing restyled yet. Pick a look and click Restyle &amp; verify. Nothing is pushed.</div>')
       + '</div>'
-      + '<div class="a11yPanesWrap"><div id="a11yPanes" class="a11yPanes"><div class="a11yNone">Select an item to compare before and after.</div></div></div>'
+      + '<div class="a11yPanesWrap"><p class="a11yPaneHead" id="a11yPaneHead"></p><div id="a11yPanes" class="a11yPanes"><div class="a11yNone">Select an item to compare before and after.</div></div></div>'
       + '</div>';
 
     host.querySelectorAll('.a11yLookEg').forEach(el => {
@@ -388,6 +406,11 @@
   async function showItem(cid, key, host) {
     S.a11y.selected = key;
     host.querySelectorAll('.a11yItem').forEach(el => el.setAttribute('aria-selected', String(el.dataset.key === key)));
+    const paneHead = host.querySelector('#a11yPaneHead');
+    if (paneHead) {
+      const it = (S.a11y.reviewItems || []).find(x => String(x.key) === String(key));
+      paneHead.innerHTML = it ? '<b>' + esc(it.title || it.key) + '</b>' + itemCanvasLink(cid, it) : '';
+    }
     const panes = host.querySelector('#a11yPanes');
     if (!panes) return;
     panes.innerHTML = '<div class="a11yNone">Loading the before and after...</div>';
@@ -647,7 +670,7 @@
       + '<div class="a11yTableWrap"><table class="a11yTable"><caption>One row per course</caption><thead><tr>'
       + ['Course', 'Items', 'Styled', 'Wrapped', 'Skipped', 'Fills', 'Verify', 'Push', 'Error'].map(h => '<th scope="col">' + h + '</th>').join('')
       + '</tr></thead><tbody>'
-      + rows.map(r => '<tr><th scope="row">' + esc(r.name || r.course) + ' <span class="hint">' + esc(String(r.course)) + '</span></th><td>' + r.items + '</td><td>' + r.styled + '</td><td>' + r.wrapped + '</td><td>' + r.skipped + '</td><td>' + r.fills + '</td>'
+      + rows.map(r => '<tr><th scope="row">' + esc(r.name || r.course) + ' <span class="hint presentHide">' + esc(String(r.course)) + '</span></th><td>' + r.items + '</td><td>' + r.styled + '</td><td>' + r.wrapped + '</td><td>' + r.skipped + '</td><td>' + r.fills + '</td>'
         + '<td>' + pillHtml(r.verify, r.verify === 'PASS' ? 'ok' : (r.verify === '-' ? 'muted' : 'err')) + '</td><td>' + esc(r.push) + '</td><td>' + esc(r.error || '') + '</td></tr>').join('')
       + '</tbody></table></div>';
   }

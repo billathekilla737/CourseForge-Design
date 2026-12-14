@@ -80,7 +80,13 @@
     statStrip($('#hubStats'), hub.stats || []);
 
     const areas = hub.areas || {};
-    $('#hubBody').innerHTML = `
+    // The live course, from the connected Canvas address and the course id
+    // only. No known address, no link.
+    const live = typeof canvasUrl === 'function' ? canvasUrl(courseId) : '';
+    const liveLink = live && typeof canvasLink === 'function'
+      ? `<p class="hubCanvas">${canvasLink(live, courseTitle(course),
+        { text: 'Open this course in Canvas', cls: 'btn sm' })}</p>` : '';
+    $('#hubBody').innerHTML = liveLink + `
       <div class="hubGrid">${CARDS.map(c => cardHtml(c, courseId, areas[c.id], hub)).join('')}</div>
       <div id="hubNeeds" class="hubSection"></div>
       <section class="hubSection" aria-labelledby="hubLedgerH">

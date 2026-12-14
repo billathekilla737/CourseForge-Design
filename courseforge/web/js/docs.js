@@ -78,6 +78,16 @@
   const docsKindOf = id => DOCS_KINDS.find(k => k.id === id) || null;
   const docsBase = (cid, kindId) => '/a11y/' + encodeURIComponent(cid) + '/' + kindId;
   const docsMem = kindId => (S.docs[kindId] = S.docs[kindId] || {});
+  /* Open in Canvas: <Canvas address>/courses/<cid>/files/<file id>. An old
+     file that was replaced in Canvas opens the new file when the row names
+     it, otherwise the original (now hidden) one. */
+  const docsCanvasId = it => (it && it.state === 'replaced' && (it.new_id || it.new_file_id))
+    || (it && it.id);
+  function docsCanvasLink(courseId, it) {
+    if (typeof canvasUrl !== 'function' || typeof canvasLink !== 'function' || !it) return '';
+    const href = canvasUrl(courseId, 'files', docsCanvasId(it));
+    return href ? '<span class="muted"> · </span>' + canvasLink(href, it.name || '') : '';
+  }
   const docsClamp = (text, n) => {
     const s = String(text == null ? '' : text);
     return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -199,7 +209,8 @@
   function docsColumns(kind) {
     const cols = [
       { label: 'Name', key: 'name', render: it => `<b>${esc(it.name || it.id)}</b>`
-        + (it.folder ? `<span class="muted"> · ${esc(it.folder)}</span>` : '') },
+        + (it.folder ? `<span class="muted"> · ${esc(it.folder)}</span>` : '')
+        + docsCanvasLink(docsMem(kind.id).courseId, it) },
       // What is wrong with the original, worst finding as the label and the
       // whole list under it; the server builds it from the scan.
       ...(kind.alt ? [{ label: 'Problem', key: 'problem', render: it => docsProblem(it) }] : []),
@@ -353,8 +364,16 @@
     }
     if (String(mem.file) !== String(fid) || !host.isConnected) return;   // moved on while it loaded
     mem.report = report;
-    if (!kind.alt) { docsMapPane(host, courseId, kind, fid, report); return; }
-    host.innerHTML = docsConvertNote(report.row || {}, kind)
+    const headRow = report.row || ((mem.gw && mem.gw.state && mem.gw.state.items) || [])
+      .find(r => String(r.id) === String(fid)) || { id: fid };
+    const fileHead = docsCanvasLink(courseId, headRow)
+      ? `<p class="docsFileHead"><b>${esc(headRow.name || '')}</b>${docsCanvasLink(courseId, headRow)}</p>` : '';
+    if (!kind.alt) {
+      docsMapPane(host, courseId, kind, fid, report);
+      if (fileHead) host.insertAdjacentHTML('afterbegin', fileHead);
+      return;
+    }
+    host.innerHTML = fileHead + docsConvertNote(report.row || {}, kind)
       + docsViewShell(kind, mem, report.row || {}) + '<div id="docsFixesPane"></div>';
     docsWireView(host, courseId, kind, fid);
     docsAltPane($('#docsFixesPane'), courseId, kind, fid, report);

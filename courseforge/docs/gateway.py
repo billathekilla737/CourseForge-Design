@@ -664,6 +664,9 @@ class Item:
                         "stale": self.verify.get("fixes_sha") != self.fixes_sha}
                        if self.verify else None),
             "pushed_at": (self.push or {}).get("at"),
+            # The file that took an old .ppt/.doc's place, so "Open in Canvas"
+            # opens what students now see and not the hidden original.
+            "new_id": (self.push or {}).get("new_id") if (self.push or {}).get("replace") else None,
             "canvas_changed": bool(self.extra.get("canvas_changed")),
             "problem": self._problem(),
             **s,

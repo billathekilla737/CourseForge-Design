@@ -18,6 +18,24 @@ from __future__ import annotations
 
 from ..routing import HTTPError, route
 from . import core
+# Feature modules of the visit. Each registers its own routes and hooks when
+# imported (docs/VISIT-EXTENSIONS.md). The order is the order their "start
+# here" lines appear on the report card: approval and overdue follow-ups first.
+from . import safety, board, checks, sections, estimate  # noqa: F401,E401
+
+# Said outright, not left to whichever module happened to be imported first
+# (a test or a command-line verb may import one on its own): the report card
+# keeps only the first eight lines, so what matters most must come first.
+_ORDER = ("safety", "board", "checks", "sections", "estimate")
+
+
+def _rank(fn) -> int:
+    name = fn.__module__.rsplit(".", 1)[-1]
+    return _ORDER.index(name) if name in _ORDER else len(_ORDER)
+
+
+core.CARD_EXTRAS.sort(key=_rank)
+core.SUMMARY_EXTRAS.sort(key=_rank)
 
 AREA = "visit"
 PREFIX = "/api/visit/{cid}"

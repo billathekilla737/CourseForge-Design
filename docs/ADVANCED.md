@@ -151,8 +151,75 @@ the first tab in every course, and none of it writes to Canvas.
    the score, what is still with the instructor and what is still with the
    designer. **Print or save as PDF**, or **Copy as text** for an email.
 
+The Visit tab has four more parts, and the home page one:
+
+5. **More checks.** Four things the accessibility scans do not look at. One
+   button reads the course and saves the results on this computer.
+   - *Files nothing links to*: course files that no page, assignment,
+     discussion, quiz description, the syllabus or a module points at. Ask the
+     instructor whether they are still used before fixing them. Quiz questions
+     and announcements are not read, so a file used only there shows up too.
+   - *Videos to check for captions*: every embedded or linked video with the
+     page it is on. Whether a video has captions cannot be told from here, so
+     each has a tick you set once you have looked.
+   - *Links that do not work*: every outside link is tried, eight at a time,
+     with an 8 second limit. Nothing but the request goes out: no Canvas token
+     and no cookie, and an address on a local or private network is never
+     opened. "Open it by hand" means the site turned the check away or was slow;
+     the link may well work.
+   - *Dates, terms and contact details*: an earlier term's name, a full date in
+     an earlier year, office hours and email addresses. Only clear cases are
+     listed; **This is fine** takes one off the list.
+6. **Sign-off and undo.**
+   - *Instructor sign-off* lists what is fixed on this computer and not in
+     Canvas yet. The instructor's name, a tick and **Record the instructor's
+     approval** keep who agreed, when, with which designer and to exactly what,
+     in the course's visit folder and in the tamper-evident record. It is a
+     record, not a lock: uploads still ask first, and work prepared after a
+     sign-off is shown as not covered.
+   - *Undo this visit* lists every change CourseForge made in Canvas since the
+     visit started. **Undo this** puts one back; **Undo everything from this
+     visit** walks them newest first. Each one shows the usual confirmation
+     before anything changes, and the walk stops if you cancel. A change with
+     no way back says why. Only the most recent restyle of the pages can be put
+     back, because Restore keeps the originals of the last restyle only.
+7. **Other sections.** When the instructor teaches several sections of one
+   course (same course code, same term), the answers given here are carried to
+   the files that are byte-for-byte the same in the other sections, so nobody
+   is asked twice. A person's answer in the other section is never replaced.
+   It writes to this computer only; upload the sections together from **ADA
+   file compliance** or **Batch Course Restyle** on the home page.
+8. **Status and follow-ups** (bottom of the report card). Where the course
+   stands (not started, in progress, waiting on the instructor, done) and
+   notes for later, each with an optional date. **Your course board** on the
+   home page gathers them: follow-ups overdue or due in the next 7 days, then
+   the courses by status. It is this designer's own board, kept on this
+   computer.
+
+A time estimate appears beside **Get them ready** once this computer has
+prepared a course, worked out from how long earlier runs took.
+
 Its files live in `<course>/visit/`: `prep.json`, `policies.json`, `ask.json`,
-`session.json` and `sessions.json` (earlier visits).
+`session.json`, `sessions.json` (earlier visits), `checks.json`,
+`checks-marks.json`, `signoffs.json`, `undone.json`, `board.json` and
+`carried.json`. Beside the course folders: `visit-prep-history.jsonl` (how long
+each prep took) and `visit-board-index.json` (the home page's board).
+
+### Presenter view
+
+**Presenter view** in the header (Alt+P) is for when the instructor is looking
+at the screen, in the office or on a shared screen. Everything is a step
+larger, before-and-after panes and the file viewers get more room, and what
+only the designer needs is put away: folder paths on this computer, the Claude
+model picker, the token button, the storage bar and the scrolling job log.
+Buttons, confirmations and errors are never hidden. The choice is remembered.
+
+### Open in Canvas
+
+Pages, assignments, discussions, quizzes, Word and PowerPoint files and PDFs
+each carry an **Open in Canvas** link, and the course's own page has **Open
+this course in Canvas**. Each opens that item in a new tab, at the Canvas
+address this app is connected to.
 
 ## Old .ppt and .doc files
 

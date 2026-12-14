@@ -274,7 +274,9 @@
         const row = rows[+btn.dataset.undo];
         const undo = row.undo;
         runMaybeJob('Rolling back: ' + clamp(row.sentence, 60),
-          token => api(undo.route, { body: { ...(undo.body || {}), confirm: token } }),
+          // `apply` first: a restyle recorded before the body carried it would
+          // otherwise get the restore's preview back and be reported as done.
+          token => api(undo.route, { body: { apply: true, ...(undo.body || {}), confirm: token } }),
           res => { setStatus('rolled back', 'ok'); if (opts.onChange) opts.onChange(res); },
           { title: 'Roll this change back?', verb: 'Yes, roll it back' });
       };
@@ -899,12 +901,51 @@
     if (all) all.onclick = () => opts.onDescribeAll(items);
   }
 
+  /* ------------------------------------------------------ Open in Canvas */
+  /* One click from an item here to the same item in Canvas, so the designer
+     can show the instructor the live result. The address is built only from
+     the Canvas address this app is connected to (S.health.base_url), the
+     course id and the item's own id as the server sent it, never from text
+     inside course content. No known address, no link: a missing link is
+     better than a broken one. */
+  function canvasBase() {
+    const raw = S.health && S.health.base_url;
+    if (typeof raw !== 'string' || !raw.trim()) return '';
+    let u;
+    try { u = new URL(raw.trim()); } catch (_) { return ''; }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    return u.origin + u.pathname.replace(/\/+$/, '');
+  }
+
+  /* canvasUrl(cid) is the course; canvasUrl(cid, 'files', id) one file. Every
+     piece is encoded, and an empty piece means no address at all. */
+  function canvasUrl(courseId, ...parts) {
+    const root = canvasBase();
+    if (!root || courseId == null || String(courseId) === '') return '';
+    if (parts.some(p => p == null || String(p) === '')) return '';
+    return root + '/courses/' + encodeURIComponent(String(courseId))
+      + parts.map(p => '/' + encodeURIComponent(String(p))).join('');
+  }
+
+  /* A quiet text link. Its accessible name starts with the words on screen
+     and then names the item, so a speech user can say what they see and a
+     screen reader user hears which item and that a new tab opens. */
+  function canvasLink(href, name, opts = {}) {
+    if (!href) return '';
+    const text = opts.text || 'Open in Canvas';
+    const label = text + (name ? ': ' + String(name) : '') + ' (opens in a new tab)';
+    return `<a class="cvOpen${opts.cls ? ' ' + esc(opts.cls) : ''}" href="${esc(href)}" target="_blank" rel="noopener"`
+      + ` aria-label="${esc(label)}">${esc(text)}</a>`;
+  }
+
   Object.assign(window, {
     areaHead, areaTabs, renderGateway, AltGrid, needCards, emptyState, renderLedger,
     statStrip, pill, lanePill, verdictPill, statePill, poll, runMaybeJob, fmtBytes,
+    canvasUrl, canvasLink,
   });
   Object.assign(window.Studio || (window.Studio = {}), {
     areaHead, areaTabs, renderGateway, AltGrid, needCards, emptyState, renderLedger,
     statStrip, pill, lanePill, verdictPill, statePill, poll, runMaybeJob,
+    canvasUrl, canvasLink,
   });
 })();

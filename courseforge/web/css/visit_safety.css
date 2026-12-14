@@ -1,0 +1,42 @@
+/* Sign-off and undo (visit_safety.js). Colours come from the tokens in style.css. */
+
+.suPart{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 22px;margin:0 0 14px}
+.suPart>h2{margin:0 0 8px;font:700 21px/1.3 var(--serif)}
+.suH3{margin:14px 0 6px;font-size:15px}
+.suWaiting{margin:0 0 10px;padding-left:22px;font-size:15px;line-height:1.7}
+
+.suApproved{margin:12px 0;padding:12px 16px;background:var(--bg);border-left:4px solid var(--zone);
+  border-radius:0 var(--radius) var(--radius) 0;font-size:14.5px}
+.suApproved p{margin:0 0 4px}
+.suApproved ul{margin:4px 0 0;padding-left:20px}
+.suApproved.old{border-left-color:var(--line)}
+.suNote{margin-top:6px!important}
+.suEarlier{margin-top:12px;font-size:14px}
+.suEarlier summary{cursor:pointer;color:var(--edit)}
+.suEarlier summary:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+
+.suForm{margin-top:10px;max-width:640px}
+.suLbl{display:block;font-weight:600;font-size:13.5px;margin:10px 0 4px}
+.suForm input[type=text],.suForm textarea{width:100%;font-size:15px;padding:8px 10px;
+  border:1px solid var(--muted);border-radius:var(--radius);background:var(--panel);color:var(--ink)}
+.suForm input[type=text]:focus-visible,.suForm textarea:focus-visible{outline:2px solid var(--zone);outline-offset:1px}
+.suForm [aria-invalid="true"]{border-color:var(--danger)}
+.suTick{display:flex;align-items:flex-start;gap:8px;margin:12px 0 2px;font-size:15px;font-weight:600;cursor:pointer}
+.suTick input{width:18px;height:18px;margin-top:2px;flex:none;accent-color:var(--zone)}
+.suTick input:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.suTick input[aria-invalid="true"]{outline:2px solid var(--danger);outline-offset:2px}
+.suActs{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+
+.suWalk{margin:8px 0;font-size:14px;font-weight:600;color:var(--ink)}
+.suWalk:empty{display:none}
+.suBar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 10px}
+.suTable{width:100%}
+.suTable td{vertical-align:top}
+.suWhen{white-space:nowrap}
+.suAct{min-width:12em}
+.suWhy{display:block;margin-top:4px;font-size:12.5px;color:var(--muted)}
+.suDone td{color:var(--muted)}
+
+@media print{
+  .suForm,.suBar,.suAct button{display:none!important}
+}

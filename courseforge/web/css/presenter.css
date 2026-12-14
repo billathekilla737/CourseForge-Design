@@ -1,0 +1,131 @@
+/* presenter.css: presenter view, switched on by presenter.js with
+   body.presenting. For an instructor watching across a desk or over a shared
+   screen: a step larger to read, more room for before and after, and the
+   details only the designer needs set aside.
+
+   Rules that hold here:
+   - Every selector starts with body.presenting, so nothing changes when the
+     view is off.
+   - All of it sits inside @media screen, so printing produces exactly what it
+     always did.
+   - Size and visibility only. Colours come from the tokens in style.css, so
+     light and dark keep the contrast they already pass.
+   - Nothing hidden here is a button the designer needs, a confirmation, an
+     error, or the Stop button. What is hidden is display:none, gone for
+     everyone alike, so a screen reader never hears something a sighted person
+     cannot see or use. */
+
+@media screen {
+
+  /* ---------------------------------------------- a step larger to read */
+  /* The app sizes its type in pixels, so a root font size would move almost
+     nothing. zoom scales each region whole, type, spacing and hit targets
+     together, and the layouts reflow at the larger size: at 1280 px wide the
+     page lays out as it would at about 1070 px, which every screen here
+     already handles without scrolling sideways. Regions, not <body>: the body
+     is the full-height frame, and zooming it would push its bottom edge off
+     screen. Menus placed at the mouse (the job chip's right-click menu) are
+     left alone, so they still open where the click was. */
+  body.presenting > header,
+  body.presenting > #areaBar,
+  body.presenting > #banners,
+  body.presenting > section,
+  body.presenting > #modalHost { zoom: 1.2 }
+
+  /* Heights given in vh are divided by the zoom, so a dialog or a viewer
+     never grows taller than the window whichever way the browser applies
+     zoom to viewport units. */
+  body.presenting .modal { max-height: calc(94vh / 1.2) }
+
+  /* Tables: more air between lines and rows, easier to follow a row across. */
+  body.presenting th,
+  body.presenting td { line-height: 1.65 }
+  body.presenting .gwTable th,
+  body.presenting .gwTable td,
+  body.presenting .pdfTable th,
+  body.presenting .pdfTable td,
+  body.presenting .a11yTable th,
+  body.presenting .a11yTable td { padding-top: 10px; padding-bottom: 10px }
+
+  /* Larger hit targets, on top of the zoom. */
+  body.presenting .btn { min-height: 32px }
+  body.presenting .btn.sm { min-height: 28px }
+  body.presenting .chip { padding: 6px 11px }
+  body.presenting .gwPick input,
+  body.presenting .a11yPick { width: 18px; height: 18px }
+
+  /* The marker: small, beside the toggle, so the designer knows it is on.
+     It uses the header's own tokens, which pass on navy in both themes. */
+  body.presenting .presMark {
+    display: inline-flex; align-items: center;
+    font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--muted); white-space: nowrap;   /* plain words: a pill here read as a second button */
+  }
+
+  /* --------------------------------- what only the designer needs to see */
+  /* Each one below is reading matter for the designer, not something to act
+     on to carry on with the work:
+     - .presentHide: tagged in the scripts this view owns (a raw course id).
+     - the Claude model picker and the Canvas token button in the header.
+     - the Canvas storage bar on the home page.
+     - the job dialog's scrolling log; its headline, progress bar, live rows,
+       Stop and Close all stay, and a failure is in the headline.
+     - "How this is measured" under the report card score, already folded
+       away behind a disclosure.
+     - the gateway's "Shift-click selects a range" tip.
+     - folder paths on this computer: Build's manifest and rubric lines, the
+       Record's "On this PC at ..." line, the Tools export folder (its Open
+       folder button stays), and the Assistant's working folder. */
+  body.presenting .presentHide,
+  body.presenting > header .modelPick,
+  body.presenting #btnToken,
+  body.presenting #storageBar,
+  body.presenting #jobLog,
+  body.presenting .vsScoreNote details,
+  body.presenting .gwSelHint,
+  body.presenting .bdPath,
+  body.presenting #areaBody p.muted:has(> code),
+  body.presenting #recWhere p:has(> code),
+  body.presenting .toolsHint > code,
+  body.presenting #asstFacts dd.mono,
+  body.presenting #asstFacts dt:has(+ dd.mono),
+  body.presenting #bdMfEmpty .empty > p,
+  body.presenting #bdRbEmpty .empty > p { display: none !important }
+
+  /* Build's two empty states name a folder on this computer inside their one
+     sentence. The same news, without the path. */
+  body.presenting #bdMfEmpty .empty::before,
+  body.presenting #bdRbEmpty .empty::before { display: block; margin: 0 0 4px; line-height: 1.6 }
+  body.presenting #bdMfEmpty .empty::before {
+    content: "There is no manifest in this course yet. Nothing is pushed to Canvas until you ask, and the dry run comes first.";
+  }
+  body.presenting #bdRbEmpty .empty::before {
+    content: "No rubric definitions in this course yet. Nothing is pushed to Canvas until you ask, and the dry run comes first.";
+  }
+
+  /* ------------------------------------- more room for before and after */
+  /* Pages: a narrower list of items, taller before and after panes. */
+  body.presenting .a11yItems { max-height: calc(84vh / 1.2) }
+  body.presenting .a11yPanes .paperFrame { max-height: calc(88vh / 1.2) }
+
+  /* The Word and PowerPoint viewer in Review, and the PDF viewer. */
+  body.presenting .docsViewHost { height: calc(90vh / 1.2) }
+  body.presenting .docxHost,
+  body.presenting .pdfHost { height: calc(90vh / 1.2) }
+  body.presenting .modal.pdfViewModal { width: min(1240px, 100%) }
+  /* The dialog is at most 94vh (above); its title, the Original/Fixed
+     switch and Close take about 175px, so the pages get what is left and
+     Close never scrolls out of sight. */
+  body.presenting .pdfViewHost { height: max(300px, calc(94vh / 1.2 - 175px)) }
+
+  /* Visit, Questions: a bigger picture. */
+  body.presenting .vsAskPic img { max-height: calc(70vh / 1.2) }
+
+  /* Wide screens only: below these widths the areas already stack. */
+  @media (min-width: 901px) {
+    body.presenting .a11yReview { grid-template-columns: minmax(200px, 250px) minmax(0, 1fr) }
+  }
+  @media (min-width: 1001px) {
+    body.presenting .vsAsk { grid-template-columns: minmax(0, 1fr) 240px }
+  }
+}

@@ -365,6 +365,7 @@
       + (r.state !== 'not fetched'
         ? '<button type="button" class="btn sm pdfViewBtn" data-view-pdf="' + esc(r.id) + '"'
           + ' aria-label="View ' + esc(r.name) + '">View</button>' : '')
+      + pdfCanvasLink(r)
       + '</th>'
       + '<td>' + problemCell(r.problem) + '</td>'
       + '<td class="num">' + (r.pages == null ? '<span class="muted">?</span>' : r.pages) + '</td>'
@@ -374,6 +375,14 @@
       + '<td>' + compliance + '</td>'
       + '<td>' + alt + '</td>'
       + '</tr>';
+  }
+
+  /* Open in Canvas: <Canvas address>/courses/<cid>/files/<file id>, built from
+     the connected address and the id the server listed, never from a name. */
+  function pdfCanvasLink(r) {
+    if (!has('canvasUrl') || !has('canvasLink') || !r) return '';
+    const href = canvasUrl(S.pdf.courseId, 'files', r.id);
+    return href ? ' ' + canvasLink(href, r.name || '', { cls: 'pdfCanvasLink' }) : '';
   }
 
   /* ------------------------------------------------------- the viewer */

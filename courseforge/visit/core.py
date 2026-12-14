@@ -10,6 +10,7 @@ Apply, which ask first.
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -22,6 +23,13 @@ from ..pdf import course_pdfs
 
 MAX_ALT = 110
 OFFICE = ("pptx", "docx")
+
+# Plug-in points (docs/VISIT-EXTENSIONS.md). A feature module appends to these
+# at import; a hook that raises is skipped, never fatal to the page.
+#   CARD_EXTRAS:    fn(app, cid) -> {"first": [{"text", "href"}], "<name>": {...}}
+#   SUMMARY_EXTRAS: fn(app, cid, summary) -> {"title": str, "lines": [str]} | None
+CARD_EXTRAS: list = []
+SUMMARY_EXTRAS: list = []
 
 
 # ------------------------------------------------------------------ helpers
@@ -80,12 +88,15 @@ def prepare(app, course_ids, fix_pdfs: bool = True, log=gateway.QUIET) -> dict:
 
         def step(label, fn):
             log(f"{name}: {label}", n - 1, len(ids))
+            t0 = time.perf_counter()
             try:
                 note = fn()
-                steps.append({"what": label, "ok": True, "note": note or ""})
+                steps.append({"what": label, "ok": True, "note": note or "",
+                              "seconds": round(time.perf_counter() - t0, 1)})
             except Exception as exc:  # noqa: BLE001 -- one bad step must not stop the rest
                 errors.append(f"{label}: {type(exc).__name__}: {exc}"[:300])
-                steps.append({"what": label, "ok": False, "note": str(exc)[:200]})
+                steps.append({"what": label, "ok": False, "note": str(exc)[:200],
+                              "seconds": round(time.perf_counter() - t0, 1)})
                 log(f"{name}: {label} did not finish: {exc}")
 
         def pages():
@@ -127,14 +138,55 @@ def prepare(app, course_ids, fix_pdfs: bool = True, log=gateway.QUIET) -> dict:
         step("PDFs", pdfs)
         step("the syllabus statements", syllabus)
 
-        rec = {"at": now_iso(), "steps": steps, "errors": errors, "fix_pdfs": bool(fix_pdfs)}
+        rec = {"at": now_iso(), "steps": steps, "errors": errors, "fix_pdfs": bool(fix_pdfs),
+               "seconds": round(sum(s.get("seconds") or 0 for s in steps), 1),
+               "counts": _file_counts(app, cid)}
         _write(vdir(app, cid) / "prep.json", rec)
+        _remember_timing(app, cid, rec)
         out.append({"course_id": cid, "name": name, "errors": errors,
                     "steps": steps, "ok": not errors})
         log(f"{name}: ready" + (f", with {_n(len(errors), 'problem')}" if errors else ""),
             n, len(ids))
     return {"courses": out, "prepared": len(out),
             "failures": [f"{c['name']}: {e}" for c in out for e in c["errors"]]}
+
+
+PREP_HISTORY = "visit-prep-history.jsonl"
+
+
+def history_path(app, cid) -> Path:
+    """One file beside the course folders: how long each prep took, so the
+    next one can say "about 12 minutes" (visit/estimate.py reads it)."""
+    return Path(app.course_dir(cid)).parent / PREP_HISTORY
+
+
+def _file_counts(app, cid) -> dict:
+    counts = {}
+    for kind_id in OFFICE:
+        try:
+            listed = gateway.listed_files(app, cid, gateway.KINDS[kind_id])
+            counts[kind_id] = len(listed.get("files") or [])
+        except Exception:  # noqa: BLE001
+            counts[kind_id] = 0
+    try:
+        counts["pdf"] = len((course_pdfs.listed(app, cid) or {}).get("files") or [])
+    except Exception:  # noqa: BLE001
+        counts["pdf"] = 0
+    m = load_manifest(a11y_workdir(app.course_dir(cid))) or {}
+    counts["pages"] = len(m.get("items") or [])
+    return counts
+
+
+def _remember_timing(app, cid, rec: dict) -> None:
+    line = {"at": rec["at"], "course_id": str(cid), "seconds": rec["seconds"],
+            "fix_pdfs": rec["fix_pdfs"], "counts": rec["counts"], "ok": not rec["errors"],
+            "steps": [{"what": s["what"], "seconds": s.get("seconds") or 0, "ok": s["ok"]}
+                      for s in rec["steps"]]}
+    try:
+        with open(history_path(app, cid), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line) + "\n")
+    except OSError:
+        pass                      # an estimate is a nicety; prep already succeeded
 
 
 def prep_status(app, course_ids) -> list[dict]:
@@ -293,6 +345,15 @@ def card(app, cid) -> dict:
         first.append({"text": _n(len(open_q), "question") + " only the instructor can answer",
                       "href": f"#/c/{cid}/visit/ask"})
 
+    extras: dict = {}
+    for fn in CARD_EXTRAS:
+        try:
+            got = dict(fn(app, cid) or {})
+            first.extend(got.pop("first", None) or [])
+            extras.update(got)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{getattr(fn, '__module__', 'extra')}: {type(exc).__name__}: {exc}"[:200])
+
     looked = sum(s["looked_at"] for s in sections)
     return {
         "course_id": str(cid), "course": course_name(app, cid),
@@ -309,7 +370,8 @@ def card(app, cid) -> dict:
         "policies": ({"summary": pol.get("summary"), "missing": pol.get("missing") or [],
                       "empty": bool(pol.get("empty")), "at": pol.get("at"),
                       "url": pol.get("url")} if pol else None),
-        "first": first[:6],
+        "first": first[:8],
+        "extras": extras,
         "questions": {"open": len(open_q), "total": len(questions)},
         "session": session(app, cid),
         "errors": errors,
@@ -594,8 +656,19 @@ def summary(app, cid, since: str | None = None) -> dict:
         lines += ["", "Still with you (the instructor):"] + [f"- {t}" for t in instructor_todo]
     if designer_todo:
         lines += ["", "Still with the designer:"] + [f"- {t}" for t in designer_todo]
+    out_extras = []
+    partial = {"course_id": str(cid), "course": c["course"], "covers": label, "since": start,
+               "session": sess, "card": c, "changes": rows}
+    for fn in SUMMARY_EXTRAS:
+        try:
+            got = fn(app, cid, partial)
+        except Exception:  # noqa: BLE001
+            got = None
+        if got and got.get("title") and got.get("lines"):
+            out_extras.append({"title": str(got["title"]), "lines": [str(x) for x in got["lines"]]})
+            lines += ["", f"{got['title']}:"] + [f"- {x}" for x in got["lines"]]
     return {"course_id": str(cid), "course": c["course"], "covers": label, "since": start,
-            "session": sess, "score": sc,
+            "session": sess, "score": sc, "extras": out_extras,
             "changes": [{"at": r.get("at"), "sentence": r.get("sentence"), "area": r.get("area"),
                          "url": r.get("url"), "count": r.get("count")} for r in rows],
             "instructor_todo": instructor_todo, "designer_todo": designer_todo,

@@ -12,7 +12,12 @@
 <link rel="stylesheet" href="css/docs.css?v=convert-1">
 <link rel="stylesheet" href="css/pdf.css?v=view-2">
 <link rel="stylesheet" href="css/content.css?v=audit-1">
-<link rel="stylesheet" href="css/visit.css?v=visit-1">
+<link rel="stylesheet" href="css/visit.css?v=visit-2">
+<link rel="stylesheet" href="css/visit_checks.css?v=1">
+<link rel="stylesheet" href="css/visit_safety.css?v=1">
+<link rel="stylesheet" href="css/visit_board.css?v=1">
+<link rel="stylesheet" href="css/visit_sections.css?v=1">
+<link rel="stylesheet" href="css/presenter.css?v=1">
 <link rel="stylesheet" href="css/courseops.css?v=mgccc-1">
 <link rel="stylesheet" href="css/assistant.css">
 <link rel="stylesheet" href="css/home.css?v=design-2">
@@ -57,6 +62,8 @@
   <div id="pickerBody"></div>
   <!-- hub.js paints "Across courses" here -->
   <div id="pickerStrip"></div>
+  <!-- visit_board.js paints the designer's own course board and follow-ups here -->
+  <div id="pickerBoard"></div>
   <div id="storageBar"></div>
 </section>
 
@@ -97,19 +104,25 @@
      boot call. An area script that does not exist yet is a 404 the page
      shrugs off; its hub card says "Not installed". -->
 <script src="js/core.js?v=visit-1"></script>
-<script src="js/components.js?v=gaps-1"></script>
+<script src="js/components.js?v=visit2-1"></script>
 <script src="js/home.js?v=design-2"></script>
-<script src="js/hub.js?v=visit-1"></script>
-<script src="js/a11y.js?v=audit-1"></script>
+<script src="js/hub.js?v=visit2-1"></script>
+<script src="js/a11y.js?v=visit2-1"></script>
 <script src="js/files.js"></script>
-<script src="js/docs.js?v=convert-2"></script>
-<script src="js/pdf.js?v=view-1"></script>
+<script src="js/docs.js?v=visit2-1"></script>
+<script src="js/pdf.js?v=visit2-1"></script>
 <script src="js/content.js?v=audit-1"></script>
 <script src="js/courseops.js?v=audit-1"></script>
 <script src="js/assistant.js?v=audit-1"></script>
 <script src="js/record.js?v=design-1"></script>
 <script src="js/reports.js?v=audit-1"></script>
-<script src="js/visit.js?v=visit-1"></script>
+<script src="js/visit.js?v=visit2-1"></script>
+<script src="js/visit_checks.js?v=1"></script>
+<script src="js/visit_safety.js?v=1"></script>
+<script src="js/visit_board.js?v=1"></script>
+<script src="js/visit_sections.js?v=1"></script>
+<script src="js/visit_estimate.js?v=1"></script>
+<script src="js/presenter.js?v=1"></script>
 <script src="js/boot.js"></script>
 <script type="module" src="js/officeview.js?v=view-1"></script>
 <script type="module" src="js/pdfview.js?v=view-1"></script>

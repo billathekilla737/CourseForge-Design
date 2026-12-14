@@ -401,7 +401,7 @@ def push_(req):
                           % (result["phrase"], result["look"]),
                           url="%s/courses/%s/pages" % (_base_url(app), cid),
                           count=result["written_count"], kind="a11y.push",
-                          undo={"route": "/a11y/%s/html/restore" % cid, "body": {}})
+                          undo={"route": "/a11y/%s/html/restore" % cid, "body": {"apply": True}})
         log("done: %d written, %d error(s), %d live check(s) failed"
             % (result["written_count"], len(result["errors"]), result["live_fails"]), 3, 3)
         result["state"] = build_state(app, cid)

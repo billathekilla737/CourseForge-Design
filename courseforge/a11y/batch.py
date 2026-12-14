@@ -175,7 +175,7 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
                                   "as part of a batch run" % (result["phrase"], look),
                                   url="%s/courses/%s/pages" % (getattr(ctx.cfg, "base_url", ""), cid),
                                   count=result["written_count"], kind="a11y.push",
-                                  undo={"route": "/a11y/%s/html/restore" % cid, "body": {}})
+                                  undo={"route": "/a11y/%s/html/restore" % cid, "body": {"apply": True}})
                 except Exception as exc:  # noqa: BLE001
                     row["error"] = str(exc)[:400]
                     row["push"] = "FAILED"

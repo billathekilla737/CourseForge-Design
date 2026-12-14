@@ -14,6 +14,22 @@
   'use strict';
 
   S.visit = S.visit || { askFilter: 'open', askAt: null, since: 'session' };
+  /* Plug-in points (docs/VISIT-EXTENSIONS.md). A feature script loaded after
+     this one adds to them; nothing here has to change for a new feature.
+       tabs:        [{ id, label, open(cid, body, rest) }]  extra tabs, before Summary
+       cardExtras:  [fn(cid, card, el)]  a section under the report card; fill `el`
+       estimate:    fn({ course_ids, fix_pdfs }) -> Promise<string>  "about 12 minutes" */
+  window.Studio = window.Studio || {};
+  const EXT = (Studio.visit = Studio.visit || {});
+  EXT.tabs = EXT.tabs || [];
+  EXT.cardExtras = EXT.cardExtras || [];
+  const allTabs = () => [TABS[0], TABS[1], ...EXT.tabs.map(t => ({ id: t.id, label: t.label })), TABS[2]];
+  const estimateInto = (node, ask) => {
+    if (!node || typeof EXT.estimate !== 'function') return;
+    Promise.resolve().then(() => EXT.estimate(ask))
+      .then(text => { if (node.isConnected) node.textContent = text ? ' ' + text : ''; })
+      .catch(() => {});
+  };
   const base = cid => '/visit/' + encodeURIComponent(cid);
   const n1 = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
   const when = iso => (typeof fmtDate === 'function' && fmtDate(iso)) || iso || '';
@@ -25,7 +41,7 @@
 
   async function openVisit(cid, rest) {
     rest = Array.isArray(rest) ? rest : [];
-    const tab = TABS.some(t => t.id === rest[0]) ? rest[0] : 'card';
+    const tab = allTabs().some(t => t.id === rest[0]) ? rest[0] : 'card';
     S.visit.courseId = String(cid);
     showView('area');
     await courseCrumbs(cid, [{ label: 'Visit' }]);
@@ -33,9 +49,23 @@
     $('#headerActions').innerHTML = '';
     areaHead('Visit', 'For the hour with the instructor: where the course stands, what only '
       + 'they can answer, and what to hand them at the end. Nothing here changes Canvas.');
-    areaTabs(TABS, tab, id => { if (id !== tab) location.hash = '#/c/' + cid + '/visit/' + id; });
-    const body = $('#areaBody');
+    areaTabs(allTabs(), tab, id => { if (id !== tab) location.hash = '#/c/' + cid + '/visit/' + id; });
+    // Each opening paints into its own box. Clicking from one tab to the next
+    // before the first has answered used to let the slow answer paint over the
+    // tab now showing; a box that has been replaced is no longer connected,
+    // and every tab checks that before it paints.
+    const body = document.createElement('div');
+    body.className = 'vsTabBody';
     body.innerHTML = '<p class="hint">Reading what is on this computer…</p>';
+    $('#areaBody').replaceChildren(body);
+    const ext = EXT.tabs.find(t => t.id === tab);
+    if (ext) {
+      try { return await ext.open(cid, body, rest.slice(1)); }
+      catch (err) {
+        body.innerHTML = `<div class="callout bad">This part could not be shown: ${esc(firstLine(err.message))}</div>`;
+        return;
+      }
+    }
     if (tab === 'ask') return openAsk(cid, body);
     if (tab === 'summary') return openSummary(cid, body);
     return openCard(cid, body);
@@ -108,7 +138,8 @@
       ${c.needs_prep ? `<div class="callout warn vsNoPrint"><b>This course has not been looked at yet.</b>
           Getting it ready reads the pages and downloads and checks the files. It takes a few minutes
           and writes nothing to Canvas.
-          <button class="btn primary" type="button" id="vsPrep">Get this course ready</button></div>` : ''}
+          <button class="btn primary" type="button" id="vsPrep">Get this course ready</button>
+          <span class="hint" id="vsPrepEta"></span></div>` : ''}
       ${(c.prep_errors || []).length ? `<div class="callout warn">Last time this course was prepared,
           ${esc(n1(c.prep_errors.length, 'step'))} did not finish: ${esc(c.prep_errors.join('; '))}</div>` : ''}
       <section class="vsCard" aria-labelledby="vsCardH">
@@ -132,6 +163,7 @@
           </article>
         </div>
       </section>
+      <div id="vsExtras"></div>
       <p class="hint vsNoPrint">${c.prepared_at ? 'Looked at ' + esc(when(c.prepared_at)) + '. ' : ''}
         <button class="btn sm" type="button" id="vsAgain">Look at the course again</button>
         <button class="btn sm" type="button" id="vsPrint">Print this page</button></p>`;
@@ -156,6 +188,17 @@
     const prep = $('#vsPrep');
     if (prep) prep.onclick = () => prepNow(cid, again);
     $('#vsAgain').onclick = () => prepNow(cid, again);
+    estimateInto($('#vsPrepEta'), { course_ids: [String(cid)], fix_pdfs: true });
+    const extras = $('#vsExtras');
+    EXT.cardExtras.forEach(fn => {
+      const el = document.createElement('section');
+      el.className = 'vsExtra';
+      extras.appendChild(el);
+      Promise.resolve().then(() => fn(cid, c, el)).then(html => {
+        if (typeof html === 'string') el.innerHTML = html;
+        if (!el.childNodes.length) el.remove();
+      }).catch(() => el.remove());
+    });
     $('#vsPrint').onclick = () => window.print();
   }
 
@@ -369,6 +412,8 @@
         ${list(s.instructor_todo, 'Nothing. There is nothing waiting on you.')}
         <h3>Still with the designer</h3>
         ${list(s.designer_todo, 'Nothing outstanding.')}
+        ${(s.extras || []).map(x => `<h3>${esc(x.title)}</h3>
+          <ul>${x.lines.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`).join('')}
       </article>`;
     $('#sumSince').onchange = ev => { S.visit.since = ev.target.value; openSummary(cid, body); };
     $('#sumPrint').onclick = () => window.print();
@@ -390,6 +435,15 @@
   }
 
   /* --------------------------------------------- across courses: prep ahead */
+  /* Two sections of one course share a title; Canvas's full name carries the
+     section number, so it is used whenever the short title would not tell
+     two rows apart. */
+  let prepTitles = {};
+  const prepName = c => {
+    const t = c.title || c.name || '';
+    return (prepTitles[t] > 1 && c.name) ? c.name : t;
+  };
+
   async function openPrep() {
     showView('reports');
     const host = $('#viewReports');
@@ -406,6 +460,8 @@
     const chosen = (S.term && S.term !== '__all') ? S.term : null;
     const term = chosen || (S.termInfo && S.termInfo.default) || null;
     const list = S.courses.filter(c => !c.excluded && (!term || c.term_label === term));
+    prepTitles = {};
+    list.forEach(c => { const t = c.title || c.name || ''; prepTitles[t] = (prepTitles[t] || 0) + 1; });
     let status = {};
     try {
       const got = await api('/visit/prep/status', { body: { course_ids: list.map(c => String(c.id)) } });
@@ -427,15 +483,16 @@
           <span class="hint">${esc(term || 'all terms')}</span><span class="spacer"></span>
           <label class="tick"><input type="checkbox" id="prepPdfs" checked> Also repair copies of the PDFs here
             <span class="hint">(slower, and the report card is fuller for it)</span></label>
-          <button class="btn primary" type="button" id="prepGo">Get them ready</button></div>
+          <button class="btn primary" type="button" id="prepGo">Get them ready</button>
+          <span class="hint" id="prepEta"></span></div>
         <table class="gwTable"><caption class="srOnly">Courses, and when each was last looked at</caption>
           <thead><tr><th scope="col" class="gwPick"><span class="srOnly">Pick</span></th><th scope="col">Course</th>
             <th scope="col">Last looked at</th><th scope="col"></th></tr></thead>
           <tbody>${list.map(c => {
             const r = status[String(c.id)] || {};
             return `<tr><td class="gwPick"><input type="checkbox" data-prep="${esc(c.id)}"
-                ${picked.has(String(c.id)) ? 'checked' : ''} aria-label="Get ${esc(c.title || c.name)} ready"></td>
-              <td><b>${esc(c.title || c.name)}</b></td>
+                ${picked.has(String(c.id)) ? 'checked' : ''} aria-label="Get ${esc(prepName(c))} ready"></td>
+              <td><b>${esc(prepName(c))}</b></td>
               <td>${r.prepared_at ? esc(when(r.prepared_at)) + ((r.errors || []).length
                 ? ' ' + pill(n1(r.errors.length, 'problem'), 'v-warn') : '')
                 : '<span class="muted">not yet</span>'}</td>
@@ -448,11 +505,16 @@
       go.disabled = !picked.size;
       go.textContent = picked.size ? 'Get ' + n1(picked.size, 'course') + ' ready' : 'Get them ready';
       go.title = picked.size ? '' : 'Tick at least one course';
+      const eta = $('#prepEta');
+      if (eta) eta.textContent = '';
+      if (picked.size) estimateInto(eta, { course_ids: [...picked], fix_pdfs: $('#prepPdfs').checked });
     };
     host.querySelectorAll('[data-prep]').forEach(cb => {
       cb.onchange = () => { if (cb.checked) picked.add(cb.dataset.prep); else picked.delete(cb.dataset.prep); paintGo(); };
     });
     paintGo();
+    // Repairing PDFs is the slow part, so the time hint follows this tick too.
+    $('#prepPdfs').onchange = paintGo;
     go.onclick = () => {
       const ids = [...picked];
       runJob('Getting ' + n1(ids.length, 'course') + ' ready',

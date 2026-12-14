@@ -1,0 +1,17 @@
+/* The "Other sections" tab of the Visit area. Colours come from the tokens
+   in style.css. */
+
+.vsSecsNone{margin:0;font-size:14.5px}
+.vsSecsTable{margin:0 0 12px}
+.vsSecsTable th[scope=row]{text-align:left;font-weight:600;font-size:14px;text-transform:none;letter-spacing:0;color:var(--ink)}
+.vsSecsTable td p{margin:0 0 4px;font-size:13.5px}
+.vsSecsWho{display:block;font-weight:400;font-size:12.5px}
+.vsSecsFiles{list-style:none;margin:0;padding:0;font-size:13px;line-height:1.5}
+.vsSecsActs{display:flex;flex-direction:column;gap:8px;margin:0 0 14px}
+.vsSecsAct{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vsSecsTable input[type=checkbox]:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.vsSecsDone h3{margin:0 0 6px;font-size:15px}
+.vsSecsResult{margin:0 0 10px;padding-left:20px;font-size:14px;line-height:1.55}
+.vsSecsResult>li{margin:0 0 6px}
+.vsSecsLeft{margin:4px 0 0;padding-left:18px;font-size:13px}
+.vsSecsDone a{color:var(--edit)}
