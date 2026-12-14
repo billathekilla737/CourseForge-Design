@@ -191,6 +191,24 @@ class ContentOps:
         return self._send_json("POST", f"/courses/{course_id}/quizzes/{quiz_id}/questions",
                                {"question": question})
 
+    # Question groups ("pick 5 of 20"). Canvas has no list endpoint for them:
+    # a group is found through the quiz_group_id its questions carry.
+    def quiz_group(self, course_id, quiz_id, group_id) -> dict:
+        return self.get(f"/courses/{course_id}/quizzes/{quiz_id}/groups/{group_id}")
+
+    def create_quiz_group(self, course_id, quiz_id, name: str, pick_count: int,
+                          question_points: float | None = None) -> dict:
+        """Form body with Canvas's quiz_groups[][...] keys. Canvas answers
+        {"quiz_groups": [group]}; the group itself is returned."""
+        fields: list[tuple[str, Any]] = [("quiz_groups[][name]", name or "Question group"),
+                                         ("quiz_groups[][pick_count]", int(pick_count or 1))]
+        if question_points is not None:
+            fields.append(("quiz_groups[][question_points]", question_points))
+        payload = self._post_form("POST", f"/courses/{course_id}/quizzes/{quiz_id}/groups", fields)
+        if isinstance(payload, dict) and isinstance(payload.get("quiz_groups"), list):
+            return payload["quiz_groups"][0] if payload["quiz_groups"] else {}
+        return payload or {}
+
     def update_quiz_question(self, course_id, quiz_id, question_id, question: dict) -> dict:
         return self._send_json("PUT", f"/courses/{course_id}/quizzes/{quiz_id}/questions/{question_id}",
                                {"question": question})

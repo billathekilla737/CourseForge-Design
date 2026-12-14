@@ -1112,7 +1112,7 @@ def push(app, cid, kind: Kind, file_ids=None, apply: bool = False,
     read the listing back, and return what was written for the ledger."""
     p = plan(app, cid, kind, file_ids, options, log)
     if not apply:
-        log(f"dry run: {p['count']} would be uploaded, {len(p['blocked'])} would not")
+        log(f"check first: {p['count']} would be uploaded, {len(p['blocked'])} would not")
         return p
     if p["count"] == 0:
         p["dry_run"] = False
@@ -1406,14 +1406,14 @@ def hub_status(app, cid) -> dict:
         if failed:
             bits.append(f"{failed} failed verify")
         if pushed:
-            bits.append(f"{pushed} pushed")
+            bits.append(f"{pushed} sent to Canvas")
         lines.append(f"{kind.label}: " + ", ".join(bits))
         for t in tool_needs(app, kind):
             if t not in needs:
                 needs.append(t)
     if not lines:
         lines.append("No document files listed yet. Fetch and scan downloads copies and "
-                     "reads them; nothing is pushed.")
+                     "reads them; nothing is sent to Canvas.")
     actions.append({"label": "PowerPoint", "href": f"#/c/{cid}/docs/pptx"})
     actions.append({"label": "Word", "href": f"#/c/{cid}/docs/docx"})
     return {"lines": lines, "badge": badge or None, "needs": needs, "actions": actions}

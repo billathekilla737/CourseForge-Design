@@ -209,7 +209,7 @@ def build_state(app, cid: str) -> dict:
 def _summary_sentence(manifest, counts, look, pushed_keys) -> str:
     if not manifest:
         return ("Nothing fetched yet. Fetch reads every page, assignment, discussion and "
-                "quiz body plus the syllabus into this folder. Nothing is pushed.")
+                "quiz description plus the syllabus into this folder. Nothing is sent to Canvas.")
     n = counts["fetched"]
     parts = ["%d items fetched %s" % (n, _ago(manifest.get("dumped_at")))]
     if counts["with_issues"]:
@@ -219,7 +219,7 @@ def _summary_sentence(manifest, counts, look, pushed_keys) -> str:
             counts["verified"], look,
             ", %d failing" % counts["failed"] if counts["failed"] else ""))
     if pushed_keys:
-        parts.append("%d pushed" % len(pushed_keys))
+        parts.append("%d sent to Canvas" % len(pushed_keys))
     return ", ".join(parts) + "."
 
 
@@ -248,11 +248,11 @@ def fetch(req):
     app = req.app
 
     def job(log):
-        log("fetching every HTML body (pages need one request each)")
+        log("fetching the text of every page and item (pages need one request each)")
         manifest = dump.dump(app.content, cid, _wd(app, cid), log,
                              course_label=_label(app, cid), base_url=_base_url(app))
         issues = sum(len(it.get("issues") or []) for it in manifest["items"])
-        log("fetched %d items; %d hard accessibility issue(s) found. Nothing is pushed."
+        log("fetched %d items; %d hard accessibility issue(s) found. Nothing is sent to Canvas."
             % (len(manifest["items"]), issues))
         st = build_state(app, cid)
         return {"fetched": len(manifest["items"]), "issues": issues, "state": st}
@@ -277,9 +277,9 @@ def transform(req):
     def job(log):
         log("restyling %d items with the %s look" % (len(manifest["items"]), look), 0, 2)
         summary = restyle.transform(wd, look)
-        log("verifying: visible text, links, images, ASCII, fills", 1, 2)
+        log("verifying: visible text, links, images, ASCII, background colours", 1, 2)
         report = restyle.verify(wd, log=lambda line: log(line))
-        log("verify: %d item(s), %d failed. Nothing is pushed."
+        log("verify: %d item(s), %d failed. Nothing is sent to Canvas."
             % (report["count"], report["fails"]), 2, 2)
         return {"transform": summary,
                 "verify": {k: v for k, v in report.items() if k != "items"},
@@ -380,7 +380,7 @@ def push_(req):
                             for r in p["skipped"]],
                 "sentence": push.confirm_sentence(p, _label(app, cid, load_manifest(wd)))}
     if not p["rows"]:
-        raise HTTPError(409, "Nothing to push: every restyled body is excluded, unchanged or empty.")
+        raise HTTPError(409, "Nothing to send to Canvas: every restyled item is left out, unchanged or empty.")
 
     def job(log):
         log("checking the verify report against the styled files", 0, 3)
@@ -397,12 +397,12 @@ def push_(req):
                            exclude=_exclude(wd, body))
         if result["written_count"]:
             ledger.record(app.course_dir(cid), AREA,
-                          "Replaced the bodies of %s with restyled versions (%s look)"
+                          "Replaced the page text of %s with restyled versions (%s look)"
                           % (result["phrase"], result["look"]),
                           url="%s/courses/%s/pages" % (_base_url(app), cid),
                           count=result["written_count"], kind="a11y.push",
                           undo={"route": "/a11y/%s/html/restore" % cid, "body": {"apply": True}})
-        log("done: %d written, %d error(s), %d live check(s) failed"
+        log("done: %d sent to Canvas, %d error(s), %d live check(s) failed"
             % (result["written_count"], len(result["errors"]), result["live_fails"]), 3, 3)
         result["state"] = build_state(app, cid)
         return result
@@ -423,7 +423,7 @@ def restore(req):
     if not (req.body or {}).get("apply", False):
         return {"dry_run": True, "plan": p}
     if not p["rows"]:
-        raise HTTPError(409, "Nothing to restore: no usable originals from the last push.")
+        raise HTTPError(409, "Nothing to restore: no usable originals from the last send to Canvas.")
 
     def job(log):
         label = _label(app, cid, load_manifest(wd))
@@ -438,7 +438,7 @@ def restore(req):
         result = push.restore(app.content, cid, wd, log)
         if result["written_count"]:
             ledger.record(app.course_dir(cid), AREA,
-                          "Put back the previous bodies of %s (undo of the restyle pushed %s)"
+                          "Put back the previous page text of %s (undo of the restyle sent to Canvas %s)"
                           % (result["phrase"], (p.get("pushed_at") or "")[:16].replace("T", " ")),
                           url="%s/courses/%s/pages" % (_base_url(app), cid),
                           count=result["written_count"], kind="a11y.restore")
@@ -646,8 +646,8 @@ def hub_status(app, course_id) -> dict:
     wd = _wd(app, course_id)
     m = load_manifest(wd)
     if not m:
-        return {"lines": ["HTML: not fetched yet. Fetch reads every page body into this "
-                          "folder; nothing is pushed."],
+        return {"lines": ["HTML: not fetched yet. Fetch reads the text of every page into this "
+                          "folder; nothing is sent to Canvas."],
                 "badge": None, "needs": [], "actions": [{"label": "Fix HTML", "href": href}]}
     items = m.get("items", [])
     line = "HTML: %d items" % len(items)
@@ -665,7 +665,7 @@ def hub_status(app, course_id) -> dict:
         if last_push.get("restored_at"):
             line += ", restored"
         else:
-            line += ", pushed"
+            line += ", sent to Canvas"
     issues = sum(1 for it in items if it.get("issues"))
     if issues and not m.get("verified_at"):
         line += "; %d with hard issues" % issues

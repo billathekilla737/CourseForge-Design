@@ -44,7 +44,7 @@
   };
 
   const LOOKS = [
-    { id: 'clean', label: 'Clean', hint: 'No background fills. Navy headings and borders only. Scores 0 use-of-colour advisories in Ally.' },
+    { id: 'clean', label: 'Clean', hint: 'No background colours. Navy headings and borders only. Scores 0 use-of-colour advisories in Ally.' },
     { id: 'hybrid', label: 'Hybrid', hint: 'Filled navy hero and footer. Adds advisory colour flags, about 2 per page.' },
     { id: 'rich', label: 'Rich', hint: 'Every component filled. Adds advisory colour flags, up to 7 per page.' },
   ];
@@ -115,7 +115,7 @@
     await courseCrumbs(cid, [{ label: 'Accessibility' }]);
     if (String(S.a11y.courseId) !== String(cid)) return;
     $('#headerActions').innerHTML = '';
-    areaHead('Accessibility', 'Two different jobs share this screen. Fix accessibility makes a file usable by a screen reader; Find and replace changes the words inside one. Nothing is pushed until you confirm.');
+    areaHead('Accessibility', 'Two different jobs share this screen. Fix accessibility makes a file usable by a screen reader; Find and replace changes the words inside one. Nothing is sent to Canvas until you confirm.');
     areaTabs(KINDS.map(k => ({ id: k.id, label: k.label, group: k.group, title: k.title })), kind, id => {
       if (id !== kind) location.hash = '#/c/' + cid + '/a11y/' + id;
     });
@@ -126,7 +126,7 @@
     const label = (KINDS.find(k => k.id === kind) || {}).label || kind;
     body.innerHTML = '';
     mountEmpty(body, 'The ' + label + ' fixer is not installed in this build, so there is nothing to '
-      + 'do here yet. Nothing has been pushed.', null, null);
+      + 'do here yet. Nothing has been sent to Canvas.', null, null);
   }
 
   /* --------------------------------------------------------- HTML gateway */
@@ -181,7 +181,7 @@
           render: it => (has('statePill') ? statePill(it.state) : esc(it.state || '')) },
       ],
       reviewRenderer: renderHtmlReview,
-      confirmTitle: 'Replace these bodies in Canvas?',
+      confirmTitle: 'Replace this page text in Canvas?',
       describeLabel: null,
       fetchLabel: 'Fetch & scan',
       // Fetch reads every body in the course whatever is ticked: say so.
@@ -191,7 +191,7 @@
       notReady: 'Pick a look and click Restyle & verify first',
       applyLabel: 'Apply',
       emptyText: 'Fetch reads every page, assignment, discussion and quiz body plus the syllabus '
-        + 'into a local folder and scans them. Nothing is pushed.',
+        + 'into a local folder and scans them. Nothing is sent to Canvas.',
     });
   }
 
@@ -233,7 +233,7 @@
     if (!host) return;
     host.innerHTML = ''
       + '<span class="spacer"></span>'
-      + '<button class="btn danger" id="a11yRestore" title="Put back the bodies the last push replaced">Restore previous bodies</button>';
+      + '<button class="btn danger" id="a11yRestore" title="Put back the page text the last send to Canvas replaced">Restore the previous page text</button>';
     $('#a11yRestore').onclick = () => runRestore(cid);
   }
 
@@ -248,7 +248,7 @@
     const c = state.counts || {};
     return 'Verified ' + (has('fmtDate') ? fmtDate(state.verified_at) : state.verified_at)
       + ' (' + state.look + ' look): ' + (c.verified || 0) + ' pass'
-      + (c.failed ? ', ' + c.failed + ' fail and will not be pushed' : '') + '.';
+      + (c.failed ? ', ' + c.failed + ' fail and will not be sent to Canvas' : '') + '.';
   }
 
   /* The card is the radio; the Example button sits beside it, not inside it.
@@ -327,12 +327,12 @@
     if (it.excluded) pills = pillHtml('left alone', 'warn');
     else if (!v) pills = pillHtml('not verified', 'muted');
     else if (v.ok) pills = pillHtml('text identical', 'ok') + pillHtml('links unchanged', 'ok') + pillHtml('images unchanged', 'ok');
-    else pills = v.issues.map(x => pillHtml(x, 'err')).join('') + pillHtml('excluded from push', 'warn');
+    else pills = v.issues.map(x => pillHtml(x, 'err')).join('') + pillHtml('will not be sent', 'warn');
     return '<div class="a11yItem" role="option" aria-selected="' + (selected ? 'true' : 'false') + '" data-key="' + esc(it.key) + '">'
       + '<button type="button" class="a11yItemBtn" data-key="' + esc(it.key) + '">' + esc(it.title || it.key) + '</button>'
       + ' <span class="pill">' + esc(it.kind) + '</span>'
       + (it.transform_note === 'wrapped' ? ' <span class="pill">heading added</span>' : '')
-      + (it.pushed ? ' <span class="pill ok">pushed</span>' : '')
+      + (it.pushed ? ' <span class="pill ok">sent to Canvas</span>' : '')
       + '<div class="a11yPills">' + pills + '</div>'
       + '<label class="a11yExcludeLbl"><input type="checkbox" class="a11yExclude" data-key="' + esc(it.key) + '"'
       + (it.excluded ? ' checked' : '') + '> Leave this one alone</label>'
@@ -359,7 +359,7 @@
     host.innerHTML = ''
       + '<div class="a11yLooks" role="radiogroup" aria-label="Look">' + LOOKS.map(l => lookCard(l, look)).join('') + '</div>'
       + (look !== 'clean'
-        ? '<div class="callout a11yWarn">The ' + esc(look) + ' look adds background fills, and Ally raises an '
+        ? '<div class="callout a11yWarn">The ' + esc(look) + ' look adds background colours, and Ally raises an '
           + 'advisory "use of colour" flag on every fill (about ' + (look === 'hybrid' ? '2' : '7')
           + ' per page). It lowers the score until each one is reviewed in Ally. Pick Clean for a compliance-driven pass.</div>'
         : '')
@@ -370,7 +370,7 @@
       + '<div class="a11yReview">'
       + '<div class="a11yItems" role="listbox" aria-label="Restyled items" id="a11yItems">'
       + (styled.length ? styled.map(it => itemRow(it, it.key === selectedKey)).join('')
-        : '<div class="a11yNone">Nothing restyled yet. Pick a look and click Restyle &amp; verify. Nothing is pushed.</div>')
+        : '<div class="a11yNone">Nothing restyled yet. Pick a look and click Restyle &amp; verify. Nothing is sent to Canvas.</div>')
       + '</div>'
       + '<div class="a11yPanesWrap"><p class="a11yPaneHead" id="a11yPaneHead"></p><div id="a11yPanes" class="a11yPanes"><div class="a11yNone">Select an item to compare before and after.</div></div></div>'
       + '</div>';
@@ -386,7 +386,7 @@
       () => api(base(cid) + '/transform', { body: { look: S.a11y.look } }),
       res => {
         const v = (res && res.verify) || {};
-        setStatus('verified ' + (v.count || 0) + ' items, ' + (v.fails || 0) + ' failing; nothing pushed', v.fails ? 'err' : 'ok');
+        setStatus('verified ' + (v.count || 0) + ' items, ' + (v.fails || 0) + ' failing; nothing sent to Canvas', v.fails ? 'err' : 'ok');
         renderHtmlReview(host, (res && res.state) || state);
       });
     host.querySelectorAll('.a11yItemBtn').forEach(btn => {
@@ -429,14 +429,14 @@
 
   /* ------------------------------------------------------------- restore */
   function runRestore(cid) {
-    runJobConfirmed('Restore previous bodies',
+    runJobConfirmed('Restore the previous page text',
       token => api(base(cid) + '/restore', { body: { apply: true, confirm: token } }),
       res => {
-        setStatus('restored ' + (res.written_count || 0) + ' bodies'
+        setStatus('restored the text of ' + (res.written_count || 0) + ' items'
           + (res.live_fails ? ', ' + res.live_fails + ' live check(s) failed' : ''), res.live_fails ? 'err' : 'ok');
         refreshHtml(cid);
       },
-      { title: 'Put the previous bodies back?', verb: 'Yes, restore them' });
+      { title: 'Put the previous page text back?', verb: 'Yes, restore them' });
   }
 
   /* ---------------------------------------------------- bold as structure */
@@ -446,7 +446,7 @@
     if (apply) runJobConfirmed('Bold used as structure: apply', start, done, { title: 'Change this markup in Canvas?' });
     else runJob(hasRemedy(options)
       ? 'Bold used as structure: working out the changes'
-      : 'Reading every body in the course to find bold used as structure',
+      : 'Reading every page in the course to find bold used as structure',
       () => start(null), done);
   }
   const hasRemedy = o => !!(o && (o.promote_labels || o.unbold_sentences || o.convert_code_runs));
@@ -467,7 +467,7 @@
       + '<h3>Bold used as structure</h3>'
       + '<p class="hint">' + esc((res.hit_count || 0) + ' wholly-bold paragraphs: ' + (c.label || 0) + ' labels, '
         + (c.sentence || 0) + ' sentences, ' + (c.code || 0) + ' code, ' + (c.unclassified || 0) + ' unclassified.')
-      + (applied ? ' Changed ' + (res.written_count || 0) + ' item(s).' : ' Nothing has been written.') + '</p>'
+      + (applied ? ' Changed ' + (res.written_count || 0) + ' item(s).' : ' A check only. Nothing has been sent to Canvas.') + '</p>'
       + '<div class="a11yOptions">'
       + '<label><input type="checkbox" id="boPromote"' + (options.promote_labels ? ' checked' : '') + '> Promote allowlisted labels to real h3 headings</label>'
       + '<label><input type="checkbox" id="boUnbold"' + (options.unbold_sentences ? ' checked' : '') + '> Drop the blanket bold on instruction sentences</label>'
@@ -479,7 +479,7 @@
       + (rows || '<tr><td colspan="2">No wholly-bold paragraphs found.</td></tr>') + '</tbody></table></div>'
       + '<div class="foot"><span class="spacer"></span>'
       + '<button class="btn" id="boClose">Close</button>'
-      + '<button class="btn primary" id="boDry">Dry run with these options</button>'
+      + '<button class="btn primary" id="boDry">Check first with these options</button>'
       + (changes.length && !applied ? '<button class="btn danger" id="boApply">Apply ' + changes.length + ' change(s)</button>' : '')
       + '</div>');
     const read = () => ({
@@ -499,7 +499,7 @@
     const start = token => api(base(cid) + '/bordered-boxes', { body: { apply: !!apply, confirm: token } });
     const done = res => showBoxesPlan(cid, res);
     if (apply) runJobConfirmed('Bordered boxes: apply', start, done, { title: 'Remove these bordered boxes in Canvas?' });
-    else runJob('Reading every body in the course to find bordered boxes',
+    else runJob('Reading every page in the course to find bordered boxes',
       () => start(null), done);
   }
 
@@ -511,7 +511,7 @@
     const host = modal(''
       + '<h3>Inline bordered boxes</h3>'
       + '<p class="hint">' + esc((res.box_count || 0) + ' bordered-box span(s) (' + (res.color || '') + ') in ' + items.length + ' item(s).')
-      + (applied ? ' Removed ' + (res.boxes_removed || 0) + ' from ' + (res.written_count || 0) + ' item(s).' : ' Nothing has been written.') + '</p>'
+      + (applied ? ' Removed ' + (res.boxes_removed || 0) + ' from ' + (res.written_count || 0) + ' item(s).' : ' A check only. Nothing has been sent to Canvas.') + '</p>'
       + '<div class="applyList">'
       + (items.length ? items.map(it => '<div class="planned"><b>' + esc(it.label) + '</b> ' + it.boxes + ' box(es) -&gt; ' + it.boxes_after + '</div>').join('')
         : '<div class="hint">No inline bordered boxes found.</div>')
@@ -534,7 +534,7 @@
     document.body.dataset.area = 'a11y';
     crumbs([{ label: 'Courses', href: '#/' }, { label: 'Batch Course Restyle' }]);
     $('#headerActions').innerHTML = '';
-    areaHead('Batch Course Restyle', 'Fetch, restyle, verify and push several courses in one run. Dry run first; nothing is pushed until you confirm.');
+    areaHead('Batch Course Restyle', 'Fetch, restyle, verify and send several courses to Canvas in one run. Checks first; nothing is sent to Canvas until you confirm.');
     if (has('areaTabs')) areaTabs([], null, null);
     const body = $('#areaBody');
     body.innerHTML = '<div class="hint">Loading your courses...</div>';
@@ -601,8 +601,8 @@
       + '<section><h3>Look</h3><div class="a11yLooks" role="radiogroup" aria-label="Look">' + LOOKS.map(l => lookCard(l, look)).join('') + '</div>'
       + (look !== 'clean' ? '<div class="callout a11yWarn">The ' + esc(look) + ' look adds advisory colour flags in Ally on every filled element.</div>' : '')
       + '<div class="a11yVerbs">'
-      + '<button class="btn primary" id="batchDry">Dry run</button>'
-      + '<button class="btn danger" id="batchApply" title="Runs the dry run again, then asks before pushing">Apply to every course that passes verify</button>'
+      + '<button class="btn primary" id="batchDry">Check first</button>'
+      + '<button class="btn danger" id="batchApply" title="Runs the check again, then asks before sending to Canvas">Apply to every course that passes verify</button>'
       + '</div></section>'
       + '<section id="batchResult"></section>'
       + '</div>';
@@ -650,7 +650,7 @@
     $('#batchDry').onclick = () => {
       const ids = pickedIds();
       if (!ids.length) { setStatus('pick at least one course', 'err'); return; }
-      runJob('Batch Course Restyle: dry run', () => api('/batch/a11y', { body: { course_ids: ids, look: S.a11y.batchLook || 'clean', apply: false } }),
+      runJob('Batch Course Restyle: check first', () => api('/batch/a11y', { body: { course_ids: ids, look: S.a11y.batchLook || 'clean', apply: false } }),
         res => renderBatchSummary(result, res, false));
     };
     $('#batchApply').onclick = () => {
@@ -659,16 +659,16 @@
       runJobConfirmed('Batch Course Restyle: apply',
         token => api('/batch/a11y', { body: { course_ids: ids, look: S.a11y.batchLook || 'clean', apply: true, confirm: token } }),
         res => renderBatchSummary(result, res, false),
-        { title: 'Push the restyled bodies to these courses?' });
+        { title: 'Send the restyled page text to these courses in Canvas?' });
     };
   }
 
   function renderBatchSummary(host, s, previous) {
     if (!host) return;
     const rows = (s && s.rows) || [];
-    host.innerHTML = '<h3>' + (previous ? 'Last run' : 'Result') + ' <span class="hint">' + esc((s.ran_at ? (has('fmtDate') ? fmtDate(s.ran_at) : s.ran_at) : '') + ' (' + (s.look || '') + ' look, ' + (s.applied ? 'applied' : 'dry run, nothing written') + ')') + '</span></h3>'
+    host.innerHTML = '<h3>' + (previous ? 'Last run' : 'Result') + ' <span class="hint">' + esc((s.ran_at ? (has('fmtDate') ? fmtDate(s.ran_at) : s.ran_at) : '') + ' (' + (s.look || '') + ' look, ' + (s.applied ? 'applied' : 'a check only, nothing sent to Canvas') + ')') + '</span></h3>'
       + '<div class="a11yTableWrap"><table class="a11yTable"><caption>One row per course</caption><thead><tr>'
-      + ['Course', 'Items', 'Styled', 'Wrapped', 'Skipped', 'Fills', 'Verify', 'Push', 'Error'].map(h => '<th scope="col">' + h + '</th>').join('')
+      + ['Course', 'Items', 'Styled', 'Wrapped', 'Skipped', 'Background colours', 'Verify', 'Sent to Canvas', 'Error'].map(h => '<th scope="col">' + h + '</th>').join('')
       + '</tr></thead><tbody>'
       + rows.map(r => '<tr><th scope="row">' + esc(r.name || r.course) + ' <span class="hint presentHide">' + esc(String(r.course)) + '</span></th><td>' + r.items + '</td><td>' + r.styled + '</td><td>' + r.wrapped + '</td><td>' + r.skipped + '</td><td>' + r.fills + '</td>'
         + '<td>' + pillHtml(r.verify, r.verify === 'PASS' ? 'ok' : (r.verify === '-' ? 'muted' : 'err')) + '</td><td>' + esc(r.push) + '</td><td>' + esc(r.error || '') + '</td></tr>').join('')

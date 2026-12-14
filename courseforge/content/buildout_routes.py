@@ -1,0 +1,199 @@
+"""Routes for building a whole course, under /api/build/{cid}/course.
+
+    GET  course                 the plan, its pieces and what is known about the course
+    POST course/start           {start, end|weeks, level, title, ...}  make or remake the plan
+    POST course/plan            {weeks: [...], points, look}           the designer's outline edits
+    POST course/material        {name, data: base64 | text}            add something the instructor brought
+    POST course/material/remove {id}
+    POST course/outline         job: Claude proposes topics, objectives and titles
+    POST course/write           job (can be stopped): Claude writes what is not written yet
+    POST course/send            job: without apply, what would happen; with apply, gated and ledgered
+    POST course/discard         {drafts}                               throw the plan away
+
+    GET  /api/build/syllabus-template           which syllabus new ones are modelled on
+    POST /api/build/syllabus-template           {course_id} keep that course's syllabus as the model
+    POST /api/build/syllabus-template/clear     go back to the neutral layout
+
+Only course/send with apply writes to Canvas. It runs behind req.app._gate and
+is recorded with ledger.record. Setting the template READS one syllabus body.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+
+from .. import ledger
+from ..routing import HTTPError, route
+from . import buildout
+from .common import course_url
+from .paths import BuildDir
+
+AREA = "build"
+PREFIX = "/api/build/{cid}/course"
+
+
+def _build(app, cid) -> BuildDir:
+    return BuildDir(app.course_dir(cid), cid)
+
+
+def _plain(fn):
+    """A ValueError from buildout is a sentence for the person; say it."""
+    try:
+        return fn()
+    except ValueError as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+@route("GET", PREFIX, AREA)
+def get_state(req):
+    cid = req.params["cid"]
+    out = buildout.status(req.app, cid)
+    if out.get("plan") is None and not (out.get("known") or {}).get("start"):
+        # Nothing laid out yet: ask Canvas once for the course's start date so
+        # the form does not open empty. A read; and only a suggestion, since a
+        # course's date in Canvas can be the day access opens, not day one.
+        try:
+            detail = req.app.content.course_detail(cid) or {}
+            start = str(detail.get("start_at") or "")[:10]
+            if start:
+                out["known"]["start"] = start
+                out["known"]["start_from_canvas"] = True
+        except Exception:  # noqa: BLE001 -- the designer types it
+            pass
+    return out
+
+
+@route("POST", PREFIX + "/start", AREA)
+def start(req):
+    cid = req.params["cid"]
+    _plain(lambda: buildout.new_plan(req.app, cid, dict(req.body or {})))
+    return buildout.status(req.app, cid)
+
+
+@route("POST", PREFIX + "/plan", AREA)
+def edit(req):
+    cid = req.params["cid"]
+    _plain(lambda: buildout.edit_plan(_build(req.app, cid), dict(req.body or {})))
+    return buildout.status(req.app, cid)
+
+
+@route("POST", PREFIX + "/material", AREA)
+def material_add(req):
+    cid = req.params["cid"]
+    body = req.body or {}
+    if not body:
+        # The server drops a body over its size limit before it gets here.
+        raise HTTPError(400, "Nothing arrived. A file over 10 MB is too large to add: split it, "
+                             "or paste the part that matters.")
+    data = None
+    if body.get("data"):
+        try:
+            data = base64.b64decode(str(body["data"]).split(",", 1)[-1], validate=False)
+        except (binascii.Error, ValueError):
+            raise HTTPError(400, "That file did not arrive whole. Try adding it again.") from None
+    row = _plain(lambda: buildout.add_material(_build(req.app, cid), body.get("name") or "",
+                                               data=data, text=body.get("text")))
+    return {"added": row, "state": buildout.status(req.app, cid)}
+
+
+@route("POST", PREFIX + "/material/remove", AREA)
+def material_remove(req):
+    cid = req.params["cid"]
+    buildout.remove_material(_build(req.app, cid), (req.body or {}).get("id"))
+    return buildout.status(req.app, cid)
+
+
+@route("POST", PREFIX + "/outline", AREA)
+def outline(req):
+    cid = req.params["cid"]
+    app = req.app
+    if not buildout.load(_build(app, cid)):
+        raise HTTPError(400, "Set the course up first.")
+
+    def job(log):
+        buildout.outline(app, cid, log)
+        return {"state": buildout.status(app, cid)}
+    return req.job("build.course.outline", job)
+
+
+@route("POST", PREFIX + "/write", AREA)
+def write(req):
+    cid = req.params["cid"]
+    app = req.app
+    body = req.body or {}
+    keys = body.get("keys")
+    if keys is not None and not isinstance(keys, list):
+        raise HTTPError(400, "Which pieces? The list is not a list.")
+    if not buildout.load(_build(app, cid)):
+        raise HTTPError(400, "Set the course up first.")
+    redo = bool(body.get("redo"))
+
+    def job(log):
+        return buildout.write(app, cid, log, keys=[str(k) for k in keys] if keys is not None else None,
+                              redo=redo)
+    jobs = getattr(app, "jobs", None)
+    if jobs is not None and hasattr(jobs, "start"):
+        # Started here so Stop is offered: writing a full course is long, and a
+        # piece already written stays written when it stops.
+        return {"job": jobs.start("build.course.write", job, key=f"build.course.write.{cid}",
+                                  cancellable=True)}
+    return req.job("build.course.write", job)
+
+
+@route("POST", PREFIX + "/send", AREA)
+def send(req):
+    cid = req.params["cid"]
+    app = req.app
+    body = req.body or {}
+    do_apply = bool(body.get("apply"))
+    replace_syllabus = bool(body.get("replace_syllabus"))
+    publish = bool(body.get("publish"))
+    token = req.confirm
+    if not buildout.load(_build(app, cid)):
+        raise HTTPError(400, "Set the course up first.")
+
+    def job(log):
+        if not do_apply:
+            log("reading the course")
+            return {"plan": buildout.send_plan(app, cid, replace_syllabus=replace_syllabus,
+                                               publish=publish), "applied": False}
+
+        def gate(payload, sentence, detail):
+            app._gate("build.course", payload, sentence, token, detail=json.dumps(detail[:60]),
+                      what="building out the course")
+        out = buildout.send(app, cid, gate, log, replace_syllabus=replace_syllabus, publish=publish)
+        if out.get("applied"):
+            ledger.record(app.course_dir(cid), AREA, out["sentence"],
+                          url=course_url(app.cfg.base_url, cid, "/modules"),
+                          count=out["result"]["count"] + out["result"]["modules_created"],
+                          kind="buildout")
+        out["state"] = buildout.status(app, cid)
+        return out
+    return req.job("build.course.send", job)
+
+
+@route("POST", PREFIX + "/discard", AREA)
+def discard(req):
+    cid = req.params["cid"]
+    out = buildout.discard(_build(req.app, cid), drafts_too=bool((req.body or {}).get("drafts")))
+    return {**out, "state": buildout.status(req.app, cid)}
+
+
+# ---------------------------------------------------- the syllabus template
+@route("GET", "/api/build/syllabus-template", AREA)
+def template_get(req):
+    return buildout.template_info(req.app)
+
+
+@route("POST", "/api/build/syllabus-template", AREA)
+def template_set(req):
+    course_id = str((req.body or {}).get("course_id") or "").strip()
+    if not course_id:
+        raise HTTPError(400, "Which course's syllabus? Pick one.")
+    return _plain(lambda: buildout.set_template(req.app, course_id))
+
+
+@route("POST", "/api/build/syllabus-template/clear", AREA)
+def template_clear(req):
+    return buildout.clear_template(req.app)

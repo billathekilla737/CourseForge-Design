@@ -23,8 +23,8 @@ and opens any course by id.
 | Area | What it is for |
 |---|---|
 | **Accessibility** | Brings an existing course up to ADA / Ally: restyles every page, assignment, discussion, quiz description and the syllabus with a gate that proves the visible text did not change, then pushes in place. Fixes PowerPoint and Word files (alt text, slide titles, header rows). Fixes PDFs with a PDF/UA-1 engine (OCR layer, tag tree, title and language, fonts) validated with veraPDF, describes figures with Claude, and uploads over the originals so links keep working. Edits text inside PDFs and Office files (a former instructor's name in every handout). Two jobs, named as such on the tab row: **Fix accessibility** (Pages, PowerPoint, Word, PDFs) makes a file usable by a screen reader; **Find and replace** (in PDFs, in Office files) changes the words inside one and has nothing to do with accessibility. |
-| **Build** | Drafts a page, syllabus, assignment, graded discussion, quiz or study guide in the school's Canvas-safe template, checks it against the style rules, and places it in the module you choose, unpublished by default. Project manifests for whole modules. Rubrics. |
-| **Tools** | Export a course to `.imscc`, import a cartridge, copy a course into a sandbox. Roll due dates to a new term from the academic calendar with a week-by-week table to approve. Trim the left navigation. Back up a quiz before rewriting it. Cross-reference the course against the state learning outcomes for its program. |
+| **Build** | Drafts a page, syllabus, assignment, graded discussion, quiz or study guide in the school's Canvas-safe template, checks it against the style rules, and places it in the module you choose, unpublished by default. A quiz's questions are read and edited on the draft, and a draft's module, points and group can be changed or the draft written again. **Build a whole course** takes a course that is new to the instructor from an empty shell to a skeleton, an outline, the first weeks or the full term (see below). A course plan file for sending a whole course at once. Rubrics. |
+| **Tools** | Export a course to `.imscc`, import a cartridge, copy a course into a sandbox. Roll due dates to a new term from the academic calendar with a week-by-week table to approve. Tidy the course menu. Back up a quiz before rewriting it, keeping its question groups. Cross-reference the course against the state learning outcomes for its program. |
 | **Assistant** | A Claude Code session for the course, in the browser. Say what you want in plain English. It drives the same verbs as the buttons, and every time it wants to change Canvas a card appears asking you to Allow or Deny. No answer means no. It has no student verbs and cannot read a roster. |
 | **Reports** | Two things you show somebody else. An accessibility score with a before and an after, measured from the originals kept on this machine, so "this course went from 35 to 100" is a sentence you can say to a dean. And every syllabus checked against the statements your college requires -- ADA, academic integrity, attendance, Title IX -- as one table. Neither writes anything. |
 | **Record** | Every change CourseForge made in the course, written down as it happened: what, when, and on whose account. Each entry carries the fingerprint of the one before it, so an edit after the fact shows up. Kept in your own Canvas files as well as on the PC. The manual is [RECORD.md](RECORD.md). |
@@ -33,7 +33,7 @@ Four rules hold everywhere:
 
 - **Nothing reaches Canvas on one click.** Every write is refused once by the
   server, shown to you as a plain sentence, and sent only when you confirm that
-  exact change. Dry run first, always.
+  exact change. It checks first, always, and shows what would happen.
 - **The tool proves before it pushes.** Restyled HTML must pass a visible-text
   comparison; fixed PDFs must survive an independent text and render check or
   they are deleted and queued for a person; documents that fail verification
@@ -220,6 +220,58 @@ Pages, assignments, discussions, quizzes, Word and PowerPoint files and PDFs
 each carry an **Open in Canvas** link, and the course's own page has **Open
 this course in Canvas**. Each opens that item in a new tab, at the Canvas
 address this app is connected to.
+
+## Build a whole course
+
+For the instructor who arrives with a course they have never taught and an
+empty Canvas shell, with or without material. **Build > Build a whole course**.
+You choose how far to go today, and can come back and go further:
+
+| Level | What the instructor leaves with |
+|---|---|
+| **Skeleton** | A module for every week of the term, named with its dates from the college calendar (a week with no class gets its own module, so students see the gap), a syllabus, a Start Here page and a syllabus quiz. |
+| **Outline** | The skeleton, plus a topic for each week (added to the module's name) and an overview page in every week. |
+| **First weeks built** | The outline, plus the first weeks (you say how many) fully built: lesson page, assignment, quiz, and a discussion every other week. |
+| **Full course** | Every week built, with a final exam in finals week and study guides for the midterm and the final. |
+
+Four steps, the same at every level:
+
+1. **Set up.** The level, the course and instructor, and the first day of
+   class. The last day and the days off come from the college calendar; give a
+   number of weeks instead for an 8-week or 4-week term.
+2. **Outline.** Add what the instructor brought (Word, PowerPoint, PDF or
+   plain text, up to 10 MB each, or paste text); it is read on this computer
+   and not uploaded to Canvas. Then a topic and "students can..." for each
+   week: type them as the instructor talks, or **Ask Claude to propose the
+   outline** and correct it together. A topic you typed is never replaced.
+   Each week's ticks say which pieces it gets.
+3. **Write.** Claude writes each piece in the school's page design, three at a
+   time, from the outline and the matching part of the material. Each piece is
+   an ordinary draft: open it to read it, edit it, fix its quiz questions, or
+   write it again. It can be stopped and picked up later. With no material, the
+   lesson pages are written from what is generally taught about the topic and
+   leave marked blanks for the instructor's own examples: read them together.
+4. **Put it in Canvas.** **Check what would happen** lists every module and
+   piece. Then one confirmation. Everything is created unpublished unless you
+   tick otherwise. New modules go after any already in the course; nothing in
+   the course is deleted; an item this tool did not create is never changed,
+   even one with the same name (it is listed as left alone); an existing
+   syllabus is replaced only if you tick it, and is saved here first. Sending
+   again adds nothing twice: only what is new or changed goes.
+
+**The syllabus model.** New syllabi follow a model. Out of the box that is a
+plain layout that leaves a marked blank where each college statement belongs
+(accessibility, Title IX, academic integrity, attendance, withdrawal), because
+the program must not invent policy wording. On the set-up screen, **Use its
+syllabus as the model** reads one course's syllabus from Canvas and keeps it on
+this computer (`syllabus-template.html` in the data folder, never in the
+program): its sections and college-wide statements are then copied word for
+word, and everything about that course and its instructor is replaced with the
+new course's details or a marked blank.
+
+Afterwards: set due dates under **Tools > Due dates**, and publish each module
+in Canvas when the instructor is happy with it. The plan lives in
+`<course>/build/buildout/`.
 
 ## Old .ppt and .doc files
 

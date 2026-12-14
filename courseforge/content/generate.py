@@ -252,7 +252,8 @@ def scan(draft: dict, palette: set[str] | None = None) -> dict:
     if draft.get("kind") == "quiz":
         quiz = check_quiz.check(list((draft.get("quiz") or {}).get("questions") or []))
         findings["quiz"] = {"ok": quiz["ok"], "failed": quiz["failed"], "warned": quiz["warned"],
-                            "count": quiz["count"], "points": quiz["points"]}
+                            "count": quiz["count"], "points": quiz["points"],
+                            "questions": quiz.get("questions") or []}
         ok = ok and quiz["ok"]
         want = _num((draft.get("assignment") or {}).get("points"), None)
         if want is not None and quiz["count"] and abs(quiz["points"] - want) > 0.001:
@@ -273,6 +274,73 @@ def hard_failures(draft: dict) -> list[str]:
 def draft(cfg, build: BuildDir, form: dict, log=None, course_label: str = "") -> dict:
     """Ask Claude, scan, save. Raises llm.NotLoggedIn straight through so the
     job ends with the sign-in banner. Returns the saved draft."""
+    record = compose(cfg, form, log, course_label)
+    build.save_draft(record)
+    if log:
+        log(f"draft saved: {len(record['html'])} characters, "
+            f"{'passes' if record['findings']['ok'] else 'has failures in'} the style check")
+    return record
+
+
+# The parts of a draft a person writes by hand and Claude writes when drafting.
+CONTENT_FIELDS = ("html", "quiz")
+
+
+def hand_edited(record: dict) -> list[str]:
+    """Which of the body and the questions a person has changed by hand."""
+    src = record.get("source") or {}
+    return [k for k in CONTENT_FIELDS if src.get(k) == "human"]
+
+
+def form_of(record: dict, brief: str | None = None) -> dict:
+    """The drafting form a saved draft was made from, with its current settings."""
+    return {"kind": record.get("kind"), "title": record.get("title") or "",
+            "look": record.get("look"), "module": record.get("module") or "",
+            "module_id": record.get("module_id"), "position": record.get("position"),
+            "points": (record.get("assignment") or {}).get("points"),
+            "group": record.get("group") or "", "publish": bool(record.get("publish")),
+            "brief": (record.get("brief") or "") if brief is None else str(brief),
+            "model": record.get("model") or None}
+
+
+def redraft(cfg, build: BuildDir, draft_id: str, brief: str | None = None, mode: str = "replace",
+            replace_edits: bool = False, log=None, course_label: str = "") -> dict:
+    """Draft an existing draft again from its saved brief and settings.
+
+    mode "replace" puts Claude's new version into the same draft; "new" saves it
+    as a new draft and leaves this one as it is. A placed draft always gets a new
+    draft. A draft with hand edits (body or questions) is only replaced when
+    `replace_edits` is set; otherwise this raises PermissionError and nothing is
+    asked of Claude. Returns {"draft", "mode", "replaced_edits"}."""
+    old = build.draft(draft_id)
+    if not old:
+        raise FileNotFoundError(f"no draft {draft_id}")
+    mode = "new" if (mode == "new" or old.get("placed")) else "replace"
+    edits = hand_edited(old)
+    if mode == "replace" and edits and not replace_edits:
+        raise PermissionError("This draft has your own changes to "
+                              + " and ".join("the text" if e == "html" else "the questions" for e in edits)
+                              + ". Nothing was replaced. Keep yours and save Claude's as a new draft, "
+                              "or say that Claude's version may replace yours.")
+    form = form_of(old, brief)
+    record = compose(cfg, form, log, course_label)
+    if mode == "replace":
+        record["id"] = old["id"]
+        record["created_at"] = old.get("created_at") or record["created_at"]
+        for key in ("buildout",):
+            if old.get(key) is not None:
+                record[key] = old[key]
+    else:
+        record["drafted_from"] = old["id"]
+    record["redrafted_at"] = record["updated_at"]
+    build.save_draft(record)
+    if log:
+        log("saved as " + ("this draft" if mode == "replace" else "a new draft"))
+    return {"draft": record, "mode": mode, "replaced_edits": bool(mode == "replace" and edits)}
+
+
+def compose(cfg, form: dict, log=None, course_label: str = "") -> dict:
+    """Ask Claude and scan, without saving. The record `draft` saves."""
     kind = form.get("kind") if form.get("kind") in KINDS else "page"
     look = form.get("look") if form.get("look") in LOOKS else getattr(cfg, "a11y_look", "hybrid") or "hybrid"
     title = (form.get("title") or "").strip()
@@ -309,11 +377,9 @@ def draft(cfg, build: BuildDir, form: dict, log=None, course_label: str = "") ->
         "source": {"title": "model", "html": "model", "summary": "model",
                    "quiz": "model" if kind == "quiz" else None},
     }
+    if isinstance(form.get("buildout"), dict):
+        record["buildout"] = form["buildout"]
     record["findings"] = scan(record, palette_of(brand))
-    build.save_draft(record)
-    if log:
-        log(f"draft saved: {len(record['html'])} characters, "
-            f"{'passes' if record['findings']['ok'] else 'has failures in'} the style check")
     return record
 
 
@@ -338,7 +404,8 @@ def update_draft(build: BuildDir, draft_id: str, changes: dict, palette: set[str
         record.setdefault("assignment", {"points": 0, "submission_types": []})
         record["assignment"]["submission_types"] = changes["submission_types"]
     if "quiz" in changes and isinstance(changes["quiz"], dict) and record.get("kind") == "quiz":
-        record["quiz"] = {"questions": list(changes["quiz"].get("questions") or []),
+        record["quiz"] = {"questions": [q for q in (changes["quiz"].get("questions") or [])
+                                        if isinstance(q, dict)],
                           "time_limit": changes["quiz"].get("time_limit"),
                           "shuffle_answers": bool(changes["quiz"].get("shuffle_answers"))}
         record["source"]["quiz"] = "human"

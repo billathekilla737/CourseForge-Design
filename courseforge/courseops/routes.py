@@ -1,7 +1,7 @@
 """Routes for the Course tools area, under /api/tools/{cid}/.
 
     GET  state                  everything the area's screens show, from disk
-    POST export {type}          job: Canvas packs the course, we download it
+    POST export {type, confirm} job: Canvas packs the course, we download it; gated
     GET  exports                the export history, and whether each file is still there
     POST exports/open           show the folder in the file manager (local only)
     POST import/plan {...}      job: counts on both sides, and the sentence
@@ -11,7 +11,9 @@
     POST nav {keep, apply}      job: hide, show and reorder tabs, gated
     GET  dates/plan?tz=         the week table, computed from what Canvas knows
     POST dates/plan {...}       the same, with the facts a person typed in
-    POST dates/apply {rows}     job: write one due date per week, gated
+    POST dates/apply {rows}     job: write one due date per week, gated. An item
+                                may carry {"to": null, "clear": true} for "no due
+                                date"; {"rollback": true} only changes the wording
     GET  quizzes                the quiz list, backups marked
     POST quiz-backup {quiz_id}  job: an unpublished copy of one quiz, gated
     POST slo/resolve            job: course code -> candidate programs
@@ -165,18 +167,23 @@ def state(req):
 # ------------------------------------------------------------------- export
 @route("POST", PREFIX + "/export", AREA)
 def export(req):
-    """Canvas packs the course; we download the file and keep it here. A read
-    on the Canvas side, so no confirm, but it is recorded like any other
-    Canvas operation."""
+    """Canvas packs the course; we download the file and keep it here. Only a
+    read on the Canvas side, but still a Canvas action, so it asks first with
+    a sentence that says nothing in the course changes. Kept in the export
+    history, not the ledger of changes."""
     app, cid = req.app, req.params["cid"]
     kind = (req.body or {}).get("type") or "common_cartridge"
     if kind in ("imscc", "cartridge"):
         kind = "common_cartridge"
     if kind not in ("common_cartridge", "zip"):
         raise HTTPError(400, "Pick a cartridge (the whole course) or a zip (the files only).")
+    def gate(kind_, payload, sentence, detail=None):
+        # The confirmation only, not the write lock: an export changes nothing
+        # in Canvas, so a course locked against writes can still be backed up.
+        req.app.confirm.require(kind_, payload, sentence, req.confirm, _detail(detail))
 
     def job(log):
-        entry = export_import.export_course(app, cid, log=log, export_type=kind)
+        entry = export_import.export_course(app, cid, log=log, export_type=kind, gate=gate)
         return {"export": entry, "history": export_import.export_history(app, cid)[:20]}
     return req.job("courseops.export", job)
 
@@ -232,7 +239,7 @@ def import_plan(req):
         except (ValueError, FileNotFoundError) as exc:
             raise Refused(str(exc)) from None
         plan["applied"] = False
-        log(plan["refusal"] or f"Dry run. {plan['sentence']} Nothing has been sent.")
+        log(plan["refusal"] or f"A check only. {plan['sentence']} Nothing has been sent to Canvas.")
         return plan
     return req.job("courseops.import.plan", job)
 
@@ -299,7 +306,7 @@ def nav_apply(req):
         plan = nav.read_plan(app, cid, keep)
         plan["applied"] = False
         return plan
-    gate = _gate_for(req, "changing the course navigation")
+    gate = _gate_for(req, "changing the course menu")
 
     def job(log):
         return nav.apply(app, cid, keep, gate, log)
@@ -344,11 +351,13 @@ def dates_apply(req):
     if not isinstance(rows, list) or not rows:
         raise HTTPError(400, "There are no weeks to write. Compute the table first.")
     tz_name, tz_offset = _tz(req)
-    gate = _gate_for(req, "setting due dates")
+    rollback = bool(body.get("rollback"))
+    gate = _gate_for(req, "rolling back due dates" if rollback else "setting due dates")
 
     def job(log):
         try:
-            return due_dates.apply(app, cid, rows, gate, log, tz_name, tz_offset)
+            return due_dates.apply(app, cid, rows, gate, log, tz_name, tz_offset,
+                                   rollback=rollback)
         except ValueError as exc:
             raise Refused(str(exc)) from None
     return req.job("courseops.dates", job)
@@ -488,7 +497,7 @@ def hub_status(app, course_id) -> dict:
     nav_last = nav.last_apply(app, course_id)
     if nav_last:
         visible = nav_last.get("visible_after_live") or nav_last.get("visible_after") or []
-        lines.append("Navigation: " + " > ".join(visible[:6]) + ".")
+        lines.append("Course menu: " + " > ".join(visible[:6]) + ".")
 
     backups = quiz_backup.history(app, course_id)
     if backups:
@@ -509,7 +518,7 @@ def hub_status(app, course_id) -> dict:
                      "aligned yet.")
 
     if not lines:
-        lines = ["Due dates, backups, imports, clones, the left-hand navigation, a quiz copy "
+        lines = ["Due dates, backups, imports, clones, the course menu, a quiz copy "
                  "and the outcome report. Every one shows the plan first and nothing reaches "
                  "Canvas until you agree to it."]
     return {

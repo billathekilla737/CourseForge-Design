@@ -1,6 +1,7 @@
 """Terminal and Assistant verbs for the Course tools.
 
     python -m courseforge course export      --course ID [--type cartridge|zip] [--out DIR]
+                                             [--apply]
     python -m courseforge course import      --course ID (--from ID | --imscc FILE)
                                              [--into ID | --new-shell NAME [--account ID]]
                                              [--force] [--apply]
@@ -45,6 +46,8 @@ def register(sub) -> None:
     e.add_argument("--type", choices=["cartridge", "imscc", "zip"], default="cartridge",
                    help="cartridge is the whole course; zip is the files only")
     e.add_argument("--out", help="where to put the file (default: data/<course>/exports)")
+    e.add_argument("--apply", action="store_true",
+                   help="ask Canvas to package the course and save it here (asks first)")
 
     i = v.add_parser("import", help="copy another course, or an .imscc file, into a course")
     course(i)
@@ -184,8 +187,14 @@ def run(args, cfg) -> int:
 # ------------------------------------------------------------------ export
 def _export(ctx, cfg, cid, args) -> int:
     kind = "zip" if args.type == "zip" else "common_cartridge"
-    print(f"Exporting course {cid} as {'a zip of files' if kind == 'zip' else 'a common cartridge'}.")
-    entry = export_import.export_course(ctx, cid, args.out, _log, export_type=kind)
+    print(export_import.export_sentence(_label(ctx, cid), kind))
+    if not args.apply:
+        print("\nA check only. Nothing has been sent to Canvas. Add --apply to export.")
+        return 0
+    # Not _writes_allowed: an export changes nothing in the course, so the
+    # write lock does not stop it. It still asks first, like every verb.
+    entry = export_import.export_course(ctx, cid, args.out, _log, export_type=kind,
+                                        gate=_gate(cfg))
     print(f"\nEXPORTED -> {entry['path']} ({entry['kb']} KB)")
     print("Keep this file on this machine. A taught course's cartridge can carry "
           "student-written discussion text.")
@@ -221,7 +230,8 @@ def _import(ctx, cfg, cid, args) -> int:
     print(f"\nIMPORT COMPLETE -> course {result.get('dest')}: {result.get('url')}")
     for issue in result.get("issues") or []:
         print(f"  issue: {issue.get('kind')}: {issue.get('text')}")
-    return 0
+    _print_failures(result.get("failures"))
+    return 1 if result.get("failures") else 0
 
 
 def _clone(ctx, cfg, cid, args) -> int:
@@ -241,7 +251,8 @@ def _clone(ctx, cfg, cid, args) -> int:
                                      apply=True, gate=_gate(cfg), log=_log)
     result = out.get("result") or {}
     print(f"\nCLONE COMPLETE -> course {result.get('dest')}: {result.get('url')} (unpublished)")
-    return 0
+    _print_failures(result.get("failures"))
+    return 1 if result.get("failures") else 0
 
 
 # --------------------------------------------------------------------- nav
@@ -264,6 +275,7 @@ def _nav(ctx, cfg, cid, args) -> int:
     print(f"\nNAVIGATION WRITTEN: {out['written']} changed, {out['failed']} failed, "
           f"{out['mismatches']} answered 200 without changing.")
     print("visible now: " + "  >  ".join(out.get("visible_after_live") or []))
+    _print_failures(out.get("failures"))
     return 1 if (out["failed"] or out["mismatches"]) else 0
 
 
@@ -308,9 +320,7 @@ def _dates(ctx, cfg, cid, args) -> int:
         return 3
     out = due_dates.apply(ctx, cid, plan["rows"], _gate(cfg), _log)
     print(f"\nDUE DATES WRITTEN: {out['written']} set, {out.get('failed', 0)} failed.")
-    for r in out.get("results") or []:
-        if not r["ok"]:
-            print(f"  FAILED {r['name']}: {r['note']}")
+    _print_failures(out.get("failures"))
     return 1 if out.get("failed") else 0
 
 
@@ -345,7 +355,8 @@ def _quiz(ctx, cfg, cid, args) -> int:
           f"{entry['questions_source']} questions) -> {entry['url']}")
     for w in entry.get("warnings") or []:
         print(f"  WARNING: {w}")
-    return 1 if (entry.get("warnings") or entry.get("posted_failed")) else 0
+    _print_failures(entry.get("failures"))
+    return 1 if (entry.get("warnings") or entry.get("failures")) else 0
 
 
 # --------------------------------------------------------------------- slo
@@ -417,6 +428,11 @@ def _slo(ctx, cfg, cid, args) -> int:
     for w in out.get("warnings") or []:
         print(f"  WARNING: {w}")
     return 1 if out.get("warnings") else 0
+
+
+def _print_failures(failures) -> None:
+    for f in failures or []:
+        print(f"  DID NOT TAKE {f.get('title')}: tried to {f.get('attempted')}. {f.get('reason')}")
 
 
 def _label(ctx, cid) -> str:

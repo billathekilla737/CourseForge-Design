@@ -191,7 +191,7 @@
       host.replaceChildren(emptyState(d.entries
         ? 'Nothing in the record matches those filters.'
         : 'Nothing has been recorded in this course yet. Every change CourseForge '
-          + 'pushes to Canvas is written here as it happens.'));
+          + 'sends to Canvas is written here as it happens.'));
       return;
     }
     host.innerHTML = `<div class="gwTableWrap"><table class="gwTable recTbl">

@@ -107,7 +107,7 @@ failure, 3 refused.
 | content | push-pages | Push a whole manifest of pages into modules | with --apply |
 | content | push-project | Push a project or capstone course (assignments plus graded discussions) | with --apply |
 | content | rubrics | Attach rubrics from a manifest | with --apply |
-| course | export | Ask Canvas to build a full course export and download it | creates an export object, changes no content |
+| course | export | Ask Canvas to build a full course export and download it | with --apply (changes no content, but it asks first like everything else) |
 | course | import | Import a cartridge (.imscc) into this course or a new unpublished shell | with --apply |
 | course | clone | Copy another course's content into this one | with --apply |
 | course | nav | Trim the left-hand navigation to the tabs the course uses | with --apply |
@@ -115,9 +115,10 @@ failure, 3 refused.
 | course | quiz-backup | Copy a quiz before it is edited | with --apply |
 | course | slo | Compare the course against its program's Student Learning Outcomes | no (a report) |
 
-`course export` is the one verb that touches Canvas without `--apply`: it
-creates an export object on the Canvas side but changes nothing a student can
-see. The gate lets it run; say what it is doing anyway.
+`course export` changes nothing a student can see (it creates an export object
+on the Canvas side and saves the file on this computer), but it asks first like
+every other verb: without `--apply` it only says what it would do, and with
+`--apply` the person is asked to allow it.
 
 ## The jobs
 
@@ -189,7 +190,7 @@ courses: `references/project-course.md` and `content push-project`.
 
 ### Back up, import, clone
 
-    course export --course ID --type common_cartridge
+    course export --course ID --type common_cartridge   # says what it would do, then --apply
     course import --course ID --file backup.imscc     # dry run, then --apply
     course clone --course ID --from OTHER_ID          # dry run, then --apply
 

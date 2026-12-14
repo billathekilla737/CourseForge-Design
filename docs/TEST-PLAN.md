@@ -175,12 +175,12 @@ slow but harmless.
 | 6.2 | **Pages** | the four-step List, Scan, Review, Apply strip; Sort by, Select all, Select the N with issues, Clear; Shift- and Ctrl-click selection; Review and Apply disabled with nothing ticked; verbs "Bold used as structure", "Bordered boxes", "Restore previous bodies"; an empty state if nothing is fetched |
 | 6.3 | **Refresh list** (reads names only) then **Fetch & scan** | a job that names each page as it goes; the count of items and hard issues; nothing pushed |
 | 6.4 | Step 3 **Review**, pick a look (Clean, Hybrid, Rich) and **Transform** | a job; the review shows before and after for an item |
-| 6.5 | Step 4 **Dry run** | "Will be pushed (N)" and "Will not be pushed" lists are populated; the Apply button is enabled when N is above zero |
+| 6.5 | Step 4 **Check first** | "Will be pushed (N)" and "Will not be pushed" lists are populated; the Apply button is enabled when N is above zero |
 | 6.6 | **WRITE**: step 5 Apply, once | the confirmation quotes a sentence naming pages, assignments and discussions and says visible text is verified unchanged; a per-item list with sizes, no `[object Object]`. **Cancel.** |
 | 6.7 | **Restore previous bodies** on a course never pushed from here | a status error saying nothing has been pushed; no dialog |
 | 6.8 | **PowerPoint** | blurb about alt text, slide titles and header rows; the gateway; a file selector and a grid of pictures with editable descriptions and a 110-character counter once something is scanned |
 | 6.9 | Type in a description and clear it | status says saved here, nothing uploaded |
-| 6.10 | **Dry run** then **WRITE** Apply once | confirmation with the upload sentence and per-file names and sizes. **Cancel.** |
+| 6.10 | **Check first** then **WRITE** Apply once | confirmation with the upload sentence and per-file names and sizes. **Cancel.** |
 | 6.11 | **Word** | the same as 6.8 with Word wording |
 | 6.12 | **PDFs** | verbs Refresh file list, Back up & fix, Describe images, Upload, Prove compliance, Back up only, Roll back; a stat strip; a table with lane, state, verify and compliance columns; sub-tabs Files, Alt text, Prove compliance |
 | 6.13 | Filter chips on the PDF table | each narrows the table; counts are not all zero when files exist |
@@ -212,31 +212,42 @@ slow but harmless.
 
 | # | Do | Expect |
 |---|---|---|
-| 7.1 | Area bar **Build** | crumb names *this* course; tabs Drafts, Manifest, Rubrics; six "Something new" cards; an empty Drafts state |
+| 7.1 | Area bar **Build** | crumb names *this* course; tabs Drafts, Build a whole course, Course plan file, Rubrics; six "Something new" cards; an empty Drafts state |
 | 7.2 | Click **Page** | a form; the Module box becomes a select within two seconds listing modules with "(unpublished)" where true; an assignment-group select |
 | 7.3 | Submit with an empty Title | status "give it a title first"; focus on Title; no job |
 | 7.4 | (Optional, costs a model call) Fill it in and **Draft with Claude** | a job, then `#/c/<cid>/build/draft/<id>` with the draft, style-check chips, an editable body |
 | 7.5 | Edit a character, **Save** | status "saved here and re-checked" |
 | 7.6 | **Place in Canvas** | **WRITE**: the confirmation names the module and says it is unpublished. **Cancel.** |
 | 7.7 | **Delete this draft** | the Studio's own dialog, saying Canvas is not touched. Confirm; back on Drafts. |
-| 7.8 | **Manifest** with no file | an empty state naming `data/<cid>/build/manifest.json` |
+| 7.8 | **Course plan file** with no file | an empty state in plain words that names Build a whole course as the usual way to make one, with **Choose a file…**; a file that is not JSON is refused in a sentence; **Remove it** takes a saved one away |
 | 7.9 | Create that file with `{"mode":"project","syllabus_html":"<div><h2>Course Syllabus</h2><p>x</p></div>"}` and reload the tab | stat strip says project; ticks Publish, Leave the modules alone, Rebuild the modules |
-| 7.10 | **Dry run** with neither module tick | a red callout that the modules are not rebuilt and nothing is pushed until one is ticked |
-| 7.11 | Tick **Leave the modules alone**, **Dry run** | a plain callout that modules are left untouched; one row for the syllabus. **WRITE**: Push asks first. Cancel. Delete the manifest file. |
+| 7.10 | **Check first** with neither module tick | a red callout that the modules are not rebuilt and nothing is pushed until one is ticked |
+| 7.11 | Tick **Leave the modules alone**, **Check first** | a plain callout that modules are left untouched; one row for the syllabus. **WRITE**: Push asks first. Cancel. Delete the manifest file. |
 | 7.12 | **Rubrics** with no file | an empty state naming `rubrics.json` |
-| 7.13 | Area bar **Tools** | tabs Due dates, Export, Import, Clone, Trim nav, Back up a quiz, Outcomes |
+| 7.13 | Area bar **Tools** | tabs Due dates, Export, Import, Clone, Course menu, Back up a quiz, Outcomes |
 | 7.14 | **Due dates** | facts filled with their sources (course start, week count from modules, term, finals end, breaks); a week table with Due now and a Proposed due input per week; notes such as "moved off a holiday" and "final: due on the last day of finals" |
 | 7.15 | Set Due weekday to **Sunday**, **Compute the week table** | every proposed date is a Sunday; no false "moved off a holiday" notes. Set it back to Monday and recompute. |
 | 7.16 | Edit one proposed date by a day | the Apply button enables and says the dates are as edited. **WRITE**: Apply asks first with a week-by-week list. Cancel. |
 | 7.17 | **Export** | the FERPA callout, the folder path, an empty table. Do not click Export now: it creates an export object in Canvas (allowed, ledgered, but not needed here). |
-| 7.18 | **Import**: a cartridge file at `C:\nope.imscc`, Dry run | a job error containing "file not found" |
-| 7.19 | **Import**: another Canvas course, source = this course, Dry run | an error that source and destination are the same |
-| 7.20 | **Import**: a different real course as source, Dry run | counts From and Into, and if this course has content, a refusal that it already has content with an "Add anyway" tick; Import disabled |
-| 7.21 | **Clone**, Dry run | a plan or a refusal asking for the account; **WRITE**: Create the shell asks first. Cancel. |
-| 7.22 | **Trim nav** | a sentence of visible tabs starting with Home; a table with the Settings row marked never touched; Apply shows the change count and is disabled at zero. **WRITE**: Apply asks first. Cancel. |
+| 7.18 | **Import**: a cartridge file at `C:\nope.imscc`, Check first | a job error containing "file not found" |
+| 7.19 | **Import**: another Canvas course, source = this course, Check first | an error that source and destination are the same |
+| 7.20 | **Import**: a different real course as source, Check first | counts From and Into, and if this course has content, a refusal that it already has content with an "Add anyway" tick; Import disabled |
+| 7.21 | **Clone**, Check first | a plan or a refusal asking for the account; **WRITE**: Create the shell asks first. Cancel. |
+| 7.22 | **Course menu** | a sentence of visible tabs starting with Home; a table with the Settings row marked never touched; Apply shows the change count and is disabled at zero. **WRITE**: Apply asks first. Cancel. |
 | 7.23 | **Back up a quiz** | quizzes listed with question counts and published state; none named BACKUP. **WRITE**: Back it up asks first. Cancel. |
 | 7.24 | **Outcomes** | four step chips; program radios or a resolved program; Fetch reads the framework (read); Judge costs a model call; **WRITE** Add it to the course asks first. |
 | 7.25 | `GET /api/courses/<cid>/ledger` | unchanged from before section 7 |
+| 7.26 | **Build a whole course: skeleton** | on an empty course, Skeleton with the first day of class lays out one module per week with dates, a no-class week named from the calendar, and 3 pieces; Write writes them; Check what would happen lists every module and piece and changes nothing; Put it in the course asks once, creates everything unpublished, and the course's modules page shows them in order |
+| 7.27 | **Build a whole course: going further** | change the set-up to First weeks built, add a file and pasted text, Ask Claude to propose the outline (typed topics are kept), write, and send again: the same modules are renamed with their topics, the new pieces are added, nothing is created twice, and a piece that fails its checks is left out and named |
+| 7.28 | **Build a whole course: a course that already has content** | existing modules stay first and untouched; an item with the same name as a planned one is listed as left as it is; the syllabus is replaced only with the tick, and the old one is saved under `build/backups` |
+| 7.29 | **The syllabus model** | with none set, a new syllabus keeps marked blanks for every college statement; after Use its syllabus as the model on a course with a full syllabus, a new one carries those statements and none of that instructor's details |
+| 7.30 | **Quiz draft** | every question shows with its answers and the correct one marked in words; edit, add, remove and move with the keyboard; Save and re-check puts each problem beside its question; the total warns when it does not match the quiz's points |
+| 7.31 | **Draft settings and Draft it again** | Where it goes saves the module, position, points, group and publish; Draft it again on a hand-edited draft offers to keep yours and save Claude's as a new draft; on a placed draft it makes a new one |
+| 7.32 | **Placing names what it creates** | a group name the course does not have, or a typed module name, appears in the confirmation as a new group or module; an existing one is matched whatever its capitals |
+| 7.33 | **Tools: failures are named** | a due date, menu change or quiz question that fails is listed under the result with what was tried and why; Roll back on the Record says so when something did not go back |
+| 7.34 | **Due dates: roll back** | after dating an item that had no date, Roll back clears it again and the confirmation says how many dates are cleared and how many moved back |
+| 7.35 | **Back up a quiz with a question group** | a quiz with a "pick 5 of 20" group is copied with the group and its pick count; if a group cannot be copied the result says the copy asks every question, and never "copied and checked" |
+| 7.36 | **Export asks first** | Export now shows a confirmation that names the course and says nothing in it changes; Cancel sends nothing |
 
 ---
 

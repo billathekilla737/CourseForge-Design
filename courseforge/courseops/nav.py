@@ -26,6 +26,42 @@ PLAN_FILE = "nav/plan.json"
 APPLY_FILE = "nav/last-apply.json"
 
 
+# What Canvas calls its own tabs, for a keep-list entry the course does not
+# have (so there is no tab to read a label from). Ids never go on screen.
+BUILT_IN_LABELS = {
+    "home": "Home", "announcements": "Announcements", "syllabus": "Syllabus",
+    "modules": "Modules", "discussions": "Discussions", "grades": "Grades",
+    "people": "People", "files": "Files", "assignments": "Assignments",
+    "quizzes": "Quizzes", "pages": "Pages", "outcomes": "Outcomes",
+    "rubrics": "Rubrics", "collaborations": "Collaborations",
+    "conferences": "Conferences", "settings": "Settings",
+}
+TOOL_PREFIX = "context_external_tool_"
+
+
+def tab_name(tab_id, label=None) -> str:
+    """A tab as a person reads it: its own label, never the internal id."""
+    tid = str(tab_id or "")
+    if label:
+        return str(label)
+    if tid.startswith(TOOL_PREFIX):
+        return "an added tool"
+    return BUILT_IN_LABELS.get(tid) or tid.replace("_", " ").capitalize() or "a tab"
+
+
+def dropped_text(dropped: list[str]) -> list[str]:
+    """The keep-list entries this course does not have, in words."""
+    out, tools = [], 0
+    for tid in dropped or []:
+        if str(tid).startswith(TOOL_PREFIX):
+            tools += 1
+        else:
+            out.append(tab_name(tid))
+    if tools:
+        out.append("an added tool" if tools == 1 else f"{tools} added tools")
+    return out
+
+
 def keep_list(cfg) -> list[str]:
     """`nav_keep` from config.json (the dataclass drops unknown keys, so read
     the raw file too), else the default."""
@@ -67,12 +103,13 @@ def plan(tabs: list[dict], keep: list[str] | None = None) -> dict:
     for t in sorted(tabs, key=lambda x: (x.get("position") or 999, str(x.get("id")))):
         tid = str(t.get("id"))
         hidden_now = bool(t.get("hidden"))
-        row = {"id": tid, "label": t.get("label") or tid, "type": t.get("type") or "",
-               "hidden_now": hidden_now, "position_now": t.get("position"),
-               "lti": tid.startswith("context_external_tool_")}
+        lti = tid.startswith(TOOL_PREFIX)
+        row = {"id": tid, "label": tab_name(tid, t.get("label")), "type": t.get("type") or "",
+               "hidden_now": hidden_now, "position_now": t.get("position"), "lti": lti,
+               "kind": "an added tool" if lti else "a Canvas tab"}
         if tid in LEAVE_ALONE:
             row.update(action="leave", hidden_after=hidden_now, position_after=t.get("position"),
-                       note="teacher-only; never changed")
+                       note="only teachers see it; never changed")
         elif tid == "home":
             row.update(action="keep", hidden_after=False, position_after=1, note="cannot be hidden")
         elif tid in position:
@@ -94,10 +131,11 @@ def plan(tabs: list[dict], keep: list[str] | None = None) -> dict:
         key=lambda r: (r["position_after"] or 999))]
     now_sorted = sorted((t for t in tabs if not t.get("hidden") and str(t.get("id")) not in LEAVE_ALONE),
                         key=lambda t: (t.get("position") or 999))
-    visible_now = [t.get("label") or str(t.get("id")) for t in now_sorted]
+    visible_now = [tab_name(t.get("id"), t.get("label")) for t in now_sorted]
     visible_now_ids = [str(t.get("id")) for t in now_sorted]
     changes = [r for r in rows if r["action"] in ("hide", "show", "order")]
-    return {"keep": effective, "dropped": dropped, "rows": rows, "changes": len(changes),
+    return {"keep": effective, "dropped": dropped, "dropped_labels": dropped_text(dropped),
+            "rows": rows, "changes": len(changes),
             "visible_now": visible_now, "visible_now_ids": visible_now_ids,
             "visible_after": visible_after}
 
@@ -123,20 +161,22 @@ def sentence_for(p: dict, label: str) -> str:
         parts.append(f"show {plural(show, 'tab')}")
     if order:
         parts.append(f"reorder {plural(order, 'tab')}")
-    return (f"In the navigation of {label}: {', '.join(parts)}, leaving "
+    return (f"In the course menu of {label}: {', '.join(parts)}, leaving "
             f"{' > '.join(p['visible_after'])}. No content is changed; hidden tabs can be shown again "
             "from Settings.")
 
 
 def apply(app, course_id, keep: list[str] | None, gate: Gate, log: Log = quiet_log) -> dict:
     """Write the plan with JSON bodies, then read the nav back and compare."""
+    from ..routing import error_text
     c = app.content
     course = c.course_detail(course_id) or {}
     label = course_label(course, course_id)
     p = read_plan(app, course_id, keep)
     changes = [r for r in p["rows"] if r["action"] in ("hide", "show", "order")]
     if not changes:
-        return {**p, "written": 0, "note": "The navigation already matches the keep-list; nothing to write."}
+        return {**p, "written": 0, "failed": 0, "results": [], "failures": [],
+                "note": "The course menu already matches the list to keep; nothing to change."}
     detail = [{"label": r["label"], "from": ("hidden" if r["hidden_now"] else f"shown, position {r['position_now']}"),
                "to": ("hidden" if r["hidden_after"] else f"shown, position {r['position_after']}")}
               for r in changes]
@@ -155,7 +195,7 @@ def apply(app, course_id, keep: list[str] | None, gate: Gate, log: Log = quiet_l
                 c.update_tab(course_id, r["id"], hidden=False, position=r["position_after"])
             results.append({**r, "ok": True, "note": ""})
         except Exception as exc:  # noqa: BLE001
-            results.append({**r, "ok": False, "note": f"{type(exc).__name__}: {exc}"})
+            results.append({**r, "ok": False, "note": error_text(exc)})
 
     after = c.tabs(course_id)
     by_id = {str(t.get("id")): t for t in after}
@@ -167,19 +207,25 @@ def apply(app, course_id, keep: list[str] | None, gate: Gate, log: Log = quiet_l
         r["got_position"] = t.get("position")
         if r["ok"] and got_hidden != r["hidden_after"]:
             r["ok"] = False
-            r["note"] = "Canvas answered 200 but the tab did not change (read back differs)"
+            r["note"] = ("Canvas answered, but the tab is still "
+                         + ("hidden" if got_hidden else "shown") + " when read back.")
             mismatches += 1
-    visible = [t.get("label") or str(t.get("id")) for t in sorted(
+    visible = [tab_name(t.get("id"), t.get("label")) for t in sorted(
         (t for t in after if not t.get("hidden") and str(t.get("id")) not in LEAVE_ALONE),
         key=lambda t: (t.get("position") or 999))]
     ok = sum(1 for r in results if r["ok"])
+    verbs = {"hide": "hide it", "show": "show it", "order": "move it to position {pos}"}
+    failures = [{"title": r["label"] + (" (an added tool)" if r.get("lti") and r["label"] != "an added tool" else ""),
+                 "attempted": verbs.get(r["action"], r["action"]).format(pos=r.get("position_after")),
+                 "reason": r["note"]} for r in results if not r["ok"]]
     ledger.record(app.course_dir(course_id), AREA,
-                  f"Trimmed the navigation of {label} to {' > '.join(visible)} ({plural(ok, 'tab')} changed)",
+                  f"Changed the course menu of {label} to {' > '.join(visible)} ({plural(ok, 'tab')} changed"
+                  + (f", {len(failures)} did not take)" if failures else ")"),
                   url=f"{app.cfg.base_url}/courses/{course_id}/settings", count=ok, kind="nav",
                   undo={"route": f"/tools/{course_id}/nav", "body": {"apply": True, "keep": p["visible_now_ids"]}}
                   if p.get("visible_now_ids") else None)
     out = {**p, "written": ok, "failed": len(results) - ok, "mismatches": mismatches,
-           "results": results, "visible_after_live": visible, "at": now_iso()}
+           "results": results, "failures": failures, "visible_after_live": visible, "at": now_iso()}
     save_json(area_dir(app, course_id) / APPLY_FILE, out)
     log(f"visible nav: {'  >  '.join(visible)}")
     return out
@@ -193,7 +239,7 @@ def plan_text(p: dict) -> str:
         lines.append(f"{r['label'][:28]:<28} {now:<20} {aft:<20} {r['action']}"
                      + (f"  ({r['note']})" if r.get("note") else ""))
     if p.get("dropped"):
-        lines.append(f"not in this course (skipped): {', '.join(p['dropped'])}")
+        lines.append(f"not in this course (skipped): {', '.join(dropped_text(p['dropped']))}")
     lines.append(f"visible after: {'  >  '.join(p['visible_after'])}")
     return "\n".join(lines)
 

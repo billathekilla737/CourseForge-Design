@@ -1,7 +1,7 @@
 /* courseops.js: the Course tools area (#/c/<cid>/tools/...).
 
    Seven screens behind one set of sub-tabs: due dates, export, import, clone,
-   trim nav, back up a quiz, and outcome alignment. Each one shows the plan
+   course menu, back up a quiz, and outcome alignment. Each one shows the plan
    first and says what has not been sent yet.
 
    Everything that writes goes through runJobConfirmed: the server refuses the
@@ -19,7 +19,7 @@
     { id: 'export', label: 'Export' },
     { id: 'import', label: 'Import' },
     { id: 'clone', label: 'Clone' },
-    { id: 'nav', label: 'Trim nav' },
+    { id: 'nav', label: 'Course menu' },
     { id: 'quiz-backup', label: 'Back up a quiz' },
     { id: 'slo', label: 'Outcomes' },
   ];
@@ -53,6 +53,46 @@
           + 'Nothing has been sent to Canvas.</td></tr>') + '</tbody></table></div>';
   }
 
+  /* Every item that did not take, named, with what was tried and why. A
+     count alone ("2 failed") left the designer guessing which ones. */
+  function failuresHtml(failures, warnings) {
+    failures = failures || [];
+    warnings = warnings || [];
+    if (!failures.length && !warnings.length) return '';
+    return '<div class="callout bad toolsFailures">'
+      + (failures.length
+        ? '<p><b>' + esc(failures.length === 1 ? '1 item did not take.' : failures.length + ' items did not take.')
+          + '</b></p><ul>' + failures.map(f => '<li><b>' + esc(f.title || 'An item') + '</b>: tried to '
+            + esc(f.attempted || 'change it') + '. ' + esc(f.reason || 'Canvas gave no reason.') + '</li>').join('')
+          + '</ul>'
+        : '')
+      + (warnings.length
+        ? '<p><b>Check the result:</b></p><ul>' + warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul>'
+        : '')
+      + '</div>';
+  }
+
+  /* What the last action on this tab did, kept across the redraw that follows
+     it, so the list of what did not take stays on screen. */
+  function remember(sub, title, res, failures, warnings) {
+    S.tools.lastResult = { sub, title, at: Date.now(), failures: failures || [], warnings: warnings || [] };
+    const n = (failures || []).length;
+    if (n) announce(n === 1 ? '1 item did not take. It is listed on the page.'
+      : n + ' items did not take. They are listed on the page.');
+  }
+
+  function paintResult(sub) {
+    const host = $('#toolsResult');
+    const last = S.tools.lastResult;
+    if (!host) return;
+    if (!last || last.sub !== sub || (!last.failures.length && !last.warnings.length)) {
+      host.innerHTML = '';
+      return;
+    }
+    host.innerHTML = '<section class="toolsSection" aria-labelledby="toolsResultH"><h3 id="toolsResultH">'
+      + esc(last.title) + '</h3>' + failuresHtml(last.failures, last.warnings) + '</section>';
+  }
+
   /* ------------------------------------------------------------- the area */
   async function openTools(cid, rest) {
     rest = Array.isArray(rest) ? rest : [];
@@ -70,8 +110,8 @@
     $('#headerActions').innerHTML = '<button class="btn" id="toolsRefresh">Refresh</button>';
     $('#toolsRefresh').onclick = () => reopen(cid);
     areaHead('Course tools',
-      'Due dates, backups, imports, clones, the left-hand navigation, a quiz copy and the '
-      + 'outcome report. Every one shows the plan before anything is sent.');
+      'Due dates, backups, imports, clones, the course menu, a quiz copy and the '
+      + 'outcome report. Every one shows the plan before anything is sent to Canvas.');
     areaTabs(SUBS.map(s => ({ id: s.id, label: s.label })), sub, id => {
       if (id !== sub) location.hash = '#/c/' + cid + '/tools/' + id;
     });
@@ -87,7 +127,8 @@
     }
     S.tools.state = state;
     S.tools.label = state.course_label || S.tools.label;
-    body.innerHTML = '<div id="toolsPane"></div>';
+    body.innerHTML = '<div id="toolsResult"></div><div id="toolsPane"></div>';
+    paintResult(sub);
     const host = $('#toolsPane');
     if (sub === 'dates') return renderDates(cid, host, state);
     if (sub === 'export') return renderExport(cid, host, state);
@@ -217,7 +258,8 @@
         : 'Every item already has the date below. Nothing to write.') + '</span>'
       + '</div>'
       + (last ? '<div class="toolsHint">Last written ' + esc(when(last.at)) + ': '
-        + esc((last.written || 0) + ' set, ' + (last.failed || 0) + ' failed.') + '</div>' : '')
+        + esc((last.written || 0) + ' set, ' + (last.failed || 0) + ' did not take.') + '</div>'
+        + (S.tools.lastResult && S.tools.lastResult.sub === 'dates' ? '' : failuresHtml(last.failures)) : '')
       + '</section>';
 
     $('#dtCompute').onclick = () => {
@@ -256,8 +298,9 @@
         { body: Object.assign({ rows: edited, confirm: token }, tz()) }),
       res => {
         setStatus((res.written || 0) + ' due dates set'
-          + (res.failed ? ', ' + res.failed + ' failed' : ''), res.failed ? 'err' : 'ok');
-        announce((res.written || 0) + ' due dates written to Canvas.');
+          + (res.failed ? ', ' + res.failed + ' did not take (listed on the page)' : ''), res.failed ? 'err' : 'ok');
+        announce((res.written || 0) + ' due dates sent to Canvas.');
+        remember('dates', 'Due dates that did not take', res, res.failures);
         reopen(cid);
       },
       { title: 'Set these due dates in Canvas?', verb: 'Yes, set them' });
@@ -278,8 +321,8 @@
       + '</tr>');
     host.innerHTML = ''
       + '<section class="toolsSection"><h3>Back up the whole course</h3>'
-      + '<p class="toolsHint">Canvas packs the course and this downloads the file. The course '
-      + 'itself is not changed.</p>'
+      + '<p class="toolsHint">Canvas packs the course and this saves the file on this computer. '
+      + 'Nothing in the course changes. You are asked first.</p>'
       + '<div class="toolsVerbs">'
       + '<label class="toolsInline"><span class="toolsLbl">What to pack</span>'
       + '<select id="exType">'
@@ -297,13 +340,14 @@
       + '<section class="toolsSection"><h3>Earlier backups</h3>'
       + table('Every export taken from this course', ['File', 'When', 'What', 'Size', 'State', ''], rows)
       + '</section>';
-    $('#exRun').onclick = () => runJob('Exporting the course',
-      () => api(base(cid) + '/export', { body: { type: val('exType') } }),
+    $('#exRun').onclick = () => runJobConfirmed('Exporting the course',
+      token => api(base(cid) + '/export', { body: { type: val('exType'), confirm: token } }),
       res => {
         const e = (res && res.export) || {};
         setStatus('exported ' + (e.name || '') + ' (' + (e.kb || 0) + ' KB)', 'ok');
         reopen(cid);
-      });
+      },
+      { title: 'Export this course?', verb: 'Yes, export it' });
     $('#exOpenDir').onclick = () => openFolder(cid, null);
     host.querySelectorAll('[data-open]').forEach(btn => {
       btn.onclick = () => openFolder(cid, btn.dataset.open);
@@ -363,17 +407,19 @@
       + '</section>'
       + planPane(plan, true)
       + '<div class="toolsVerbs">'
-      + '<button class="btn primary" id="imDry">Dry run</button>'
-      + '<button class="btn danger" id="imGo"' + (plan && !plan.refusal ? '' : ' disabled title="Do the dry run first"')
+      + '<button class="btn primary" id="imDry">Check first</button>'
+      + '<button class="btn danger" id="imGo"' + (plan && !plan.refusal ? '' : ' disabled title="Click Check first before importing"')
       + '>Import</button>'
-      + '<span class="toolsHint">The dry run counts both sides and sends nothing.</span>'
+      + '<span class="toolsHint">Check first counts both sides. Nothing is sent to Canvas.</span>'
       + '</div>'
       + '<section class="toolsSection"><h3>Earlier imports</h3>'
       + table('What has been copied into this course', ['Source', 'Into', 'When', 'Landed'],
         imports.map(r => '<tr><th scope="row">' + esc(r.source_name || r.source || '') + '</th>'
           + '<td>' + esc(r.dest_name || r.dest || '') + (r.new_shell ? ' ' + pillOf('new shell', 'muted') : '') + '</td>'
           + '<td>' + esc(when(r.at)) + '</td>'
-          + '<td>' + esc(countsText(r.actual)) + '</td></tr>'))
+          + '<td>' + esc(countsText(r.actual))
+          + ((r.failures || []).length ? ' ' + pillOf(r.failures.length + ' did not come across', 'warn') : '')
+          + '</td></tr>'))
       + '</section>';
 
     host.querySelectorAll('[data-mode]').forEach(el => {
@@ -397,7 +443,7 @@
     if (!accounts.length) {
       return '<label class="toolsField"><span class="toolsLbl">Account id</span>'
         + '<input id="' + id + '" type="text" inputmode="numeric" value="' + esc(S.tools.importAccount || '') + '">'
-        + '<span class="toolsHint">The account the shell is created in. The dry run lists the '
+        + '<span class="toolsHint">The account the shell is created in. Check first lists the '
         + 'ones your role can see.</span></label>';
     }
     return '<label class="toolsField"><span class="toolsLbl">Account</span>'
@@ -448,7 +494,10 @@
       token => api(base(cid) + '/import', { body: importBody(cid, true, token) }),
       res => {
         const r = (res && res.result) || {};
-        setStatus('imported into ' + (r.dest_name || 'the course'), 'ok');
+        const bad = (r.failures || []).length;
+        setStatus('imported into ' + (r.dest_name || 'the course')
+          + (bad ? ', ' + bad + ' did not come across as planned (listed on the page)' : ''), bad ? 'err' : 'ok');
+        remember('import', 'What did not come across', res, r.failures);
         S.tools.importPlan = null;
         S.tools.importForce = false;
         reopen(cid);
@@ -458,14 +507,15 @@
 
   function planPane(plan, canForce) {
     if (!plan) {
-      return '<section class="toolsSection"><div class="toolsNone">No dry run yet. The dry run '
-        + 'counts what the source holds and what the destination already has, and sends '
-        + 'nothing.</div></section>';
+      return '<section class="toolsSection"><div class="toolsNone">Not checked yet. Check first '
+        + 'counts what the source holds and what the destination already has. Nothing is sent '
+        + 'to Canvas.</div></section>';
     }
     const s = plan.source || {}, d = plan.destination || {};
     const rows = (plan.detail || []).map(x => '<div class="planned"><b>' + esc(x.label) + '</b> '
       + esc(x.from || '') + ' &rarr; ' + esc(x.to || '') + '</div>');
-    return '<section class="toolsSection"><h3>What the dry run found</h3>'
+    return '<section class="toolsSection"><h3>What the check found</h3>'
+      + '<p class="toolsHint">A check only. Nothing has been sent to Canvas.</p>'
       + '<div class="toolsPair"><div><b>From</b><div>' + esc(s.name || '') + '</div>'
       + '<div class="toolsHint">' + esc(s.summary || '') + '</div></div>'
       + '<div><b>Into</b><div>' + esc(d.new ? d.name + ' (a new shell)' : d.name || '') + '</div>'
@@ -500,8 +550,8 @@
       + '</section>'
       + planPane(plan)
       + '<div class="toolsVerbs">'
-      + '<button class="btn primary" id="clDry">Dry run</button>'
-      + '<button class="btn danger" id="clGo"' + (plan && !plan.refusal ? '' : ' disabled title="Do the dry run first"')
+      + '<button class="btn primary" id="clDry">Check first</button>'
+      + '<button class="btn danger" id="clGo"' + (plan && !plan.refusal ? '' : ' disabled title="Click Check first before copying"')
       + '>Create the shell and copy</button>'
       + '</div>';
     $('#clDry').onclick = () => runClone(cid, host, state, false);
@@ -529,7 +579,10 @@
       token => api(base(cid) + '/clone', { body: cloneBody(true, token) }),
       res => {
         const r = (res && res.result) || {};
-        setStatus('cloned into course ' + (r.dest || ''), 'ok');
+        const bad = (r.failures || []).length;
+        setStatus('cloned into course ' + (r.dest || '')
+          + (bad ? ', ' + bad + ' did not come across as planned (listed on the page)' : ''), bad ? 'err' : 'ok');
+        remember('clone', 'What did not come across', res, r.failures);
         S.tools.clonePlan = null;
         reopen(cid);
       },
@@ -540,7 +593,7 @@
      5. Trim the navigation
      ================================================================== */
   async function renderNav(cid, host, state) {
-    host.innerHTML = '<div class="toolsLoading">Reading the course navigation...</div>';
+    host.innerHTML = '<div class="toolsLoading">Reading the course menu...</div>';
     let plan;
     try {
       plan = await api(base(cid) + '/nav');
@@ -553,7 +606,7 @@
       'keep hidden': 'leave it hidden', leave: 'never touched',
     };
     const rows = (plan.rows || []).map(r => '<tr>'
-      + '<th scope="row">' + esc(r.label) + (r.lti ? ' ' + pillOf('external tool', 'muted') : '') + '</th>'
+      + '<th scope="row">' + esc(r.label) + (r.lti ? ' ' + pillOf('an added tool', 'muted') : '') + '</th>'
       + '<td>' + esc(r.hidden_now ? 'hidden' : 'shown, position ' + r.position_now) + '</td>'
       + '<td>' + esc(r.hidden_after ? 'hidden' : 'shown, position ' + r.position_after) + '</td>'
       + '<td>' + pillOf(ACTION[r.action] || r.action,
@@ -562,26 +615,28 @@
     host.innerHTML = ''
       + '<section class="toolsSection"><h3>What students would see</h3>'
       + '<p class="toolsSentence">' + esc((plan.visible_after || []).join('  >  ')) + '</p>'
-      + (plan.dropped && plan.dropped.length
-        ? note('Not in this course, so skipped: ' + plan.dropped.join(', ') + '.') : '')
-      + table('Every tab in the course navigation',
+      + ((plan.dropped_labels || []).length
+        ? note('On the list to keep but not in this course, so skipped: '
+          + plan.dropped_labels.join(', ') + '.') : '')
+      + table('Every tab in the course menu',
         ['Tab', 'Now', 'After', 'Action', 'Note'], rows)
       + '<div class="toolsVerbs">'
       + '<button class="btn danger" id="navApply"' + (plan.changes ? '' : ' disabled title="The navigation already matches"')
       + '>Apply ' + (plan.changes || 0) + ' change' + (plan.changes === 1 ? '' : 's') + '</button>'
-      + '<span class="toolsHint">No content is changed, and a hidden tab can be shown again '
+      + '<span class="toolsHint">Asks first. No content is changed, and a hidden tab can be shown again '
       + 'from Settings.</span></div>'
       + '</section>';
     const btn = $('#navApply');
-    if (btn) btn.onclick = () => runJobConfirmed('Trimming the navigation',
+    if (btn) btn.onclick = () => runJobConfirmed('Changing the course menu',
       token => api(base(cid) + '/nav', { body: { apply: true, confirm: token } }),
       res => {
+        const bad = (res.failures || []).length;
         setStatus((res.written || 0) + ' tabs changed'
-          + (res.mismatches ? ', ' + res.mismatches + ' did not take' : ''),
-          res.mismatches ? 'err' : 'ok');
+          + (bad ? ', ' + bad + ' did not take (listed on the page)' : ''), bad ? 'err' : 'ok');
+        remember('nav', 'Course menu changes that did not take', res, res.failures);
         reopen(cid);
       },
-      { title: 'Change the course navigation?', verb: 'Yes, change it' });
+      { title: 'Change the course menu?', verb: 'Yes, change it' });
   }
 
   /* ==================================================================
@@ -601,8 +656,9 @@
     host.innerHTML = ''
       + '<section class="toolsSection"><h3>Copy a quiz before you change it</h3>'
       + '<p class="toolsHint">Canvas will not duplicate a quiz-backed assignment, so the copy is '
-      + 'built question by question. It is always created unpublished, whatever the original is, '
-      + 'and the original is not touched.</p>'
+      + 'built question by question, with any question groups ("pick 5 of 20") kept as groups. '
+      + 'It is always created unpublished, whatever the original is, and the original is not '
+      + 'touched.</p>'
       + (list.length
         ? '<div class="toolsVerbs">'
           + '<label class="toolsInline"><span class="toolsLbl">Quiz</span><select id="qzPick">'
@@ -619,9 +675,12 @@
         history.map(h => '<tr><th scope="row">' + esc(h.title || '') + '</th>'
           + '<td>' + esc(h.source_title || '') + '</td>'
           + '<td>' + esc(when(h.at)) + '</td>'
-          + '<td>' + esc((h.questions_copy || 0) + ' of ' + (h.questions_source || 0)) + '</td>'
+          + '<td>' + esc((h.questions_copy || 0) + ' of ' + (h.questions_source || 0)
+            + (h.groups_source ? ', ' + (h.groups_copy || 0) + ' of ' + h.groups_source + ' groups kept' : ''))
+          + '</td>'
           + '<td>' + (h.ok ? pillOf('copied and checked', 'ok')
-            : pillOf((h.warnings || ['check it'])[0], 'warn')) + '</td>'
+            : pillOf((h.failures || []).length ? (h.failures.length + ' did not copy') : 'check the copy', 'warn')
+              + '<div class="toolsSub">' + esc((h.warnings || [])[0] || '') + '</div>') + '</td>'
           + '<td>' + (h.url ? '<a class="btn sm" href="' + esc(h.url) + '" target="_blank" rel="noopener">Open in Canvas</a>' : '')
           + '</td></tr>'))
       + '</section>';
@@ -630,7 +689,9 @@
       token => api(base(cid) + '/quiz-backup', { body: { quiz_id: val('qzPick'), confirm: token } }),
       res => {
         setStatus('created ' + (res.title || 'the backup') + ' with '
-          + (res.questions_copy || 0) + ' questions', res.ok ? 'ok' : 'err');
+          + (res.questions_copy || 0) + ' questions'
+          + (res.ok ? '' : '; check the copy (listed on the page)'), res.ok ? 'ok' : 'err');
+        remember('quiz-backup', 'Check the copy of the quiz', res, res.failures, res.warnings);
         reopen(cid);
       },
       { title: 'Create an unpublished copy of this quiz?', verb: 'Yes, copy it' });
@@ -688,7 +749,7 @@
         slug: pickedSlug(host) || ((st.resolve && st.resolve.resolved) || {}).slug || '',
         course_code: val('sloCode') || ((st.resolve && st.resolve.query) || {}).course_code || '',
         use_prior: on('sloPrior') } }),
-      res => { setStatus((res.outcomes || 0) + ' outcomes read; nothing pushed', 'ok'); refreshSlo(cid, host); });
+      res => { setStatus((res.outcomes || 0) + ' outcomes read; nothing sent to Canvas', 'ok'); refreshSlo(cid, host); });
     const alignBtn = $('#sloAlign');
     if (alignBtn) alignBtn.onclick = () => runJob('Judging the alignment with Claude',
       () => api(base(cid) + '/slo/align', { body: {} }),
@@ -701,7 +762,7 @@
     const dryBtn = $('#sloDry');
     if (dryBtn) dryBtn.onclick = () => runJob('Writing the report',
       () => api(base(cid) + '/slo/report', { body: { apply: false } }),
-      res => { S.tools.sloPlan = res; setStatus('report written on this machine; nothing pushed', 'ok');
+      res => { S.tools.sloPlan = res; setStatus('report written on this machine; nothing sent to Canvas', 'ok');
         renderSlo(cid, host, res.state); });
     const pushBtn = $('#sloPush');
     if (pushBtn) pushBtn.onclick = () => runJobConfirmed('Adding the report to the course',
@@ -835,7 +896,7 @@
             ? '<div class="callout toolsWarn"><ul>'
               + pushed.warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>'
             : '')
-        : '<div class="toolsNone">The report is not in the course. Nothing has been pushed.</div>');
+        : '<div class="toolsNone">The report is not in the course. Nothing has been sent to Canvas.</div>');
   }
 
   /* Stat strip for the alignment, painted after the HTML is in place. */

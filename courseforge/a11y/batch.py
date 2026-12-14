@@ -126,10 +126,10 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
                 row["fills"] += int(it.get("fills_added") or 0)
             row["verify"] = "PASS" if v["fails"] == 0 else "FAIL(%d)" % v["fails"]
             if v["fails"]:
-                raise BatchSkip("verify failed; push skipped")
+                raise BatchSkip("verify failed; not sent to Canvas")
             p = push.plan(wd, exclude=load_fixes(wd).get("excluded"))
             plans[cid] = p
-            row["push"] = "would write %d" % p["count"]
+            row["push"] = "would send %d" % p["count"]
             row["plan_count"] = p["count"]
             row["phrase"] = p["phrase"]
         except Exception as exc:  # noqa: BLE001
@@ -147,14 +147,14 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
         total_items = sum(p["count"] for p in plans.values())
         if total_items:
             names = ", ".join((r["name"] or r["course"]) for r in rows if r["course"] in plans)
-            sentence = ("Replace the bodies of %d items across %d courses (%s) with the "
+            sentence = ("Replace the page text of %d items across %d courses (%s) with the "
                         "restyled versions (%s look). Visible text is verified unchanged in "
                         "every course. Modules and publish state are not touched. Each course "
-                        "keeps its previous bodies here and can be restored on its own."
+                        "keeps its previous page text here and can be restored on its own."
                         % (total_items, len(plans), names, look))
             payload = {"course_ids": sorted(plans), "look": look,
                        "keys": {cid: sorted(r["key"] for r in p["rows"]) for cid, p in plans.items()}}
-            detail = json.dumps([{"label": (r["name"] or r["course"]), "from": "current bodies",
+            detail = json.dumps([{"label": (r["name"] or r["course"]), "from": "current page text",
                                   "to": r.get("phrase") or "%d items" % r.get("plan_count", 0)}
                                  for r in rows if r["course"] in plans])
             if gate is not None:
@@ -163,15 +163,15 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
                 row = next(r for r in rows if r["course"] == cid)
                 wd = workdir(ctx.course_dir(cid))
                 try:
-                    _log(log, "course %s: pushing %s" % (cid, p["phrase"]))
+                    _log(log, "course %s: sending %s to Canvas" % (cid, p["phrase"]))
                     result = push.push(ctx.content, cid, wd, log=log,
                                        exclude=load_fixes(wd).get("excluded"))
-                    row["push"] = "WRITTEN %d" % result["written_count"]
+                    row["push"] = "sent %d" % result["written_count"]
                     if result["errors"] or result["live_fails"]:
                         row["push"] += " (%d error(s), %d live check(s) failed)" % (
                             len(result["errors"]), result["live_fails"])
                     ledger.record(ctx.course_dir(cid), "a11y",
-                                  "Replaced the bodies of %s with restyled versions (%s look), "
+                                  "Replaced the page text of %s with restyled versions (%s look), "
                                   "as part of a batch run" % (result["phrase"], look),
                                   url="%s/courses/%s/pages" % (getattr(ctx.cfg, "base_url", ""), cid),
                                   count=result["written_count"], kind="a11y.push",

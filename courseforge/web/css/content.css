@@ -65,7 +65,47 @@
 .bdPlaceRow{margin-top:22px;border-top:1px solid var(--line);padding-top:16px}
 .bdPlaceRow .hint{max-width:52ch}
 
-/* ---------------- manifest and rubrics ---------------- */
+/* ---------------- the question editor ---------------- */
+.bdQTotals{margin:0 0 10px;font-size:13px;color:var(--ink)}
+.bdQWarn{display:block;margin-top:4px;padding:6px 10px;border-left:4px solid var(--warn);
+  background:var(--warn-soft);color:var(--ink);font-weight:400}
+.bdQList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.bdQ{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:10px 12px}
+.bdQ.hasBad{border-left:4px solid var(--danger)}
+.bdQSet{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;min-width:0}
+.bdQLegend{font-weight:650;font-size:13.5px;color:var(--ink);padding:0}
+.bdQTools{display:flex;gap:6px;flex-wrap:wrap}
+.bdQRow{grid-template-columns:2fr 1fr}
+.bdQProbs{font-size:12.5px;color:var(--ink);border-left:3px solid var(--danger);padding:4px 10px;
+  background:var(--danger-soft)}
+.bdQProbs p{margin:0 0 4px;color:var(--muted)}
+.bdQProbs ul{margin:0;padding-left:18px}
+.bdQProbs li.warn{list-style:circle}
+.bdAns{border:1px solid var(--line);border-radius:var(--radius);margin:0;padding:8px 10px;
+  display:flex;flex-direction:column;gap:6px;min-width:0}
+.bdAns legend{font-size:11.5px;font-weight:650;color:var(--muted);padding:0 4px}
+.bdAns > .btn{align-self:flex-start}
+.bdAnsRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:3px 6px;
+  border:1px solid transparent;border-radius:var(--radius)}
+.bdAnsRow.isRight{border-color:var(--edit);background:var(--edit-soft)}
+.bdRight{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);min-width:9.5em;cursor:pointer}
+.bdAnsRow.isRight .bdRight span{font-weight:700}
+.bdAnsN{font:12px var(--mono);color:var(--muted)}
+.bdAnsText{flex:1 1 16em;min-width:10em;padding:6px 9px;border:1px solid var(--line);
+  border-radius:var(--radius);background:var(--panel);color:var(--ink);font:13px/1.5 var(--sans)}
+.bdNoAns{margin:0}
+
+/* ---------------- where it goes, draft it again ---------------- */
+.bdWhere,.bdAgain{margin-top:22px;max-width:720px;display:flex;flex-direction:column;gap:12px}
+.bdWhere .gwH,.bdAgain .gwH{margin-bottom:0}
+.bdAgain > p{margin:0;max-width:66ch}
+.bdPick{display:flex;flex-direction:column;gap:6px}
+.bdPick input[hidden]{display:none}
+
+/* ---------------- course plan file and rubrics ---------------- */
+.bdFileEmpty{max-width:680px;text-align:left}
+.bdFileEmpty p{max-width:64ch}
+.bdFileActs{margin-top:10px}
 .bdPath{font-size:11.5px;margin:12px 0}
 .bdPath code{font:11.5px var(--mono);background:var(--bg);padding:1px 5px;border-radius:4px;
   overflow-wrap:anywhere}

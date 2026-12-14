@@ -592,7 +592,7 @@ class StateAndHubTests(A11yBase):
         self.assertEqual(st["counts"]["pushed"], 6)
         self.assertEqual({it["key"] for it in st["items"] if it["state"] == "pushed"},
                          set(load_push_result(self.wd)["keys"]))
-        self.assertIn("pushed", routes.hub_status(self.app, self.cid)["lines"][0])
+        self.assertIn("sent to Canvas", routes.hub_status(self.app, self.cid)["lines"][0])
 
 
 class BatchTests(A11yBase):
@@ -605,14 +605,14 @@ class BatchTests(A11yBase):
         summary = batch.run(self.app, [self.cid], look="clean", apply=False)
         row = summary["rows"][0]
         self.assertEqual(row["verify"], "PASS")
-        self.assertTrue(row["push"].startswith("would write"))
+        self.assertTrue(row["push"].startswith("would send"))
         self.assertEqual(self.client.writes, [])
         self.assertTrue(Path(summary["path"]).is_file())
         summary = batch.run(self.app, [self.cid], look="clean", apply=True, gate=gate)
         self.assertIn("across 1 courses", seen["sentence"])
         self.assertEqual(seen["payload"]["course_ids"], [self.cid])
         self.assertTrue(summary["applied"])
-        self.assertTrue(summary["rows"][0]["push"].startswith("WRITTEN"))
+        self.assertTrue(summary["rows"][0]["push"].startswith("sent"))
         self.assertGreater(len(self.client.writes), 0)
         ledger_file = self.app.course_dir(self.cid) / "ledger.jsonl"
         self.assertTrue(ledger_file.is_file())

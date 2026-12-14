@@ -11,7 +11,9 @@ per course at data/<cid>/build/state.json.
       "items":       {"<module_id>::<page_url>": item_id},
       "assignments": {key: id}, "discussions": {key: id}, "quizzes": {key: id},
       "module_order": [names in the last rebuild],
-      "built_modules": true when a project push rebuilt the modules
+      "built_modules": true when a project push rebuilt the modules,
+      "buildout_modules": {plan key: module_id}, "buildout_slugs": {plan key: slug},
+      "buildout_syllabus": true when Build a whole course wrote the syllabus
     }
 
 `owns(course_id)` is the module-wipe gate's evidence: only a state file that
@@ -28,7 +30,12 @@ from .paths import BuildDir
 def empty(course_id) -> dict:
     return {"course_id": str(course_id), "pages": {}, "modules": {}, "items": {},
             "assignments": {}, "discussions": {}, "quizzes": {}, "module_order": [],
-            "built_modules": False, "updated_at": None}
+            "built_modules": False, "updated_at": None,
+            # "Build a whole course" (buildout.py): the modules it made, by its
+            # own key rather than by name, since a module is renamed when its
+            # week gets a topic; the page slugs it chose; whether the syllabus
+            # in the course is one it put there.
+            "buildout_modules": {}, "buildout_slugs": {}, "buildout_syllabus": False}
 
 
 def load(build: BuildDir) -> dict:

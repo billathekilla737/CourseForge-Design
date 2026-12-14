@@ -18,7 +18,7 @@ from . import restyle
 # What each look is, in the words the UI shows. Kept here so the description and
 # the render it describes cannot disagree.
 LOOK_NOTES = {
-    "clean": "No background fills. Navy headings and borders only. "
+    "clean": "No background colours. Navy headings and borders only. "
              "Scores 0 use-of-colour advisories in Ally.",
     "hybrid": "Filled navy hero and footer. Adds advisory colour flags, about 2 per page.",
     "rich": "Every component filled. Adds advisory colour flags, up to 7 per page.",

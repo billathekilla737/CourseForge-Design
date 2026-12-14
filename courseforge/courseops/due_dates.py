@@ -388,7 +388,9 @@ def plan(app, course_id, overrides: dict | None = None, tz_name: str | None = No
 def build_writes(rows: list[dict], tz_name: str | None = None, tz_offset_min=None) -> list[dict]:
     """Rows from the page (edited proposed dates) -> [{kind, id, name, week, from, to}].
     An item may carry its own `to` (used by the ledger's roll back); otherwise
-    the row's `due_local` is converted."""
+    the row's `due_local` is converted. An item with `"clear": true` means
+    "no due date": its `to` is None and Canvas is asked to remove the date.
+    That is how a roll back puts back an item that had no date before."""
     writes = []
     for row in rows or []:
         row_to = None
@@ -399,9 +401,17 @@ def build_writes(rows: list[dict], tz_name: str | None = None, tz_offset_min=Non
         for it in row.get("items") or []:
             if it.get("skip"):
                 continue
+            if it.get("kind") not in ("assignment", "quiz") or not it.get("id"):
+                continue
+            if it.get("clear"):
+                if not it.get("current"):
+                    continue                    # already has no date
+                writes.append({"kind": it["kind"], "id": str(it["id"]), "name": it.get("name") or "",
+                               "week": row.get("week"), "from": it.get("current"), "to": None})
+                continue
             to = it.get("to")
             to = to_utc_iso(to) if to else row_to
-            if not to or it.get("kind") not in ("assignment", "quiz") or not it.get("id"):
+            if not to:
                 continue
             if same_instant(it.get("current"), to):
                 continue
@@ -410,18 +420,24 @@ def build_writes(rows: list[dict], tz_name: str | None = None, tz_offset_min=Non
     return writes
 
 
-def apply(app, course_id, rows: list[dict], gate: Gate, log: Log = quiet_log,
-          tz_name: str | None = None, tz_offset_min=None) -> dict:
-    """Write the due dates, read each back, compare, record in the ledger."""
-    c = app.content
-    course = c.course_detail(course_id) or {}
-    label = course_label(course, course_id)
-    writes = build_writes(rows, tz_name, tz_offset_min)
-    if not writes:
-        return {"written": 0, "results": [], "note": "Every item already has its proposed date; nothing to write."}
+def _item_label(w: dict) -> str:
+    return f"Week {w['week']}: {w['name']}" if w.get("week") else (w.get("name") or "an item")
 
-    na = sum(1 for w in writes if w["kind"] == "assignment")
-    nq = sum(1 for w in writes if w["kind"] == "quiz")
+
+def _confirm_sentence(writes: list[dict], label: str, rollback: bool) -> str:
+    clears = [w for w in writes if w["to"] is None]
+    moves = [w for w in writes if w["to"] is not None]
+    if rollback:
+        parts = []
+        if clears:
+            parts.append(f"clear the due date on {plural(len(clears), 'item')}")
+        if moves:
+            parts.append(f"move {len(moves)} back to {'its' if len(moves) == 1 else 'their'} "
+                         "earlier date" + ("" if len(moves) == 1 else "s"))
+        return (f"Roll back the due dates in {label}: {' and '.join(parts)}. "
+                "Nothing is deleted and publish state is not changed.")
+    na = sum(1 for w in moves if w["kind"] == "assignment")
+    nq = sum(1 for w in moves if w["kind"] == "quiz")
     parts = []
     if na:
         parts.append(plural(na, "assignment"))
@@ -429,11 +445,59 @@ def apply(app, course_id, rows: list[dict], gate: Gate, log: Log = quiet_log,
         parts.append(plural(nq, "quiz", "quizzes"))
     weeks = sorted({w["week"] for w in writes if w.get("week")})
     span = f" for weeks {weeks[0]} to {weeks[-1]}" if len(weeks) > 1 else (f" for week {weeks[0]}" if weeks else "")
-    sentence = (f"Set the due date on {' and '.join(parts)} in {label}{span}. "
-                "Nothing is deleted and publish state is not changed. "
-                "The previous dates are kept, so this can be rolled back.")
-    detail = [{"label": f"Week {w['week']}: {w['name']}" if w.get("week") else w["name"],
-               "from": w["from"] or "no due date", "to": w["to"]} for w in writes]
+    text = ""
+    if parts:
+        text = f"Set the due date on {' and '.join(parts)} in {label}{span}."
+    if clears:
+        text = (text + " " if text else "") + \
+            f"Clear the due date on {plural(len(clears), 'item')} in {label}."
+    return (text + " Nothing is deleted and publish state is not changed. "
+            "The previous dates are kept, so this can be rolled back, including putting "
+            "back items that had no due date.")
+
+
+def _when(iso: str | None) -> str:
+    return iso if iso else "no due date"
+
+
+def undo_rows_for(results: list[dict]) -> list[dict]:
+    """The rows that put every changed item back exactly as it was: a date
+    where there was one, and no date where there was none. An item is put
+    back when it was written, or when Canvas may have changed it although the
+    read back did not match."""
+    rows = []
+    for r in results:
+        changed = r.get("ok") or (r.get("got") is not None and not same_instant(r.get("got"), r.get("from")))
+        if not changed:
+            continue
+        now = r.get("got") if not r.get("ok") else r.get("to")
+        item = {"kind": r["kind"], "id": r["id"], "name": r.get("name") or "", "current": now}
+        if r.get("from"):
+            item["to"] = r["from"]
+        else:
+            item["to"] = None
+            item["clear"] = True
+        rows.append({"week": r.get("week"), "items": [item]})
+    return rows
+
+
+def apply(app, course_id, rows: list[dict], gate: Gate, log: Log = quiet_log,
+          tz_name: str | None = None, tz_offset_min=None, rollback: bool = False) -> dict:
+    """Write the due dates, read each back, compare, record in the ledger.
+
+    `rollback` only changes the wording: the rows are the ledger's undo body."""
+    from ..routing import error_text
+    c = app.content
+    course = c.course_detail(course_id) or {}
+    label = course_label(course, course_id)
+    writes = build_writes(rows, tz_name, tz_offset_min)
+    if not writes:
+        return {"written": 0, "failed": 0, "results": [], "failures": [],
+                "note": "Every item already has its proposed date; nothing to write."}
+
+    weeks = sorted({w["week"] for w in writes if w.get("week")})
+    sentence = _confirm_sentence(writes, label, rollback)
+    detail = [{"label": _item_label(w), "from": _when(w["from"]), "to": _when(w["to"])} for w in writes]
     payload = {"course_id": str(course_id),
                "writes": [{"kind": w["kind"], "id": w["id"], "to": w["to"]} for w in writes]}
     gate("courseops.dates", payload, sentence, detail)
@@ -441,13 +505,17 @@ def apply(app, course_id, rows: list[dict], gate: Gate, log: Log = quiet_log,
     results = []
     ok = 0
     for i, w in enumerate(writes, 1):
-        log(f"{w['kind']} {w['name']}: due {w['to']}", i, len(writes))
+        log(f"{w['kind']} {w['name']}: " + (f"due {w['to']}" if w["to"] else "clearing the due date"),
+            i, len(writes))
         try:
             if w["kind"] == "assignment":
-                c.update_assignment_content(course_id, w["id"], due_at=w["to"])
+                # A form body drops a None, so "no date" is sent as an empty
+                # value, which Canvas reads as "remove the due date".
+                c.update_assignment_content(course_id, w["id"], due_at=w["to"] if w["to"] else "")
                 back = c.get(f"/courses/{course_id}/assignments/{w['id']}") or {}
                 got = back.get("due_at")
             else:
+                # JSON: null clears the date.
                 echo = c.update_quiz_content(course_id, w["id"], due_at=w["to"]) or {}
                 # An unpublished quiz object is stale on GET (gotcha 3); the
                 # PUT echo is what Canvas stored. Published ones read back true.
@@ -456,22 +524,38 @@ def apply(app, course_id, rows: list[dict], gate: Gate, log: Log = quiet_log,
                     got = back.get("due_at")
                 else:
                     got = echo.get("due_at")
+            got = got or None
             good = same_instant(got, w["to"])
             ok += 1 if good else 0
             results.append({**w, "ok": good, "got": got,
-                            "note": "" if good else "Canvas answered but the date read back differs"})
+                            "note": "" if good else
+                            f"Canvas answered, but the item now shows {_when(got)} instead of {_when(w['to'])}."})
         except Exception as exc:  # noqa: BLE001
-            results.append({**w, "ok": False, "got": None, "note": f"{type(exc).__name__}: {exc}"})
-    undo_rows = [{"week": w["week"], "items": [{"kind": w["kind"], "id": w["id"], "name": w["name"],
-                                                 "current": w["to"], "to": w["from"]}]}
-                 for w in results if w["ok"] and w.get("from")]
-    ledger.record(app.course_dir(course_id), AREA,
-                  f"Set due dates on {plural(ok, 'item')} in {label}" +
-                  (f" (weeks {weeks[0]} to {weeks[-1]})" if len(weeks) > 1 else ""),
-                  url=f"{app.cfg.base_url}/courses/{course_id}/assignments", count=ok, kind="dates",
-                  undo={"route": f"/tools/{course_id}/dates/apply", "body": {"rows": undo_rows}}
-                  if undo_rows else None)
-    out = {"written": ok, "failed": len(results) - ok, "results": results, "at": now_iso()}
+            results.append({**w, "ok": False, "got": None, "note": error_text(exc)})
+    failures = [{"title": _item_label(r),
+                 "attempted": (f"set the due date to {r['to']}" if r["to"] else "clear the due date"),
+                 "reason": r["note"]} for r in results if not r["ok"]]
+    undo_rows = undo_rows_for(results)
+    clears = sum(1 for r in results if r["ok"] and r["to"] is None)
+    moved = ok - clears
+    if rollback:
+        what = "Rolled back the due dates in " + label + ": " + " and ".join(
+            p for p in ((f"cleared the due date on {plural(clears, 'item')}" if clears else ""),
+                        (f"moved {moved} back" if moved else "")) if p)
+    else:
+        what = (f"Set due dates on {plural(moved, 'item')} in {label}" +
+                (f" (weeks {weeks[0]} to {weeks[-1]})" if len(weeks) > 1 else "") +
+                (f", and cleared the due date on {plural(clears, 'item')}" if clears else ""))
+    if failures:
+        what += f"; {plural(len(failures), 'item')} did not take"
+    if ok or undo_rows:
+        ledger.record(app.course_dir(course_id), AREA, what,
+                      url=f"{app.cfg.base_url}/courses/{course_id}/assignments", count=ok, kind="dates",
+                      undo={"route": f"/tools/{course_id}/dates/apply",
+                            "body": {"rows": undo_rows, "rollback": True}}
+                      if undo_rows else None)
+    out = {"written": ok, "failed": len(results) - ok, "results": results, "failures": failures,
+           "at": now_iso()}
     save_json(area_dir(app, course_id) / APPLY_FILE, out)
     return out
 

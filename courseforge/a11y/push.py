@@ -77,7 +77,7 @@ def check_report(wd, manifest: dict, exclude=None) -> dict:
     report = load_report(wd)
     if report is None:
         raise PushRefused("There is no verify report for this course yet. Restyle and "
-                          "verify first; nothing is pushed without a passing verify.")
+                          "verify first; nothing is sent to Canvas without a passing verify.")
     excluded_files = set()
     for it in (manifest or {}).get("items") or []:
         if restyle.item_key(it) in set(exclude or []):
@@ -87,7 +87,7 @@ def check_report(wd, manifest: dict, exclude=None) -> dict:
     if failed:
         names = ", ".join((r.get("name") or str(r.get("id")))[:40] for r in failed[:5])
         raise PushRefused("The verify report has %d failing item(s) (%s%s). Fix them or "
-                          "exclude them, then verify again before pushing."
+                          "leave them out, then verify again before sending to Canvas."
                           % (len(failed), names, ", ..." if len(failed) > 5 else ""))
     by_file = {str(r["styled_file"]): r for r in report if r.get("styled_file")}
     if not by_file:
@@ -111,7 +111,7 @@ def check_report(wd, manifest: dict, exclude=None) -> dict:
     if stale:
         shown = "; ".join(stale[:8]) + (" ..." if len(stale) > 8 else "")
         raise PushRefused("The verify report is stale: %d styled file(s) changed after it "
-                          "was written (%s). Verify again before pushing." % (len(stale), shown))
+                          "was written (%s). Verify again before sending to Canvas." % (len(stale), shown))
     return by_file
 
 
@@ -140,12 +140,12 @@ def plan(wd, kinds=None, exclude=None) -> dict:
             skipped.append(dict(base, reason="kind not selected"))
             continue
         if key in exclude:
-            skipped.append(dict(base, reason="excluded by you"))
+            skipped.append(dict(base, reason="left out by you"))
             continue
         styled = read_text(wd, it["styled_file"])
         original = read_text(wd, it["file"])
         if len(styled.strip()) < MIN_BODY:
-            skipped.append(dict(base, reason="styled body is empty; writing it would wipe the item"))
+            skipped.append(dict(base, reason="the restyled text is empty; sending it would wipe the item"))
             continue
         if styled == original:
             skipped.append(dict(base, reason="already matches; no change"))
@@ -163,9 +163,9 @@ def plan(wd, kinds=None, exclude=None) -> dict:
 
 
 def confirm_sentence(p: dict, course_label: str) -> str:
-    return ("Replace the bodies of %s in %s with the restyled versions (%s look). "
+    return ("Replace the page text of %s in %s with the restyled versions (%s look). "
             "Visible text is verified unchanged. Modules and publish state are not "
-            "touched. The previous bodies are kept here and can be put back with Restore."
+            "touched. The previous page text is kept here and can be put back with Restore."
             % (p["phrase"], course_label, p.get("look") or "clean"))
 
 
@@ -193,7 +193,7 @@ def push(client, course_id, wd, log=None, kinds=None, exclude=None) -> dict:
     by_key = {restyle.item_key(it): it for it in m["items"]}
     look = m.get("look") or "clean"
     if not p["rows"]:
-        raise PushRefused("Nothing to push: every restyled body is excluded, unchanged or empty.")
+        raise PushRefused("Nothing to send to Canvas: every restyled item is left out, unchanged or empty.")
 
     written, errors, skipped = [], [], list(p["skipped"])
     total = len(p["rows"])
@@ -202,13 +202,13 @@ def push(client, course_id, wd, log=None, kinds=None, exclude=None) -> dict:
         it = by_key[row["key"]]
         body = read_text(wd, it["styled_file"])
         if len(body.strip()) < MIN_BODY:                 # belt and braces
-            errors.append(dict(row, error="styled body empty; skipped so the item is not wiped"))
+            errors.append(dict(row, error="restyled text empty; skipped so the item is not wiped"))
             continue
         # Do not clobber an edit made in Canvas since the fetch.
         try:
             live_now = strip_theme(client.read_content_body(course_id, it["kind"], it["id"]))
         except Exception as exc:  # noqa: BLE001
-            errors.append(dict(row, error="could not read the live body first: %s" % str(exc)[:200]))
+            errors.append(dict(row, error="could not read the live page text first: %s" % str(exc)[:200]))
             continue
         original = read_text(wd, it["file"])
         if restyle.visible_text(live_now) != restyle.visible_text(original):
@@ -299,7 +299,7 @@ def push(client, course_id, wd, log=None, kinds=None, exclude=None) -> dict:
     for row in written:
         by_key[row["key"]]["pushed_at"] = result["pushed_at"]
     save_manifest(wd, m)
-    _log(log, "push complete: %d written, %d error(s), %d live check(s) failed"
+    _log(log, "sending complete: %d sent to Canvas, %d error(s), %d live check(s) failed"
          % (len(written), len(errors), result["live_fails"]), len(written), len(written))
     return result
 
@@ -311,11 +311,11 @@ def restore_plan(wd) -> dict:
     wd = Path(wd)
     last = load_push_result(wd)
     if not last or not last.get("originals_dir"):
-        raise PushRefused("Nothing has been pushed from here, so there is nothing to restore.")
+        raise PushRefused("Nothing has been sent to Canvas from here, so there is nothing to restore.")
     folder = wd / last["originals_dir"]
     meta_path = folder / "originals.json"
     if not meta_path.is_file():
-        raise PushRefused("The originals kept by the last push are missing (%s)." % folder)
+        raise PushRefused("The originals kept by the last send to Canvas are missing (%s)." % folder)
     with open(meta_path, encoding="utf-8") as fh:
         meta = json.load(fh)
     rows, skipped = [], []
@@ -338,9 +338,9 @@ def restore_plan(wd) -> dict:
 
 
 def restore_sentence(p: dict, course_label: str) -> str:
-    return ("Put back the previous bodies of %s in %s, undoing the restyle pushed %s. "
+    return ("Put back the previous page text of %s in %s, undoing the restyle sent to Canvas %s. "
             "Modules and publish state are not touched. The restyled versions stay "
-            "here and can be pushed again."
+            "here and can be sent to Canvas again."
             % (p["phrase"], course_label, (p.get("pushed_at") or "")[:16].replace("T", " ")))
 
 
@@ -348,7 +348,7 @@ def restore(client, course_id, wd, log=None) -> dict:
     wd = Path(wd)
     p = restore_plan(wd)
     if not p["rows"]:
-        raise PushRefused("Nothing to restore: no usable originals from the last push.")
+        raise PushRefused("Nothing to restore: no usable originals from the last send to Canvas.")
     written, errors, live = [], [], []
     first = True
     total = len(p["rows"])

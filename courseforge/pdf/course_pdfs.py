@@ -289,7 +289,7 @@ def fetch(app, cid, log=QUIET, file_ids=None, refresh: bool = True) -> dict:
     done = [0]
     lock = threading.Lock()
     t0 = time.perf_counter()
-    log("%s found; downloading %d (%d at a time). Nothing is pushed."
+    log("%s found; downloading %d (%d at a time). Nothing is sent to Canvas."
         % (_plural(len(rows), "PDF"), len(todo), FETCH_PARALLEL), 0, len(todo) or 1)
 
     def grab(m):
@@ -436,7 +436,7 @@ def fix(app, cid, log=QUIET, jobs=None, force: bool = False, file_ids=None) -> d
         log("%s will be processed again from the original" % _plural(n, "file"))
 
     n_jobs = _jobs_for(app, jobs)
-    log("repairing PDFs with %s. This is the fast part; nothing is pushed."
+    log("repairing PDFs with %s. This is the fast part; nothing is sent to Canvas."
         % _plural(n_jobs, "worker"))
     t0 = time.perf_counter()
     engine.run_batch(str(wd), n_jobs)
@@ -962,7 +962,7 @@ def push(app, cid, file_ids=None, apply: bool = False, gate=None, log=QUIET) -> 
     wd = workdir(app, cid)
     p = plan(app, cid, file_ids)
     if not apply:
-        log("dry run: %d would be uploaded, %d would not" % (p["count"], len(p["held"])))
+        log("check first: %d would be uploaded, %d would not" % (p["count"], len(p["held"])))
         return p
     if p["pending_alt"]:
         raise Refused(
@@ -1455,10 +1455,10 @@ def _summary_sentence(counts: dict, ls: dict, alt_summary: dict) -> str:
     if not ls.get("at"):
         return ("No PDFs listed yet. Refresh file list reads the course's file list; "
                 "Back up and fix downloads a copy of every PDF and repairs it here. "
-                "Nothing is pushed.")
+                "Nothing is sent to Canvas.")
     if not counts["fetched"]:
         return ("%s in this course, none backed up yet. Back up and fix downloads "
-                "a copy of each and repairs it here. Nothing is pushed."
+                "a copy of each and repairs it here. Nothing is sent to Canvas."
                 % _plural(counts["files"], "PDF"))
     bits = ["%s" % _plural(counts["files"], "PDF"),
             "%d fixed and verified" % counts["verified"]]
@@ -1484,7 +1484,7 @@ def hub_status(app, cid) -> dict:
     missing = [n for n in needs(app) if n in ("tesseract", "verapdf", "java")]
     if not ls.get("files"):
         return {"lines": ["PDFs: not listed yet. Back up and fix downloads a copy of "
-                          "every PDF and repairs it on this computer; nothing is pushed."],
+                          "every PDF and repairs it on this computer; nothing is sent to Canvas."],
                 "badge": None, "needs": missing, "actions": action}
     n = len(ls["files"])
     fixed = verified = queued = not_pushed = scanned = 0

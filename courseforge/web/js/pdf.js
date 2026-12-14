@@ -228,7 +228,7 @@
     $('#pdfVerbs').innerHTML = ''
       + btn('pdfList', 'Refresh file list', '', true, 'Read the course file list from Canvas again')
       + btn('pdfFix', 'Back up &amp; fix', 'primary', engine,
-        engine ? 'Download every original, then repair the copies here. Nothing is pushed.' : noEngine)
+        engine ? 'Download every original, then repair the copies here. Nothing is sent to Canvas.' : noEngine)
       + btn('pdfDescribe', 'Describe images', 'ai', canDescribe,
         canDescribe ? 'Write real descriptions for the figures still on a placeholder'
           : whyNoDescribing(st, noEngine))
@@ -286,10 +286,10 @@
       host.innerHTML = '<div id="pdfEmpty"></div><div id="pdfQueue"></div>';
       const empty = $('#pdfEmpty');
       const text = st.listed_at
-        ? 'No PDFs in this course. Nothing has been pushed.'
+        ? 'No PDFs in this course. Nothing has been sent to Canvas.'
         : 'Refresh file list reads this course’s files from Canvas. Back up and fix '
           + 'then downloads a copy of every PDF and repairs the copies on this computer. '
-          + 'Nothing is pushed.';
+          + 'Nothing is sent to Canvas.';
       if (has('emptyState')) {
         const node = emptyState(text, st.listed_at ? null : 'Refresh file list',
           () => job(cid, 'Refresh file list', '/list', {}));
@@ -628,7 +628,7 @@
 
   /* ---------------------------------------------------------- the upload */
   function uploadFlow(cid) {
-    runJob('Upload: dry run', () => api(base(cid) + '/push', { body: { apply: false } }),
+    runJob('Upload: check first', () => api(base(cid) + '/push', { body: { apply: false } }),
       plan => showPlan(cid, plan));
   }
 
@@ -639,7 +639,7 @@
     const blocked = (p.pending_alt || []).length;
     const host = modal(''
       + '<h3>Upload the fixed PDFs?</h3>'
-      + '<p class="hint">' + esc(p.sentence || '') + ' Nothing has been sent yet.</p>'
+      + '<p class="hint">' + esc(p.sentence || '') + ' A check only. Nothing has been sent to Canvas.</p>'
       + (blocked ? '<div class="callout bad">' + n1(blocked, 'file') + ' are mid-description '
         + 'and have not been re-checked, so the upload is refused. Run Describe images again '
         + '(it finishes the check), then upload.</div>' : '')
@@ -682,7 +682,7 @@
 
   /* -------------------------------------------------------- the roll back */
   function rollbackFlow(cid) {
-    runJob('Roll back: dry run', () => api(base(cid) + '/rollback', { body: { apply: false } }),
+    runJob('Roll back: check first', () => api(base(cid) + '/rollback', { body: { apply: false } }),
       p => showRollback(cid, p || {}));
   }
 
@@ -691,7 +691,7 @@
     const suspect = p.suspect || [];
     const host = modal(''
       + '<h3>Put the original PDFs back?</h3>'
-      + '<p class="hint">' + esc(p.sentence || '') + ' Nothing has been sent yet.</p>'
+      + '<p class="hint">' + esc(p.sentence || '') + ' A check only. Nothing has been sent to Canvas.</p>'
       + (suspect.length ? '<div class="callout bad">' + n1(suspect.length, 'backed-up original')
         + ' no longer match the size Canvas recorded and will not be restored: '
         + esc(suspect.map(s => s.name).join(', '))

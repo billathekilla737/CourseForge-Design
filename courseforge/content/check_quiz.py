@@ -82,13 +82,40 @@ def to_write_shape(q: dict, index: int) -> dict:
     return out
 
 
+# The question types in words a designer uses.
+TYPE_WORDS = {
+    "multiple_choice_question": "multiple choice", "true_false_question": "true/false",
+    "short_answer_question": "short answer", "essay_question": "essay",
+    "multiple_answers_question": "multiple answers", "fill_in_multiple_blanks_question": "fill in the blanks",
+    "matching_question": "matching", "numerical_question": "number answer",
+    "text_only_question": "text only (no answer)",
+}
+
+
+def type_word(qtype: str) -> str:
+    return TYPE_WORDS.get(qtype, str(qtype))
+
+
 def check(questions: list[dict], expect_count: int | None = None,
           expect_options: int | None = None) -> dict:
+    """Every problem goes into `failed` / `warned` as "<label>: <problem>", and,
+    where it is about one question, into `questions[i]` (0-based, in order) as
+    the bare problem, so a screen can show it next to the question it is about."""
     passed: list[str] = []
     failed: list[str] = []
     warned: list[str] = []
     total = 0.0
     seen_names: Counter = Counter()
+    labels: list[str] = []
+    per: list[dict] = [{"index": i, "failed": [], "warned": []} for i in range(len(questions))]
+
+    def fail(i, label, msg):
+        failed.append(f"{label}: {msg}")
+        per[i - 1]["failed"].append(msg)
+
+    def warn(i, label, msg):
+        warned.append(f"{label}: {msg}")
+        per[i - 1]["warned"].append(msg)
 
     if expect_count is not None:
         if len(questions) == expect_count:
@@ -100,70 +127,73 @@ def check(questions: list[dict], expect_count: int | None = None,
         failed.append("no questions")
 
     for i, raw in enumerate(questions, 1):
-        q = normalize(raw)
+        q = normalize(raw if isinstance(raw, dict) else {})
         label = q["name"] or f"question {i}"
+        labels.append(label)
         seen_names[label] += 1
         total += q["points"]
         if q["type"] not in ALLOWED_TYPES:
-            failed.append(f"{label}: unknown question type {q['type']!r}")
+            fail(i, label, f"unknown question type {q['type']!r}")
             continue
         plain = re.sub(r"<[^>]+>", "", q["text"]).strip()
         if not plain:
-            failed.append(f"{label}: question text is empty")
+            fail(i, label, "question text is empty")
         if q["points"] < 0:
-            failed.append(f"{label}: negative points")
+            fail(i, label, "negative points")
         answers = q["answers"]
         correct = [a for a in answers if a["weight"] > 0]
         blank = [a for a in answers if not a["text"].strip()]
         if blank and q["type"] not in NO_ANSWERS:
-            failed.append(f"{label}: {len(blank)} answer(s) with empty text")
+            fail(i, label, f"{len(blank)} answer(s) with empty text")
         if q["type"] in NO_ANSWERS:
             if answers:
-                warned.append(f"{label}: answers listed on a {q['type']} are ignored")
+                warn(i, label, f"answers listed on a {type_word(q['type'])} question are ignored")
             else:
-                passed.append(f"{label}: {q['type']}, graded by hand")
+                passed.append(f"{label}: {type_word(q['type'])}, marked by hand")
             continue
         if expect_options and len(answers) != expect_options:
-            failed.append(f"{label}: has {len(answers)} answer option(s), expected {expect_options}")
+            fail(i, label, f"has {len(answers)} answer option(s), expected {expect_options}")
         if q["type"] in NEEDS_ONE_CORRECT:
             if q["type"] == "true_false_question" and len(answers) != 2:
-                failed.append(f"{label}: true/false needs exactly 2 answers, has {len(answers)}")
+                fail(i, label, f"true/false needs exactly 2 answers, has {len(answers)}")
             if len(answers) < 2:
-                failed.append(f"{label}: needs at least 2 answer options")
+                fail(i, label, "needs at least 2 answer options")
             if len(correct) == 0:
-                failed.append(f"{label}: no answer is marked correct (unanswerable)")
+                fail(i, label, "no answer is marked correct, so nobody can get it right")
             elif len(correct) > 1:
-                failed.append(f"{label}: {len(correct)} answers marked correct (must be exactly 1): "
-                              f"{[c['text'][:40] for c in correct]}")
+                fail(i, label, f"{len(correct)} answers marked correct; mark exactly one")
             else:
                 passed.append(f"{label}: exactly one correct answer -> {correct[0]['text'][:60]!r}")
         elif q["type"] == "short_answer_question":
             if not answers:
-                failed.append(f"{label}: fill-in-the-blank needs 1 to 3 accepted answers")
+                fail(i, label, "a short answer question needs 1 to 3 accepted answers")
             elif len(answers) > 3:
-                warned.append(f"{label}: {len(answers)} accepted answers; 1 to 3 is usual")
+                warn(i, label, f"{len(answers)} accepted answers; 1 to 3 is usual")
             elif len(correct) != len(answers):
-                failed.append(f"{label}: every listed answer on a fill-in-the-blank must be correct")
+                fail(i, label, "every listed answer on a short answer question must be accepted as correct")
             else:
                 passed.append(f"{label}: {len(answers)} accepted answer(s)")
         elif q["type"] == "multiple_answers_question":
             if not correct:
-                failed.append(f"{label}: no answer is marked correct")
+                fail(i, label, "no answer is marked correct")
             elif len(correct) == len(answers):
-                warned.append(f"{label}: every answer is correct")
+                warn(i, label, "every answer is correct")
             else:
                 passed.append(f"{label}: {len(correct)} of {len(answers)} correct")
         else:
-            passed.append(f"{label}: {q['type']} not checked beyond text and points")
+            passed.append(f"{label}: {type_word(q['type'])} not checked beyond text and points")
 
     dupes = [name for name, n in seen_names.items() if n > 1]
     if dupes:
         failed.append(f"duplicate question name(s): {dupes}")
+        for i, label in enumerate(labels):
+            if label in dupes:
+                per[i]["failed"].append(f"another question has the same name, '{label}'")
     elif questions:
         passed.append("all question names are unique")
 
     return {"ok": not failed, "passed": passed, "failed": failed, "warned": warned,
-            "count": len(questions), "points": total}
+            "count": len(questions), "points": total, "questions": per}
 
 
 def load_questions(data) -> list[dict]:

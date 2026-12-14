@@ -65,6 +65,13 @@ _ALLOW_ROOT = re.compile(
     r"/(courses|accounts|users/self|files|folders|progress|content_exports|"
     r"content_migrations|outcomes|outcome_groups|terms|announcements|by_path)(/|$)")
 
+# The one place "groups" means questions, not people: a Classic Quiz's question
+# groups ("pick 5 of 20"). Matched on the whole path, so only
+# /courses/<n>/quizzes/<n>/groups and /courses/<n>/quizzes/<n>/groups/<n> pass,
+# and only with no query string. Student groups (/courses/1/groups,
+# /groups/5/users, /group_categories/...) still meet _DENY below.
+_QUIZ_GROUP = re.compile(r"^(/api/v1)?/courses/\d+/quizzes/\d+/groups(/\d+)?/?$")
+
 # Query parameters that pull people into an otherwise harmless listing:
 # ?include[]=students on a section, ?include[]=assessments on a rubric.
 _QUERY_DENY = re.compile(
@@ -102,6 +109,8 @@ def check_scope(scope: str, method: str, url: str) -> None:
         if _SELF_ALLOW.match(path):
             return
         _refuse(method, path, "reaches beyond the instructor's own files and profile")
+    if _QUIZ_GROUP.match(path) and not parsed.query and method.upper() in ("GET", "POST"):
+        return
     if _DENY.search(path):
         _refuse(method, path, "reads or writes student data")
     if path.rstrip("/") in ("/api/v1", "/api/graphql") or path.endswith("/api/graphql"):

@@ -205,8 +205,8 @@ class ButtonsThatStartWorkExplainThemselves(unittest.TestCase):
         """Neither sweep reads the local copy; both pull every body from Canvas,
         which takes the better part of a minute on a real course."""
         src = (WEB / "js" / "a11y.js").read_text(encoding="utf-8")
-        self.assertIn("Reading every body in the course to find bordered boxes", src)
-        self.assertIn("Reading every body in the course to find bold used as structure", src)
+        self.assertIn("Reading every page in the course to find bordered boxes", src)
+        self.assertIn("Reading every page in the course to find bold used as structure", src)
 
 
 class EveryViewTheScriptsDrawIntoExists(unittest.TestCase):

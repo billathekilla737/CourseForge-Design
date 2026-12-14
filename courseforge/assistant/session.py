@@ -677,11 +677,11 @@ QUICK_JOBS = [
                "PDF files), and what you would fix first. Read only; change nothing."},
     {"label": "ADA compliance",
      "prompt": "Make this course ADA and Ally compliant: fix the pages, assignments, "
-               "discussions, quiz descriptions and the syllabus. Do a dry run first and "
-               "show me what will change before anything is pushed."},
+               "discussions, quiz descriptions and the syllabus. Check first and "
+               "show me what will change before anything is sent to Canvas."},
     {"label": "School look",
      "prompt": "Give this course the school look. Show me what the clean style would "
-               "change before pushing, and tell me if rich or hybrid would suit it better."},
+               "change before anything is sent to Canvas, and tell me if rich or hybrid would suit it better."},
     {"label": "Add content",
      "prompt": "I want to add something to this course. Ask me what it is (a page, "
                "assignment, discussion, quiz or study guide), which module it goes in "

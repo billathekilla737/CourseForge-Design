@@ -583,6 +583,14 @@ def _studio_problem(args, seg):
     # --apply inside --brief "never --apply this" is prose, not a live write.
     if _APPLY.search(re.sub(r"[\"']", "", _strip_prose_args(" ".join(rest)))):
         cid = _course_of(rest)
+        if (head, verb) in STUDIO_OBJECT_ONLY:
+            # An export reads the course, but it is still a Canvas action, so
+            # it asks like every other verb and says plainly what it does.
+            return ("course export with --apply asks Canvas to package a copy of course %s "
+                    "and saves it on this computer; nothing in the course changes" % cid,
+                    "canvas-write",
+                    "Ask Canvas to package a copy of course %s and save it on this computer. "
+                    "Nothing in the course changes." % cid)
         return ("%s %s with --apply changes the live Canvas course" % (head, verb),
                 "canvas-write",
                 "Apply %s %s to Canvas course %s: %s" % (head, verb, cid, _first_line(seg)))
@@ -814,10 +822,10 @@ def classify(tool_name, tool_input, cwd):
                 export_only = True
         if export_only:
             return _verdict("allow", "run", summary,
-                            "course export asks Canvas to build an export file; no course "
-                            "content changes", what)
+                            "course export without --apply only says what it would do; "
+                            "nothing is sent to Canvas", what)
         return _verdict("allow", "run", summary,
-                        "reads, dumps, transforms or a dry run from CourseForge's verbs", what)
+                        "reads, local copies, restyles or a check first from CourseForge's commands; nothing is sent to Canvas", what)
 
     # Unknown tool (an MCP server, a future built-in): a person decides.
     return _verdict("ask", "unknown", "%s (%s)" % (tool_name, summary),

@@ -12,11 +12,11 @@
      state: what the first action does, and that nothing is pushed. */
   const CARDS = [
     { id: 'a11y', label: 'Accessibility', zone: 'a11y', href: cid => `#/c/${cid}/a11y`,
-      blurb: 'Fix pages, PowerPoints, Word files and PDFs to ADA and Ally standards. Every change is verified against the original and pushed only when you confirm.' },
+      blurb: 'Fix pages, PowerPoints, Word files and PDFs to ADA and Ally standards. Every change is verified against the original and sent to Canvas only when you confirm.' },
     { id: 'build', label: 'Build', zone: 'build', href: cid => `#/c/${cid}/build`,
       blurb: 'Draft a page, assignment, quiz or study guide with Claude, then place it in a module. Drafts stay here until you place them.' },
     { id: 'tools', label: 'Tools', zone: 'tools', href: cid => `#/c/${cid}/tools`,
-      blurb: 'Shift due dates, export or clone the course, trim the navigation, back up a quiz. Each one is a dry run first.' },
+      blurb: 'Shift due dates, export or clone the course, tidy the course menu, back up a quiz. Each one checks first and asks before anything is sent to Canvas.' },
     { id: 'assistant', label: 'Assistant', zone: 'ai', href: cid => `#/c/${cid}/assistant`,
       blurb: 'Ask for work in plain words. Every Canvas write stops for your Allow, with the exact command shown.' },
     { id: 'record', label: 'Record', zone: 'record', href: cid => `#/c/${cid}/record`,
@@ -165,7 +165,7 @@
       ${item('#/prep', 'visit', 'Get courses ready for a visit',
         'Look at tomorrow\'s courses today: pages, files and the syllabus. Reads Canvas; changes nothing.', batchOn)}
       ${item('#/batch', 'a11y', 'Batch Course Restyle',
-        'Restyle and verify pages across several courses at once. Dry run first.', batchOn)}
+        'Restyle and verify pages across several courses at once. Checks first.', batchOn)}
       ${item('#/files', 'a11y', 'ADA file compliance',
         'PDFs, slide decks and Word documents across several courses. Survey first; nothing is uploaded until you say so.', batchOn)}
       ${item('#/reports', 'record', 'Reports',

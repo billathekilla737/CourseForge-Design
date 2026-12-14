@@ -270,8 +270,8 @@ def push(req):
                           what="uploading fixed PDFs")
         out = core.push(req.app, cid, ids, apply=apply, gate=gate if apply else None, log=log)
         if not apply:
-            log("dry run: %d fixed PDF(s) would be uploaded, %d would not. "
-                "Nothing was sent." % (out["count"], len(out["held"])))
+            log("A check only: %d fixed PDF(s) would be uploaded, %d would not. "
+                "Nothing has been sent to Canvas." % (out["count"], len(out["held"])))
             out["state"] = _state(req.app, cid)
             return out
         if out.get("uploaded"):
@@ -304,7 +304,7 @@ def rollback(req):
         out = core.rollback(req.app, cid, ids, apply=apply,
                             gate=gate if apply else None, log=log)
         if not apply:
-            log("dry run: %d original(s) would be put back. Nothing was sent."
+            log("A check only: %d original(s) would be put back. Nothing has been sent to Canvas."
                 % out["count"])
             out["state"] = _state(req.app, cid)
             return out

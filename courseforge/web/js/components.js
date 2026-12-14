@@ -53,7 +53,7 @@
   const STATE_WORDS = {
     'not-fetched': 'not fetched', listed: 'not fetched', fetched: 'fetched', scanned: 'scanned',
     issues: 'has issues', clean: 'clean', fixed: 'fixed', verified: 'verified',
-    failed: 'verify failed', pushed: 'pushed', applied: 'pushed', uploaded: 'uploaded',
+    failed: 'verify failed', pushed: 'sent to Canvas', applied: 'sent to Canvas', uploaded: 'uploaded',
     excluded: 'excluded', queued: 'queued', error: 'error',
   };
   function statePill(state) {
@@ -150,7 +150,7 @@
     box.className = 'empty';
     box.setAttribute('role', 'note');
     const p = document.createElement('p');
-    p.textContent = text || 'Nothing here yet. Nothing has been pushed to Canvas.';
+    p.textContent = text || 'Nothing here yet. Nothing has been sent to Canvas.';
     box.appendChild(p);
     if (buttonLabel) {
       const btn = document.createElement('button');
@@ -277,7 +277,14 @@
           // `apply` first: a restyle recorded before the body carried it would
           // otherwise get the restore's preview back and be reported as done.
           token => api(undo.route, { body: { apply: true, ...(undo.body || {}), confirm: token } }),
-          res => { setStatus('rolled back', 'ok'); if (opts.onChange) opts.onChange(res); },
+          res => {
+            // A roll back that could not put everything back says so: the
+            // undo's own result names what did not take.
+            const bad = res && ((res.failures && res.failures.length) || res.failed || 0);
+            if (bad) setStatus('rolled back, but ' + bad + (bad === 1 ? ' item' : ' items') + ' did not go back', 'err');
+            else setStatus('rolled back', 'ok');
+            if (opts.onChange) opts.onChange(res);
+          },
           { title: 'Roll this change back?', verb: 'Yes, roll it back' });
       };
     });
@@ -377,7 +384,7 @@
     const failed = it.verify && it.verify.ok === false;
     const bits = checks.map(c => pill((c.label || 'check') + (c.ok ? '' : (c.detail ? ': ' + clamp(c.detail, 40) : ': failed')),
       c.ok ? 'v-pass' : 'v-fail'));
-    if (failed) bits.push(pill('excluded from push', 'v-fail'));
+    if (failed) bits.push(pill('will not be sent', 'v-fail'));
     if (!bits.length && it.verify && it.verify.ok === true) bits.push(pill('verified', 'v-pass'));
     return bits.join(' ');
   }
@@ -395,7 +402,7 @@
     { id: 'unfetched', label: 'Not fetched', test: it => /^(not|new|listed|unfetched|pending)/.test(gwState(it)) },
     { id: 'issues', label: 'Has issues', test: it => gwIssues(it).length > 0 },
     { id: 'verified', label: 'Verified', test: it => gwState(it) === 'verified' || !!(it.verify && it.verify.ok === true) },
-    { id: 'pushed', label: 'Pushed', test: it => /pushed|applied|uploaded/.test(gwState(it)) },
+    { id: 'pushed', label: 'Sent to Canvas', test: it => /pushed|applied|uploaded/.test(gwState(it)) },
   ];
 
   const byName = (a, b) => String(gwTitle(a)).localeCompare(String(gwTitle(b)), undefined,
@@ -630,7 +637,7 @@
       const issues = gw.items.filter(it => gwIssues(it).length).length;
       const verified = gw.items.filter(it => it.verify && it.verify.ok === true).length;
       const pushed = gw.items.filter(it => /pushed|applied|uploaded/.test(gwState(it))).length;
-      return `${n} ${spec.label || 'items'} · ${issues} with issues · ${verified} verified · ${pushed} pushed`;
+      return `${n} ${spec.label || 'items'} · ${issues} with issues · ${verified} verified · ${pushed} sent to Canvas`;
     }
 
     // What Apply would send: the ticked rows that are ready (spec.canApply),
@@ -663,7 +670,7 @@
           // those are so it can keep to them when it redraws itself.
           const st = { ...(gw.state || {}), items: list, picked_keys: keys };
           if (spec.reviewRenderer) spec.reviewRenderer(rhost, st);
-          else rhost.appendChild(emptyState('This kind has no review pane yet; the verification list below is what the push will trust.'));
+          else rhost.appendChild(emptyState('This kind has no review pane yet; the verification list below is what sending to Canvas will trust.'));
         } catch (err) {
           rhost.innerHTML = `<div class="callout bad">The review pane failed to draw: ${esc(err.message)}</div>`;
         }
@@ -718,7 +725,7 @@
         html = btn('Back to the list', '', 'back2') + btn(m ? `Apply ${m} to Canvas` : 'Apply to Canvas', 'danger', 'apply',
           'Shows exactly what will be written and asks before anything is sent');
       } else {
-        html = (E.restore ? btn('Restore previous bodies', 'danger', 'restore', 'Put the saved originals back. You are asked first.') : '')
+        html = (E.restore ? btn('Restore the previous page text', 'danger', 'restore', 'Put the saved originals back. You are asked first.') : '')
           + btn('Back to list', '', 'back');
       }
       foot.innerHTML = html;
@@ -744,10 +751,10 @@
         token => api(E.push, { body: { ...body, apply: true, confirm: token } }),
         res => { gw.result = res || null; announce('Applied to Canvas'); after(4)(res); },
         { title: spec.confirmTitle || 'Send this to Canvas?', verb: 'Yes, apply it' });
-      else if (id === 'restore') runMaybeJob('Restoring previous bodies',
+      else if (id === 'restore') runMaybeJob('Restoring the previous page text',
         token => api(E.restore, { body: { ...body, confirm: token } }),
         res => { gw.result = res || null; after(4)(res); },
-        { title: 'Restore the previous bodies?', verb: 'Yes, restore them' });
+        { title: 'Restore the previous page text?', verb: 'Yes, restore them' });
       else if (id === 'back') goto(1);
       else if (id === 'back2') goto(2);
     }
@@ -850,7 +857,7 @@
         <span class="spacer"></span>
         ${opts.onDescribeAll ? '<button class="btn ai" type="button" id="altDescribeAll">Describe with Claude</button>' : ''}
       </div>
-      ${total ? '' : '<div class="empty"><p>No figures found. Nothing has been pushed.</p></div>'}
+      ${total ? '' : '<div class="empty"><p>No figures found. Nothing has been sent to Canvas.</p></div>'}
       ${main.length ? `<div class="altGrid">${main.map((it, i) => card(it, i, 'main')).join('')}</div>` : ''}
       ${section('No picture available', noPic, 'nopic', 'The description can still be written from the context.')}
       ${section('Left alone', alone, 'alone', 'Their alt text is only a filename. They are not changed unless you replace them.')}`;

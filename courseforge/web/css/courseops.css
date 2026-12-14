@@ -14,6 +14,10 @@
 .toolsWarn{border-color:var(--warn,#8a5a00);background:var(--warn-soft,#fdf3e0);color:var(--warn,#8a5a00)}
 .toolsFerpa{border-left:4px solid var(--warn,#8a5a00)}
 .toolsWarn ul,.callout.bad ul{margin:6px 0 0;padding-left:18px}
+.toolsFailures{margin:10px 0}
+.toolsFailures p{margin:0}
+.toolsFailures p+ul+p{margin-top:8px}
+.toolsFailures li{margin:4px 0}
 
 /* --------------------------------------------------------------- verbs */
 .toolsVerbs{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}

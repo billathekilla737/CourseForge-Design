@@ -258,7 +258,7 @@
           : 'What is in these courses';
     host.innerHTML = '<h3>' + (previous ? 'Last run' : title)
       + ' <span class="hint">' + esc((s.ran_at && typeof fmtDate === 'function' ? fmtDate(s.ran_at) : s.ran_at || '')
-        + (action === 'push' && !s.applied ? ' (dry run, nothing written)' : '')) + '</span></h3>'
+        + (action === 'push' && !s.applied ? ' (a check only, nothing sent to Canvas)' : '')) + '</span></h3>'
       + (s.sentence && action === 'push' && !s.applied
         ? '<div class="callout">' + esc(s.sentence) + '</div>' : '')
       + '<div class="a11yTableWrap"><table class="a11yTable">'

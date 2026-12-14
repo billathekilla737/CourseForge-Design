@@ -51,14 +51,31 @@ def safe_name(name: str) -> str:
     return re.sub(r"\s+", "_", text).strip("_") or "course"
 
 
+def export_sentence(label: str, export_type: str = "common_cartridge") -> str:
+    what = "a copy of" if export_type == "common_cartridge" else "the files of"
+    return (f"Ask Canvas to package {what} {label} and save it on this computer. "
+            "Nothing in the course changes.")
+
+
 def export_course(app, course_id, out_dir: Path | str | None = None, log: Log = quiet_log,
-                  export_type: str = "common_cartridge", timeout_s: int = 1800) -> dict:
+                  export_type: str = "common_cartridge", timeout_s: int = 1800,
+                  gate: Gate | None = None) -> dict:
+    """Export reads the course, but it is still something done in Canvas, so
+    it asks first like every other action. It is not a change to the course
+    and is not written to the ledger; the export history keeps it."""
     if export_type not in ("common_cartridge", "zip"):
         raise ValueError("export type must be common_cartridge or imscc, or zip for files only")
+    if gate is None:
+        raise ValueError("an export needs a gate: it asks first like every Canvas action")
     c = app.content
     course = c.course_detail(course_id) or {}
     label = course_label(course, course_id)
     out = Path(out_dir) if out_dir else exports_dir(app, course_id)
+    gate("courseops.export", {"course_id": str(course_id), "type": export_type},
+         export_sentence(label, export_type),
+         [{"label": "What", "from": "", "to": "the whole course (.imscc)" if export_type == "common_cartridge"
+           else "the files only (.zip)"},
+          {"label": "Saved in", "from": "", "to": str(out)}])
     out.mkdir(parents=True, exist_ok=True)
     log(f"Exporting {label} as {'a common cartridge' if export_type == 'common_cartridge' else 'a zip of files'}")
 
@@ -81,10 +98,9 @@ def export_course(app, course_id, out_dir: Path | str | None = None, log: Log = 
     entry = {"at": now_iso(), "course_id": str(course_id), "course_name": course.get("name"),
              "type": export_type, "export_id": export_id, "path": str(path),
              "name": path.name, "bytes": size, "kb": round(size / 1024)}
+    # Kept in the export history, not the ledger: the ledger is the list of
+    # changes made to the course, and an export changes nothing.
     append_history(area_dir(app, course_id) / EXPORTS_HISTORY, entry)
-    ledger.record(app.course_dir(course_id), AREA,
-                  f"Exported {label} to {path.name} ({entry['kb']} KB), kept on this machine",
-                  url=f"{app.cfg.base_url}/courses/{course_id}/content_exports", count=1, kind="export")
     log(f"EXPORTED -> {path} ({entry['kb']} KB). Keep this file local; a taught course's "
         "cartridge can carry student-written discussion text.")
     return entry
@@ -307,7 +323,8 @@ def import_course(app, dest_course_id=None, source_course_id=None, imscc: str | 
     info = c.wait_migration(dest_id, mig_id, timeout_s=timeout_s, progress=lambda m, d, t: log(m, d, t))
     issues = []
     try:
-        issues = [{"kind": i.get("issue_type"), "text": i.get("description")}
+        issues = [{"kind": i.get("issue_type"), "text": i.get("description"),
+                   "reason": i.get("error_message") or ""}
                   for i in c.migration_issues(dest_id, mig_id)]
     except Exception:  # noqa: BLE001
         pass
@@ -317,11 +334,13 @@ def import_course(app, dest_course_id=None, source_course_id=None, imscc: str | 
 
     log("counting what landed")
     actual = c.course_counts(dest_id)
+    failures = import_failures(source, dest, plan["planned"], actual, issues)
     entry = {"at": now_iso(), "mode": source["mode"], "source": source.get("id") or source.get("name"),
              "source_name": source["name"], "dest": str(dest_id), "dest_name": dest["name"],
              "new_shell": bool(dest.get("new")), "migration_id": mig_id,
              "planned": plan["planned"], "before": dest["counts"], "actual": actual,
-             "issues": issues[:20], "url": f"{app.cfg.base_url}/courses/{dest_id}"}
+             "issues": issues[:20], "failures": failures,
+             "url": f"{app.cfg.base_url}/courses/{dest_id}"}
     ledger_cid = ledger_course_id or dest_id
     append_history(area_dir(app, ledger_cid) / IMPORTS_HISTORY, entry)
     if dest.get("new"):
@@ -331,12 +350,38 @@ def import_course(app, dest_course_id=None, source_course_id=None, imscc: str | 
         sentence = f"Copied {source['summary']} from {source['name']} into {dest['name']}; nothing was deleted"
     else:
         sentence = f"Imported the cartridge {source['name']} into {dest['name']}; nothing was deleted"
+    if failures:
+        sentence += f"; {plural(len(failures), 'item')} did not come across as planned"
     ledger.record(app.course_dir(ledger_cid), AREA, sentence, url=entry["url"],
                   count=sum(as_int(actual.get(k)) - as_int(dest["counts"].get(k)) for k in GATE_KINDS),
                   kind="import")
     log(f"IMPORT COMPLETE -> course {dest_id}: {_counts_summary(actual)} now present. "
         "Publish state was not touched.")
     return {**plan, "applied": True, "result": entry}
+
+
+def import_failures(source: dict, dest: dict, planned: dict, actual: dict,
+                    issues: list[dict]) -> list[dict]:
+    """Everything that did not come across, named: the errors Canvas listed
+    for the migration, and, for a course copy, each kind of content where
+    fewer arrived than the source holds."""
+    out = []
+    for i in issues or []:
+        if str(i.get("kind") or "").lower() != "error":
+            continue
+        out.append({"title": i.get("text") or "An item in the import",
+                    "attempted": f"bring it in from {source.get('name')}",
+                    "reason": i.get("reason") or "Canvas listed this as an error in the import."})
+    if source.get("mode") == "course_copy":
+        for k in GATE_KINDS:
+            want = as_int(planned.get(k))
+            got = as_int(actual.get(k)) - as_int((dest.get("counts") or {}).get(k))
+            if want and got < want:
+                out.append({"title": k.capitalize(),
+                            "attempted": f"copy {want} {k} from {source.get('name')}",
+                            "reason": f"Only {max(got, 0)} arrived, by Canvas's own count. "
+                                      "Open the course to check which are missing."})
+    return out
 
 
 def clone_course(app, course_id, name: str, account_id=None, course_code: str = "",
