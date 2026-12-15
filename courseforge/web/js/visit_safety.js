@@ -58,6 +58,7 @@
      Canvas is written and waiting again), so the list is read again. What is
      half typed in the approval form is kept. */
   async function reloadSign(cid, body) {
+    if (Studio.visit.refreshGuide) Studio.visit.refreshGuide();
     const typed = {};
     body.querySelectorAll('#suSign input, #suSign textarea').forEach(el => {
       if (el.id) typed[el.id] = el.type === 'checkbox' ? el.checked : el.value;
@@ -162,6 +163,7 @@
         if (typeof announce === 'function') announce(said);
         if (!live(cid, body)) return;
         paintSign(cid, body, host, out.state);
+        if (Studio.visit.refreshGuide) Studio.visit.refreshGuide();   // the path moves on
         const head = host.querySelector('.suApproved b');
         if (head) { head.tabIndex = -1; head.focus(); }
       } catch (err) {

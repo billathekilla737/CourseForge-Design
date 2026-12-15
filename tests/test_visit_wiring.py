@@ -99,7 +99,9 @@ class WhatTheBrowserShowed(unittest.TestCase):
         # answered let the card paint over that tab. Each opening now gets its
         # own box, and every tab checks the box is still on the page.
         js = src("courseforge/web/js/visit.js")
-        self.assertIn("$('#areaBody').replaceChildren(body)", js)
+        # (The path bar goes in with it, in a box of its own that checks the same thing.)
+        self.assertIn("$('#areaBody').replaceChildren(guide, body)", js)
+        self.assertIn("if (S.visit.courseId !== String(cid) || !box.isConnected) return g;", js)
         self.assertNotIn("const body = $('#areaBody');", js)
         for name in ("visit_checks", "visit_safety", "visit_sections"):
             self.assertIn("isConnected", src(f"courseforge/web/js/{name}.js"), name)

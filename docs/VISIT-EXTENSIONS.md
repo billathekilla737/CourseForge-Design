@@ -121,3 +121,12 @@ has a fake Canvas and a fake app to copy. Test the behaviour a person would
 notice, and that nothing writes to Canvas without the gate. There is no
 JavaScript runner: check a script with `node -e "new Function(require('fs')
 .readFileSync('<file>','utf8'))"` and, where it matters, assert on its source.
+
+## The path
+
+Every Visit tab sits under the path: the order of a visit and the one thing to
+do next (`core.guide_from`, `GET /api/visit/{cid}/guide`). A feature that
+changes where the visit stands (something answered, approved, fixed) calls
+`Studio.visit.refreshGuide()` so the bar is read again. A tab whose id is a
+step of the path (`ask`, `signoff`, `summary`) is marked as the current step;
+any other tab is a side tab and the bar simply points at what is next.

@@ -1,0 +1,200 @@
+"""The path through a visit: the order, and the one thing to do next.
+
+A visit used to be a row of tabs: starting it only stamped a time, and the
+questions page with nothing to ask sent the designer back where they came from.
+`core.guide_from` decides what comes next from the report card and the sign-off
+state, and the page shows it on every Visit screen.
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from courseforge.visit import core  # noqa: E402
+
+
+def card(**over):
+    c = {"course_id": "7", "course": "ENG 1113", "needs_prep": False,
+         "questions": {"open": 0, "total": 0}, "sections": [], "policies": None,
+         "session": {}}
+    c.update(over)
+    return c
+
+
+LIVE = {"started_at": "2026-12-14T15:00:00+00:00", "ended_at": None, "instructor": "Avery Chen"}
+ENDED = dict(LIVE, ended_at="2026-12-14T16:00:00+00:00")
+FOUND = [{"id": "pptx", "label": "PowerPoint", "findings": [{"text": "a", "severity": 3}, {"text": "b", "severity": 2}]}]
+NOTHING_WAITING = {"waiting_total": 0, "covered": False, "not_covered": [], "latest": None}
+
+
+def waiting(n, covered=False, at=None):
+    return {"waiting_total": n, "covered": covered,
+            "not_covered": [] if covered else [{"id": "pptx", "text": "x", "count": n}],
+            "latest": {"at": at} if at else None}
+
+
+class TheOrder(unittest.TestCase):
+    def test_the_steps_are_in_the_order_of_a_visit(self):
+        g = core.guide_from(card(), NOTHING_WAITING)
+        self.assertEqual([s["id"] for s in g["steps"]], ["ready", "ask", "fix", "signoff", "wrap"])
+        self.assertEqual([s["label"] for s in g["steps"]],
+                         ["Get ready", "Ask the instructor", "Fix it", "Sign off", "Wrap up"])
+
+    def test_every_step_leads_somewhere_in_this_course(self):
+        for s in core.guide_from(card(), NOTHING_WAITING)["steps"]:
+            self.assertTrue(s["href"].startswith("#/c/7/visit/"), s)
+        hrefs = {s["id"]: s["href"] for s in core.guide_from(card(), NOTHING_WAITING)["steps"]}
+        self.assertEqual(hrefs["ask"], "#/c/7/visit/ask")
+        self.assertEqual(hrefs["fix"], "#/c/7/visit/card/fix")
+        self.assertEqual(hrefs["signoff"], "#/c/7/visit/signoff")
+        self.assertEqual(hrefs["wrap"], "#/c/7/visit/summary")
+
+    def test_without_the_sign_off_feature_its_step_is_left_out(self):
+        g = core.guide_from(card(session=LIVE), None)
+        self.assertEqual([s["id"] for s in g["steps"]], ["ready", "ask", "fix", "wrap"])
+        self.assertEqual(g["next"]["step"], "wrap")
+
+
+class WhatComesNext(unittest.TestCase):
+    def nxt(self, c, so=NOTHING_WAITING):
+        return core.guide_from(c, so)["next"]
+
+    def test_a_course_not_looked_at_is_looked_at_first_visit_or_no_visit(self):
+        for sess in ({}, LIVE):
+            n = self.nxt(card(needs_prep=True, session=sess))
+            self.assertEqual((n["step"], n["action"], n["label"]), ("ready", "prep", "Get this course ready"))
+            self.assertIn("writes nothing to Canvas", n["text"])
+
+    def test_a_course_that_is_ready_waits_for_the_visit_to_start(self):
+        n = self.nxt(card(questions={"open": 4, "total": 4}))
+        self.assertEqual((n["action"], n["label"]), ("start", "Start the visit"))
+
+    def test_starting_leads_to_the_questions_when_there_are_any(self):
+        n = self.nxt(card(session=LIVE, questions={"open": 4, "total": 6}, sections=FOUND))
+        self.assertEqual((n["step"], n["action"], n["href"]), ("ask", "", "#/c/7/visit/ask"))
+        self.assertIn("4 questions", n["text"])
+
+    def test_with_nothing_to_ask_it_goes_on_to_what_was_found(self):
+        n = self.nxt(card(session=LIVE, sections=FOUND))
+        self.assertEqual((n["step"], n["href"]), ("fix", "#/c/7/visit/card/fix"))
+        self.assertIn("2 things", n["text"])
+
+    def test_a_missing_syllabus_statement_counts_as_something_found(self):
+        n = self.nxt(card(session=LIVE, policies={"missing": ["Title IX"], "empty": False}))
+        self.assertEqual(n["step"], "fix")
+        self.assertIn("1 thing to fix was found", n["text"])
+
+    def test_fixing_comes_before_sign_off_as_the_path_says(self):
+        n = self.nxt(card(session=LIVE, sections=FOUND), waiting(3))
+        self.assertEqual(n["step"], "fix")
+        self.assertIn("go on to sign-off", n["text"])
+
+    def test_fixed_work_waiting_asks_for_the_instructors_approval(self):
+        n = self.nxt(card(session=LIVE), waiting(3))
+        self.assertEqual((n["step"], n["label"]), ("signoff", "Go to sign-off"))
+        self.assertIn("3 things", n["text"])
+
+    def test_work_fixed_after_an_approval_asks_for_another(self):
+        so = waiting(2, covered=False, at="2026-12-14T15:40:00+00:00")
+        n = self.nxt(card(session=LIVE, sections=FOUND), so)
+        self.assertEqual(n["step"], "signoff")                      # not back to "fix it"
+
+    def test_once_approved_the_visit_can_end_even_with_things_still_found(self):
+        """Otherwise "fix it" would be next for ever: a course is rarely spotless in an hour."""
+        n = self.nxt(card(session=LIVE, sections=FOUND), waiting(3, covered=True, at="2026-12-14T15:40:00+00:00"))
+        self.assertEqual((n["step"], n["action"], n["label"]), ("wrap", "end", "End the visit"))
+        self.assertIn("2 things still found", n["text"])
+
+    def test_an_approval_from_an_earlier_visit_does_not_skip_the_fixing(self):
+        n = self.nxt(card(session=LIVE, sections=FOUND), waiting(0, covered=False, at="2026-11-01T15:40:00+00:00"))
+        self.assertEqual(n["step"], "fix")
+
+    def test_a_clean_course_goes_straight_to_wrapping_up(self):
+        n = self.nxt(card(session=LIVE))
+        self.assertEqual((n["step"], n["action"]), ("wrap", "end"))
+
+    def test_after_the_visit_the_summary_is_next(self):
+        n = self.nxt(card(session=ENDED, questions={"open": 2, "total": 2}))
+        self.assertEqual((n["step"], n["action"], n["label"]), ("wrap", "", "Open the summary"))
+
+    def test_the_next_step_is_never_a_dead_end(self):
+        """Whatever the state, next names a step that is on the path and a place to go."""
+        for needs in (True, False):
+            for sess in ({}, LIVE, ENDED):
+                for q in (0, 3):
+                    for secs in ([], FOUND):
+                        for so in (None, NOTHING_WAITING, waiting(2), waiting(2, covered=True, at="2026-12-14T15:30:00+00:00")):
+                            g = core.guide_from(card(needs_prep=needs, session=sess, sections=secs,
+                                                     questions={"open": q, "total": q}), so)
+                            n = g["next"]
+                            self.assertIn(n["step"], [s["id"] for s in g["steps"]], (needs, sess, q, so))
+                            self.assertTrue(n["href"].startswith("#/c/7/visit/") and n["label"] and n["text"])
+
+
+class WhatEachStepSays(unittest.TestCase):
+    def steps(self, c, so=NOTHING_WAITING):
+        return {s["id"]: s for s in core.guide_from(c, so)["steps"]}
+
+    def test_before_the_course_is_looked_at_nothing_is_claimed(self):
+        s = self.steps(card(needs_prep=True))
+        self.assertEqual(s["ready"]["state"], "todo")
+        self.assertEqual(s["ask"]["note"], "after step 1")   # not "nothing to ask"
+        self.assertEqual(s["fix"]["state"], "todo")
+
+    def test_counts_are_said_in_words(self):
+        s = self.steps(card(session=LIVE, questions={"open": 1, "total": 5}, sections=FOUND), waiting(1))
+        self.assertEqual(s["ready"]["state"], "done")
+        self.assertEqual(s["ask"]["note"], "1 question to ask")
+        self.assertEqual(s["fix"]["note"], "2 things found")
+        self.assertEqual(s["signoff"]["note"], "1 thing to approve")
+        self.assertEqual(s["wrap"]["state"], "todo")
+
+    def test_done_steps_say_why(self):
+        s = self.steps(card(session=ENDED, questions={"open": 0, "total": 5}),
+                       waiting(2, covered=True, at="2026-12-14T15:30:00+00:00"))
+        self.assertEqual((s["ask"]["state"], s["ask"]["note"]), ("done", "all answered or skipped"))
+        self.assertEqual((s["fix"]["state"], s["fix"]["note"]), ("done", "nothing found to fix"))
+        self.assertEqual((s["signoff"]["state"], s["signoff"]["note"]), ("done", "approved"))
+        self.assertEqual(s["wrap"]["state"], "done")
+
+
+class OnThePage(unittest.TestCase):
+    JS = (REPO / "courseforge/web/js/visit.js").read_text(encoding="utf-8")
+
+    def test_the_path_is_on_every_visit_tab_and_holds_start_and_end(self):
+        self.assertIn("paintGuide(cid, guide, guideAt);", self.JS)
+        self.assertIn('id="vgStart"', self.JS)
+        self.assertIn('id="vgEnd"', self.JS)
+        self.assertNotIn('id="vsStart"', self.JS)                  # no second Start on the card
+
+    def test_on_the_step_it_names_the_page_offers_the_one_after(self):
+        """Being on the current step must not leave the bar with nowhere to go."""
+        self.assertIn("Then: ${esc(then.label)}", self.JS)
+
+    def test_starting_goes_to_the_first_thing_to_do(self):
+        at = self.JS.index("if (start) start.onclick")
+        self.assertIn("fresh.next.href", self.JS[at:at + 900])
+
+    def test_the_questions_page_no_longer_sends_you_back_to_the_card(self):
+        self.assertNotIn("'Open the report card'", self.JS)
+        self.assertIn("Get this course ready, above, looks at it", self.JS)   # one button, on the path
+        self.assertIn("'Next: see what to fix'", self.JS)
+
+    def test_other_areas_show_the_way_back_while_a_visit_is_on(self):
+        self.assertIn("document.addEventListener('studio:view'", self.JS)
+        self.assertIn("Back to the visit", self.JS)
+
+    def test_the_routes_are_there_and_read_only(self):
+        from courseforge.routing import ROUTER
+        from courseforge.visit import routes  # noqa: F401
+        have = {(r.method, r.pattern) for r in ROUTER.routes}
+        self.assertIn(("GET", "/api/visit/{cid}/guide"), have)
+        self.assertIn(("GET", "/api/visit/{cid}/session"), have)
+
+
+if __name__ == "__main__":
+    unittest.main()

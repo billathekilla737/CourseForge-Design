@@ -565,6 +565,104 @@ def polish(app, said: str, context: str = "", what: str = "image", model: str = 
     return {"text": clip(text) if what != "title" else text[:120]}
 
 
+# --------------------------------------------------------------- the path
+# A visit has an order: look at the course, ask the instructor what only they
+# know, fix what was found, get their approval, hand them the summary. Every
+# Visit screen shows that order and the one thing to do next, so no screen is
+# a dead end. `guide_from` is pure: the report card and the sign-off state go
+# in, the path comes out.
+PATH = (("ready", "Get ready"), ("ask", "Ask the instructor"), ("fix", "Fix it"),
+        ("signoff", "Sign off"), ("wrap", "Wrap up"))
+
+
+def guide_from(c: dict, signoff: dict | None = None) -> dict:
+    cid = str(c.get("course_id") or "")
+    here = f"#/c/{cid}/visit"
+    sess = c.get("session") or {}
+    started, ended = bool(sess.get("started_at")), bool(sess.get("ended_at"))
+    live = started and not ended
+    needs = bool(c.get("needs_prep"))
+    q = c.get("questions") or {}
+    open_q, total_q = int(q.get("open") or 0), int(q.get("total") or 0)
+    found = sum(len(sec.get("findings") or []) for sec in c.get("sections") or [])
+    pol = c.get("policies") or {}
+    if pol.get("empty") or pol.get("missing"):
+        found += 1
+    so = signoff or {}
+    waiting = int(so.get("waiting_total") or 0)
+    unsigned = sum(int(w.get("count") or 0) for w in so.get("not_covered") or []) \
+        if "not_covered" in so else (0 if so.get("covered") else waiting)
+    latest = so.get("latest") or {}
+    signed_now = bool(latest.get("at")) and (not started or str(latest["at"]) >= str(sess["started_at"]))
+
+    def step(sid, state, note):
+        href = {"ready": here + "/card", "ask": here + "/ask", "fix": here + "/card/fix",
+                "signoff": here + "/signoff", "wrap": here + "/summary"}[sid]
+        return {"id": sid, "label": dict(PATH)[sid], "state": state, "note": note, "href": href}
+
+    steps = [step("ready", "todo" if needs else "done",
+                  "not looked at yet" if needs else "looked at")]
+    if needs:
+        steps.append(step("ask", "todo", "after step 1"))       # not "nothing to ask": nobody has looked
+        steps.append(step("fix", "todo", "after step 1"))
+    else:
+        steps.append(step("ask", "todo" if open_q else "done",
+                          _n(open_q, "question") + " to ask" if open_q
+                          else "all answered or skipped" if total_q else "nothing to ask"))
+        steps.append(step("fix", "todo" if found else "done",
+                          _n(found, "thing") + " found" if found else "nothing found to fix"))
+    if signoff is not None:
+        steps.append(step("signoff", "todo" if unsigned or not waiting else "done",
+                          _n(unsigned, "thing") + " to approve" if unsigned
+                          else "approved" if waiting else "nothing waiting yet"))
+    steps.append(step("wrap", "done" if ended else "todo",
+                      "visit ended" if ended else "the summary"))
+    by_id = {x["id"]: x for x in steps}
+
+    def nxt(sid, text, label, action=""):
+        return {"step": sid, "text": text, "label": label, "action": action,
+                "href": by_id[sid]["href"] if sid in by_id else here + "/card"}
+
+    if needs:
+        nx = nxt("ready", "This course has not been looked at yet. Getting it ready reads the pages and "
+                 "checks the files. It takes a few minutes and writes nothing to Canvas.",
+                 "Get this course ready", "prep")
+    elif ended:
+        nx = nxt("wrap", "The visit has ended. Hand the instructor the summary, then set where the "
+                 "course stands on the report card.", "Open the summary")
+    elif not started:
+        nx = nxt("ready", "The course has been looked at. Start the visit when the instructor is with you.",
+                 "Start the visit", "start")
+    elif open_q:
+        nx = nxt("ask", "Ask the instructor " + _n(open_q, "question") + " only they can answer: what a "
+                 "picture shows, what a slide is called, whether a bold line is a heading.",
+                 "Go to the questions")
+    elif found and not signed_now:
+        # The path's own order: fix before sign-off. How much gets fixed in an
+        # hour is the designer's call, so the page offers "Then: Sign off" from
+        # here, and once the instructor has approved, this step stops asking.
+        tail = " When you have fixed what you can today, go on to sign-off." if "signoff" in by_id else ""
+        nx = nxt("fix", _n(found, "thing") + " to fix " + ("was" if found == 1 else "were")
+                 + " found. Start with the list on the report card; each line opens the place to fix it."
+                 + tail, "See what to fix")
+    elif unsigned and "signoff" in by_id:
+        nx = nxt("signoff", _n(unsigned, "thing") + " prepared on this computer "
+                 + ("is" if unsigned == 1 else "are") + " waiting to go to Canvas. Show the instructor "
+                 "and record their approval.", "Go to sign-off")
+    else:
+        left = f" {_n(found, 'thing')} still found can wait for another day or be fixed now." if found else ""
+        nx = nxt("wrap", "That is everything for this visit." + left
+                 + " End it to open the summary for the instructor.", "End the visit", "end")
+    return {"course_id": cid, "course": c.get("course") or "",
+            "visit": {"live": live, "started_at": sess.get("started_at"), "ended_at": sess.get("ended_at"),
+                      "instructor": sess.get("instructor") or ""},
+            "needs_prep": needs, "steps": steps, "next": nx}
+
+
+def guide(app, cid, signoff: dict | None = None) -> dict:
+    return guide_from(card(app, cid), signoff)
+
+
 # ------------------------------------------------------- session and summary
 def session(app, cid) -> dict:
     return _read(vdir(app, cid) / "session.json") or {}

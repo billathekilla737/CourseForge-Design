@@ -6,6 +6,12 @@
      Summary       what was done and what is still to do, to hand over
      #/prep        look at tomorrow's courses today, so nobody watches a bar
 
+   A visit has an order, and every Visit screen shows it (the path, below the
+   tabs): get ready, ask the instructor, fix it, sign off, wrap up, with the
+   one thing to do next. Starting and ending the visit live there too, so no
+   screen is a dead end. While a visit is in progress the course's other
+   areas carry a strip with the way back, because the fixing happens in them.
+
    Nothing here writes to Canvas. Prep reads it; answers are saved on this
    computer beside the files they belong to, where Review and Upload already
    look; the summary is a page. An instructor is often watching this screen,
@@ -57,7 +63,16 @@
     const body = document.createElement('div');
     body.className = 'vsTabBody';
     body.innerHTML = '<p class="hint">Reading what is on this computer…</p>';
-    $('#areaBody').replaceChildren(body);
+    // The path sits above whichever tab is open and is read on its own, so a
+    // slow tab does not hold it up and it does not hold the tab up.
+    const guide = document.createElement('div');
+    guide.className = 'vsGuide vsNoPrint';
+    guide.innerHTML = '<p class="hint">Reading where the visit stands…</p>';
+    $('#areaBody').replaceChildren(guide, body);
+    guideBox = guide;
+    guideAt = tab === 'card' ? (rest[1] === 'fix' ? 'fix' : 'ready')
+      : ({ ask: 'ask', signoff: 'signoff', summary: 'wrap' })[tab] || null;
+    paintGuide(cid, guide, guideAt);
     const ext = EXT.tabs.find(t => t.id === tab);
     if (ext) {
       try { return await ext.open(cid, body, rest.slice(1)); }
@@ -68,8 +83,98 @@
     }
     if (tab === 'ask') return openAsk(cid, body);
     if (tab === 'summary') return openSummary(cid, body);
-    return openCard(cid, body);
+    return openCard(cid, body, rest);
   }
+
+  /* ---------------------------------------------------------------- the path */
+  let guideBox = null;
+  let guideAt = null;
+  const hereHash = () => location.hash.replace(/\/+$/, '');
+  const goTo = hash => { if (hereHash() === hash) route(); else location.hash = hash; };
+
+  function loadGuide(cid) {
+    const p = api(base(cid) + '/guide');
+    S.visit.guideP = p.catch(() => null);        // a tab that needs it waits on this
+    return p;
+  }
+
+  async function paintGuide(cid, box, at) {
+    let g;
+    try { g = await loadGuide(cid); }
+    catch (err) { if (box.isConnected) box.remove(); return null; }
+    if (S.visit.courseId !== String(cid) || !box.isConnected) return g;
+    S.visit.guide = g;
+    const v = g.visit || {};
+    const nx = g.next || {};
+    // The button always leads forward from where the designer is. Before the
+    // next step (or on a side tab): to it. On it, or past it because they
+    // moved on by themselves: to the step after this screen's, so the path is
+    // never a loop back and "fix it", which has no finish line, can be left.
+    const order = (g.steps || []).map(st => st.id);
+    const iAt = order.indexOf(at), iNx = order.indexOf(nx.step);
+    const ahead = !nx.action && iAt >= 0 && iAt >= iNx;
+    const cur = ahead ? g.steps[iAt] : null;
+    const then = ahead ? g.steps[iAt + 1] : null;
+    const said = !ahead || iAt === iNx ? (nx.text || '') : cur.label + ': ' + cur.note + '.';
+    const top = v.live
+      ? `<span><b>Visit in progress</b>${v.instructor ? ' with ' + esc(v.instructor) : ''},
+           started ${esc(when(v.started_at))}.</span>
+         <span class="spacer"></span>
+         <button class="btn${nx.action === 'end' ? ' primary' : ''}" type="button" id="vgEnd">End the visit and open the summary</button>`
+      : `${v.ended_at ? `<span>The last visit ended ${esc(when(v.ended_at))}.</span>` : ''}
+         <label class="vsWho">Instructor <input id="vgWho" type="text" autocomplete="off"
+            placeholder="their name, for the summary (optional)" value=""></label>
+         <button class="btn${nx.action === 'start' ? ' primary' : ''}" type="button" id="vgStart">${v.ended_at ? 'Start a new visit' : 'Start the visit'}</button>
+         <span class="hint">Marks where the summary begins. It changes nothing in Canvas.</span>`;
+    const steps = `<ol class="steps vsPath" aria-label="The order of a visit">${(g.steps || []).map((st, i) =>
+      `<li><a class="step${st.state === 'done' ? ' done' : ''}" href="${esc(st.href)}"${st.id === at ? ' aria-current="step"' : ''}>
+          <span class="stepNum" aria-hidden="true">${st.state === 'done' ? '✓' : i + 1}</span>
+          <span>${esc(st.label)}${st.state === 'done' ? '<span class="srOnly"> (done)</span>' : ''}<span class="vsStepNote">: ${esc(st.note)}</span></span>
+        </a></li>`).join('')}</ol>`;
+    const btn = nx.action === 'start' || nx.action === 'end' ? ''      // that button is in the row above
+      : nx.action === 'prep'
+        ? `<button class="btn primary" type="button" id="vgNext">${esc(nx.label)}</button><span class="hint" id="vgEta"></span>`
+        : ahead ? (then ? `<a class="btn" href="${esc(then.href)}">Then: ${esc(then.label)}</a>`
+          // The last thing a visit leaves behind is the designer's own note of where the course stands.
+          : (v.ended_at && !v.live ? `<a class="btn" href="#/c/${esc(cid)}/visit/card/status">Set where the course stands</a>` : ''))
+          : `<a class="btn primary" href="${esc(nx.href)}">${esc(nx.label)}</a>`;
+    box.innerHTML = `<div class="vsSession">${top}</div>${steps}
+      <p class="vsNext"><b>${ahead ? 'Now:' : 'Next:'}</b> <span>${esc(said)}</span> ${btn}</p>`;
+
+    const who = box.querySelector('#vgWho');
+    const start = box.querySelector('#vgStart');
+    if (start) start.onclick = async () => {
+      start.disabled = true;
+      try {
+        await api(base(cid) + '/session', { body: { action: 'start', instructor: who ? who.value : '' } });
+        setStatus('visit started', 'ok');
+        // Straight to the first thing to do with the instructor, not back to where we were.
+        const fresh = await loadGuide(cid).catch(() => null);
+        const to = fresh && fresh.next && !fresh.next.action ? fresh.next.href : '';
+        goTo(to || hereHash());
+      } catch (err) { start.disabled = false; setStatus(firstLine(err.message), 'err'); }
+    };
+    if (who && start) who.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); start.click(); } };
+    const end = box.querySelector('#vgEnd');
+    if (end) end.onclick = async () => {
+      end.disabled = true;
+      try {
+        await api(base(cid) + '/session', { body: { action: 'end' } });
+        S.visit.since = 'session';
+        goTo('#/c/' + cid + '/visit/summary');
+      } catch (err) { end.disabled = false; setStatus(firstLine(err.message), 'err'); }
+    };
+    const prep = box.querySelector('#vgNext');
+    if (prep) {
+      prep.onclick = () => prepNow(cid, () => route());
+      estimateInto(box.querySelector('#vgEta'), { course_ids: [String(cid)], fix_pdfs: true });
+    }
+    return g;
+  }
+  /* A tab that changed where the visit stands (a question answered, an
+     approval recorded) asks for the path to be read again. */
+  EXT.refreshGuide = () => (guideBox && guideBox.isConnected
+    ? paintGuide(S.visit.courseId, guideBox, guideAt) : Promise.resolve(null));
 
   /* ------------------------------------------------------------ report card */
   const SEV = { 3: 'v-fail', 2: 'v-warn', 1: 'v-unknown' };
@@ -84,14 +189,12 @@
       });
   }
 
-  async function openCard(cid, body) {
+  async function openCard(cid, body, rest) {
     let c;
     try { c = await api(base(cid) + '/card'); }
     catch (err) { body.innerHTML = `<div class="callout bad">Could not read the course: ${esc(firstLine(err.message))}</div>`; return; }
     if (S.visit.courseId !== String(cid) || !body.isConnected) return;
     const sc = c.score || {};
-    const sess = c.session || {};
-    const live = sess.started_at && !sess.ended_at;
 
     const scoreHtml = sc.now == null
       ? `<div class="vsScore none"><span class="vsScoreNote">${esc(sc.headline || 'No score yet.')}</span></div>`
@@ -123,23 +226,6 @@
 
     const pol = c.policies;
     body.innerHTML = `
-      <div class="vsSession vsNoPrint">
-        ${live
-          ? `<span><b>Visit in progress</b>${sess.instructor ? ' with ' + esc(sess.instructor) : ''},
-              started ${esc(when(sess.started_at))}.</span>
-             <span class="spacer"></span>
-             <a class="btn" href="#/c/${esc(cid)}/visit/ask">Go to the questions</a>
-             <button class="btn primary" type="button" id="vsEnd">End the visit and open the summary</button>`
-          : `<label class="vsWho">Instructor <input id="vsInstructor" type="text" autocomplete="off"
-                placeholder="their name, for the summary (optional)" value=""></label>
-             <button class="btn primary" type="button" id="vsStart">Start the visit</button>
-             <span class="hint">Marks where the summary begins. It changes nothing in Canvas.</span>`}
-      </div>
-      ${c.needs_prep ? `<div class="callout warn vsNoPrint"><b>This course has not been looked at yet.</b>
-          Getting it ready reads the pages and downloads and checks the files. It takes a few minutes
-          and writes nothing to Canvas.
-          <button class="btn primary" type="button" id="vsPrep">Get this course ready</button>
-          <span class="hint" id="vsPrepEta"></span></div>` : ''}
       ${(c.prep_errors || []).length ? `<div class="callout warn">Last time this course was prepared,
           ${esc(n1(c.prep_errors.length, 'step'))} did not finish: ${esc(c.prep_errors.join('; '))}</div>` : ''}
       <section class="vsCard" aria-labelledby="vsCardH">
@@ -168,27 +254,25 @@
         <button class="btn sm" type="button" id="vsAgain">Look at the course again</button>
         <button class="btn sm" type="button" id="vsPrint">Print this page</button></p>`;
 
-    const again = () => openCard(cid, body);
-    const start = $('#vsStart');
-    if (start) start.onclick = async () => {
-      try {
-        await api(base(cid) + '/session', { body: { action: 'start', instructor: $('#vsInstructor').value } });
-        setStatus('visit started', 'ok');
-        again();
-      } catch (err) { setStatus(firstLine(err.message), 'err'); }
-    };
-    const end = $('#vsEnd');
-    if (end) end.onclick = async () => {
-      try {
-        await api(base(cid) + '/session', { body: { action: 'end' } });
-        S.visit.since = 'session';
-        location.hash = '#/c/' + cid + '/visit/summary';
-      } catch (err) { setStatus(firstLine(err.message), 'err'); }
-    };
-    const prep = $('#vsPrep');
-    if (prep) prep.onclick = () => prepNow(cid, again);
+    const again = () => { openCard(cid, body, rest); EXT.refreshGuide(); };
     $('#vsAgain').onclick = () => prepNow(cid, again);
-    estimateInto($('#vsPrepEta'), { course_ids: [String(cid)], fix_pdfs: true });
+    // "Fix it" on the path lands on the list of what to fix, not the top of the page.
+    if (rest && rest[1] === 'fix') {
+      const target = body.querySelector('.vsFirst') || body.querySelector('.vsGrid');
+      if (target) setTimeout(() => { if (target.isConnected) target.scrollIntoView({ block: 'start' }); }, 80);
+    }
+    // "Set where the course stands" lands on Status and follow-ups, which a
+    // feature paints a moment after the card.
+    if (rest && rest[1] === 'status') {
+      let tries = 0;
+      const seek = () => {
+        if (!body.isConnected) return;
+        const h = body.querySelector('#vbCardH');
+        if (h) h.scrollIntoView({ block: 'start' });
+        else if (++tries < 20) setTimeout(seek, 150);
+      };
+      setTimeout(seek, 120);
+    }
     const extras = $('#vsExtras');
     EXT.cardExtras.forEach(fn => {
       const el = document.createElement('section');
@@ -214,6 +298,23 @@
     try { st = await api(base(cid) + '/ask'); }
     catch (err) { body.innerHTML = `<div class="callout bad">Could not read the questions: ${esc(firstLine(err.message))}</div>`; return; }
     if (S.visit.courseId !== String(cid) || !body.isConnected) return;
+    if (!st.items.length) {
+      // Nothing to ask is one of two different things, and neither sends the
+      // designer back where they came from: either the course has not been
+      // looked at (do that, here), or there is nothing to ask (go on).
+      const g = (await (S.visit.guideP || Promise.resolve(null))) || {};
+      if (S.visit.courseId !== String(cid) || !body.isConnected) return;
+      body.innerHTML = '';
+      body.appendChild(g.needs_prep
+        ? emptyState('There is nothing to ask yet, because this course has not been looked at. Questions come '
+          + 'from its PowerPoint, Word and PDF files: pictures with no description, slides with no title, '
+          + 'bold lines that may be headings. Get this course ready, above, looks at it: it takes a few '
+          + 'minutes and writes nothing to Canvas.')
+        : emptyState('There is nothing to ask the instructor about this course. Its files were looked at, and '
+          + 'no picture without a description, slide without a title or doubtful heading was found.',
+          'Next: see what to fix', () => { location.hash = '#/c/' + cid + '/visit/card/fix'; }));
+      return;
+    }
     paintAsk(cid, body, st);
   }
 
@@ -229,15 +330,6 @@
       `<button class="chip" type="button" data-askf="${f.id}" aria-pressed="${f.id === filter.id}">${esc(f.label)}
         <span class="cnum">${st.items.filter(f.test).length}</span></button>`).join('')}</div>`;
 
-    if (!st.items.length) {
-      body.innerHTML = '';
-      body.appendChild(emptyState('There is nothing to ask yet. Questions appear once the course\'s '
-        + 'PowerPoint, Word and PDF files have been looked at: pictures with no description, slides '
-        + 'with no title, bold lines that may be headings.', 'Open the report card',
-        () => { location.hash = '#/c/' + cid + '/visit/card'; }));
-      return;
-    }
-
     const pending = st.pdf_pending
       ? `<div class="callout vsNoPrint">Answers about PDF pictures are saved. One more step writes them
           into the fixed PDFs and checks the files again.
@@ -248,7 +340,8 @@
       pane = `<div class="empty"><p>${filter.id === 'open'
         ? '<b>Every question is answered or skipped.</b> Answers for Word and PowerPoint files are '
           + 'applied when each file is uploaded from the Accessibility tabs.'
-        : 'Nothing here.'}</p></div>`;
+        : 'Nothing here.'}</p>
+        ${filter.id === 'open' ? `<p><a class="btn primary" href="#/c/${esc(cid)}/visit/card/fix">Next: see what to fix</a></p>` : ''}</div>`;
     } else {
       const head = `<p class="vsAskHead">Question ${at + 1} of ${list.length}
         <span class="muted">· ${esc(q.source)} · ${esc(q.file)}${q.where ? ' · ' + esc(q.where) : ''}</span></p>`;
@@ -333,8 +426,9 @@
         setStatus(said, 'ok');
         if (typeof announce === 'function') announce(said);
         paintAsk(cid, body, fresh);
-        const box = $('#askText') || body.querySelector('.vsAskActs .btn');
+        const box = $('#askText') || body.querySelector('.vsAskActs .btn') || body.querySelector('.empty .btn');
         if (box) box.focus();
+        EXT.refreshGuide();
       } catch (err) { setStatus(firstLine(err.message), 'err'); }
     };
     const text = $('#askText');
@@ -650,6 +744,32 @@
     if (S.visit.prepResult) paintResults(S.visit.prepResult);
     if (!theirs.length && !S.visit.prepResult) $('#prepSearchQ').focus();
   }
+
+  /* While a visit is in progress, the course's other areas say so and offer
+     the way back. The fixing happens in Accessibility and Build; going there
+     should not lose the thread of the visit. One small read of this computer. */
+  let stripSeq = 0;
+  document.addEventListener('studio:view', async ev => {
+    const d = ev.detail || {};
+    const r = d.route || {};
+    const seq = ++stripSeq;
+    const want = r.courseId && (d.view === 'hub' || d.view === 'area') && r.areaId !== 'visit';
+    let s = null;
+    if (want) { try { s = await api(base(r.courseId) + '/session'); } catch (err) { s = null; } }
+    if (seq !== stripSeq) return;
+    const cur = document.getElementById('visitStrip');
+    if (!s || !s.live) { if (cur) cur.remove(); return; }
+    const el = cur || document.createElement('div');     // not <aside>: the shell styles that as a side panel
+    el.id = 'visitStrip';
+    el.className = 'vsStrip';
+    el.setAttribute('role', 'region');
+    el.setAttribute('aria-label', 'Visit in progress');
+    el.innerHTML = `<span><b>Visit in progress</b>${s.instructor ? ' with ' + esc(s.instructor) : ''}.
+        When you are done here, the visit shows what comes next.</span>
+      <a class="btn sm" href="#/c/${esc(r.courseId)}/visit">Back to the visit</a>`;
+    const bar = $('#areaBar');
+    if (!cur && bar && bar.parentNode) bar.parentNode.insertBefore(el, bar.nextSibling);
+  });
 
   registerArea({ id: 'visit', label: 'Visit', zone: 'visit', open: openVisit, badge: () => null });
   window.openVisit = openVisit;

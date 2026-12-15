@@ -128,6 +128,20 @@ and still has grading steps; skip those.
 For the hour an instructor spends with a designer on one course. **Visit** is
 the first tab in every course, and none of it writes to Canvas.
 
+**The path.** A visit has an order, and every Visit screen shows it in a bar
+under the tabs: **Get ready, Ask the instructor, Fix it, Sign off, Wrap up**,
+each with where it stands ("2 questions to ask", "7 things found", "6 things
+to approve"), and one line saying what to do next with the button that does
+it. **Start the visit** and **End the visit** live in that bar. Starting takes
+the instructor's name, marks where the summary begins, and goes straight to
+the first thing to do with them (the questions, if there are any). On the step
+you are on, the button offers the one after it, so no screen leads back where
+you came from. "Fix it" has no finish line; move on when you have fixed what
+you can today, and once the instructor has signed off the path goes on to
+wrapping up. While a visit is in progress, the course's other areas
+(Accessibility, Build, Tools) show a strip with **Back to the visit**, because
+that is where the fixing happens.
+
 1. **Get courses ready** (home page, under Across courses, or the button on a
    course's report card). Search for the visiting instructor's courses by
    name, course code or a pasted Canvas link and add them to the list; your
@@ -140,8 +154,8 @@ the first tab in every course, and none of it writes to Canvas.
    because reading them again clears a restyle in progress.
 2. **Report card.** One page to open with: the score before and now, a short
    "start here" list, what was found in each kind of file in plain words, the
-   syllabus statements, and how many questions are waiting. **Start the visit**
-   takes the instructor's name and marks where the summary begins.
+   syllabus statements, and how many questions are waiting. "Fix it" on the
+   path lands on the "start here" list; each line opens the place to fix it.
 3. **Questions for the instructor.** Everything only they can answer, one at a
    time: what a picture shows (they say it, you type it, **Tidy it with Claude**
    shortens it to a description of at most 110 characters that you can still

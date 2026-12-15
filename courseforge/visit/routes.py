@@ -8,6 +8,8 @@
     /api/visit/{cid}/ask/polish     POST  {said, context, what}    Claude turns it into alt text
     /api/visit/{cid}/ask/finish     POST                           (job) write PDF answers in
     /api/visit/{cid}/session        POST  {action: start|end, instructor}
+    /api/visit/{cid}/session        GET   whether a visit is in progress (the strip in other areas)
+    /api/visit/{cid}/guide          GET   the order of the visit and the one thing to do next
     /api/visit/{cid}/summary        GET   ?since=session|today|week|all
 
 None of these writes to Canvas. Prep reads it; answers are saved on this
@@ -109,6 +111,29 @@ def ask_finish(req):
     def job(log):
         return core.finish_answers(req.app, cid, log)
     return req.job("visit.ask.finish", job)
+
+
+@route("GET", PREFIX + "/guide", AREA)
+def guide(req):
+    """The order of the visit and the one thing to do next. From this computer
+    only; nothing is read from Canvas."""
+    cid = req.params["cid"]
+    signoff = None
+    try:                                      # sign-off is a feature of its own; without it the step is left out
+        from . import safety
+        signoff = safety.signoff_state(req.app, cid)
+    except Exception:  # noqa: BLE001
+        signoff = None
+    return core.guide(req.app, cid, signoff)
+
+
+@route("GET", PREFIX + "/session", AREA)
+def session_now(req):
+    """Whether a visit is in progress, for the strip the other areas show."""
+    sess = core.session(req.app, req.params["cid"])
+    return {"live": bool(sess.get("started_at") and not sess.get("ended_at")),
+            "started_at": sess.get("started_at"), "ended_at": sess.get("ended_at"),
+            "instructor": sess.get("instructor") or ""}
 
 
 @route("POST", PREFIX + "/session", AREA)
