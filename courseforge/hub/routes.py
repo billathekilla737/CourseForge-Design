@@ -206,9 +206,15 @@ FOUND_FILE = "found-courses.json"
 
 
 def _row(c: dict, how: str) -> dict:
+    # `c` is either a course as Canvas sends it or a row this app saved from
+    # one. A saved row already has its term worked out and its teachers as
+    # plain names; both are kept rather than worked out again from less.
     term = terms.term_of(c)
-    teachers = [t.get("display_name") or t.get("name") or ""
-                for t in (c.get("teachers") or []) if isinstance(t, dict)]
+    if c.get("term_label") and not term.get("code"):
+        term = {"code": c.get("term_code"), "label": c["term_label"],
+                "sort": c.get("term_sort", term["sort"])}
+    teachers = [(t.get("display_name") or t.get("name") or "") if isinstance(t, dict) else str(t or "")
+                for t in (c.get("teachers") or [])]
     return {
         "id": c.get("id"), "name": c.get("name", ""), "code": c.get("course_code", "")
         or c.get("code", ""),

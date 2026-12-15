@@ -69,7 +69,10 @@ def term_of(course: dict) -> dict:
         return {"code": code, "label": label_for(code), "sort": int(code)}
 
     # No code in the name. Fall back to the Canvas term name if it looks real.
-    name = ((course.get("term") or {}).get("name") or "").strip()
+    # Canvas sends the term as {"name": ...}; a course row this app saved carries
+    # it as the name alone. Both are read, so a saved row never falls over here.
+    term = course.get("term")
+    name = str((term.get("name") if isinstance(term, dict) else term if isinstance(term, str) else "") or "").strip()
     if name and name.lower() not in ("default term", ""):
         guessed = parse_code(name)
         if guessed:

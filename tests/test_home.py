@@ -171,6 +171,30 @@ class TheSearch(Base):
         self.assertEqual([c["id"] for c in out["courses"]], [101])
         self.assertEqual(out["courses"][0]["how"], "enrolled")
 
+    def test_a_saved_course_with_no_term_code_in_its_name_is_found(self):
+        """It crashed: "'str' object has no attribute 'get'". A row this app saved
+        carries its term as plain text, and a name with no "202630" in it sent the
+        search to read that text as if it were Canvas's own {"name": ...}."""
+        self.app._courses = [{"id": 202, "name": "Game Narrative Design", "title": "Game Narrative Design",
+                              "code": "IMT 2313", "term": "Fall 2026", "term_code": "202630",
+                              "term_label": "Fall 2026", "term_sort": 202630, "teachers": ["Avery Chen"]},
+                             {"id": 203, "name": "Sandbox", "title": "Sandbox", "code": "",
+                              "term": "Default Term", "term_label": "Other", "teachers": []},
+                             {"id": 204, "name": "Old Sandbox", "title": "Old Sandbox", "term": None}]
+        out = hub.search_courses(self.app, "narrative")
+        row = out["courses"][0]
+        self.assertEqual((row["id"], row["term_label"], row["term"]), (202, "Fall 2026", "Fall 2026"))
+        self.assertEqual(row["teachers"], ["Avery Chen"])            # a saved row's teachers are kept
+        self.assertEqual([c["id"] for c in hub.search_courses(self.app, "sandbox")["courses"]], [203, 204])
+
+    def test_a_term_is_read_whether_canvas_sent_it_or_this_app_saved_it(self):
+        from courseforge import terms
+        for term in ({"name": "Fall 2026"}, "Fall 2026"):
+            got = terms.term_of({"name": "Game Narrative Design", "term": term})
+            self.assertEqual(got["label"], terms.term_of({"name": "202630 X"})["label"], term)
+        for odd in (None, "", "Default Term", 7, ["x"]):
+            terms.term_of({"name": "No code here", "term": odd})      # never raises
+
     def test_an_admin_searches_by_teacher(self):
         out = hub.search_courses(self.app, "Garcia")
         self.assertTrue(out["admin"])
