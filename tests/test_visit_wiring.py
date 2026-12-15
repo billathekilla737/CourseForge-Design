@@ -101,7 +101,7 @@ class WhatTheBrowserShowed(unittest.TestCase):
         js = src("courseforge/web/js/visit.js")
         # (The path bar goes in with it, in a box of its own that checks the same thing.)
         self.assertIn("$('#areaBody').replaceChildren(guide, body)", js)
-        self.assertIn("if (S.visit.courseId !== String(cid) || !box.isConnected) return g;", js)
+        self.assertIn("if (seq !== guideSeq || S.visit.courseId !== String(cid) || !box.isConnected) return g;", js)
         self.assertNotIn("const body = $('#areaBody');", js)
         for name in ("visit_checks", "visit_safety", "visit_sections"):
             self.assertIn("isConnected", src(f"courseforge/web/js/{name}.js"), name)

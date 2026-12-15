@@ -127,6 +127,33 @@ def guide(req):
     return core.guide(req.app, cid, signoff)
 
 
+def hub_status(app, cid) -> dict:
+    """The Visit card on the course hub: where the visit stands, and the next
+    step as its button. From this computer only."""
+    signoff = None
+    try:
+        from . import safety
+        signoff = safety.signoff_state(app, cid)
+    except Exception:  # noqa: BLE001
+        signoff = None
+    g = core.guide(app, cid, signoff)
+    v, nx = g["visit"], g["next"]
+    if v["live"]:
+        first = "A visit is in progress" + (f" with {v['instructor']}" if v["instructor"] else "") + "."
+    elif v["ended_at"]:
+        first = "The last visit has ended."
+    else:
+        first = "No visit has been started for this course."
+    # What is still open, less the step "Next" already names and steps that are only waiting on it.
+    todo = [s["label"] + ": " + s["note"] for s in g["steps"]
+            if s["state"] != "done" and s["id"] not in ("wrap", nx["step"]) and not s["note"].startswith("after step")]
+    lines = [first, "Next: " + nx["text"]] + (["Still open: " + "; ".join(todo) + "."] if todo else [])
+    here = f"#/c/{cid}/visit"
+    # Starting, ending and getting ready are buttons on the Visit page itself.
+    label = {"start": "Open the visit", "end": "Back to the visit", "prep": "Open the visit"}.get(nx["action"], nx["label"])
+    return {"lines": lines, "actions": [{"label": label, "href": here if nx["action"] else nx["href"]}]}
+
+
 @route("GET", PREFIX + "/session", AREA)
 def session_now(req):
     """Whether a visit is in progress, for the strip the other areas show."""

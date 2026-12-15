@@ -136,18 +136,18 @@
         description, the syllabus or a module. Ask the instructor: <b>do you still use these?</b> A file nobody
         uses does not need fixing.</p>
       <p class="hint">This does not look inside quiz questions or announcements, so a file used only there
-        shows up here too. Ticking "Set aside" takes a file off the count on this computer, for example when
-        the instructor says it is still used. Nothing in Canvas changes.</p>
+        shows up here too. When the instructor says a file is still used, tick <b>Still used</b>: it comes
+        off the count on this computer. Nothing in Canvas changes, and no file is deleted, moved or hidden.</p>
       ${total ? (u.groups || []).map(g => `
         <h3 class="vcGroup">${esc(g.label)} <span class="muted">· ${esc(n1(g.count, 'file'))}, ${esc(g.size_text)}</span></h3>
         <table class="gwTable vcTable"><caption class="srOnly">${esc(g.label)} nothing links to</caption>
           <thead><tr><th scope="col">File</th><th scope="col">Folder</th><th scope="col" class="vcNum">Size</th>
-            <th scope="col" class="vcTick">Set aside</th></tr></thead>
+            <th scope="col" class="vcTick">Still used</th></tr></thead>
           <tbody>${g.files.map(f => `<tr${f.set_aside ? ' class="vcAside"' : ''}>
             <td>${esc(f.name)}</td><td>${f.folder ? esc(f.folder) : '<span class="muted">top folder</span>'}</td>
             <td class="vcNum">${esc(f.size_text)}</td>
             <td class="vcTick"><input type="checkbox" data-file="${esc(f.id)}" ${f.set_aside ? 'checked' : ''}
-              aria-label="Set aside ${esc(f.name)}"></td></tr>`).join('')}</tbody></table>`).join('')
+              aria-label="Still used: ${esc(f.name)}"></td></tr>`).join('')}</tbody></table>`).join('')
         : '<p class="vsGood">Every file in the course is linked from somewhere.</p>'}`;
     el.querySelectorAll('[data-file]').forEach(cb => {
       cb.onchange = async () => {
@@ -158,7 +158,7 @@
         const cnt = $('#vcFilesCount');
         if (cnt) cnt.textContent = n1(fc, 'file');
         recount(fresh);
-        announce(cb.checked ? 'set aside; ' + n1(fc, 'file') + ' left' : 'back on the list; ' + n1(fc, 'file') + ' left');
+        announce(cb.checked ? 'marked as still used; ' + n1(fc, 'file') + ' left' : 'back on the list; ' + n1(fc, 'file') + ' left');
       };
     });
   }

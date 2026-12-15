@@ -201,6 +201,21 @@ class ByUnits(Base):
         self.assertEqual(st["level_units"]["starter"]["label"], "First units built")
         self.assertEqual((st["by"], st["slot_word"]), ("units", "Unit"))
 
+    def test_finals_week_is_not_counted_as_a_unit(self):
+        # Six units with six topics typed: the one left without is finals week, not "unit 7".
+        self.plan(level="full", topics="\n".join(f"T{n}" for n in range(1, 7)))
+        with self.assertRaises(ValueError) as ctx:
+            self.write()
+        self.assertIn("Give finals week a topic first", str(ctx.exception))
+        self.assertNotIn("unit 7", str(ctx.exception))
+        self.assertEqual(buildout.status(self.app, 101)["missing_names"], "finals week")
+        # First units built, the box at 3 and only 2 units: finals is not built as if it were unit 3.
+        plan = self.plan(level="starter", units=2, unit_weeks=None, options={"built_weeks": 3}, topics="")
+        keys = {it["key"] for it in buildout.planned_items(plan)}
+        self.assertIn("u02-lesson", keys)
+        self.assertIn("fin-overview", keys)
+        self.assertFalse({"fin-lesson", "fin-quiz"} & keys)
+
     def test_a_lesson_page_for_each_week_of_the_unit(self):
         plan = self.plan(level="full", units=5, unit_weeks=None, lesson_each_week=True, topics="Cells\nGenes")
         keys = [it["key"] for it in buildout.planned_items(plan)]
@@ -283,6 +298,60 @@ class ByUnits(Base):
         self.assertIn("guide-final", keys)
         self.assertEqual(buildout.modules(plan)[1]["name"], "Week 1 (Aug 24 - 28)")
         self.assertIn("WEEKS TO PLAN:", buildout.outline_prompt(plan, ""))
+
+
+class FinalsAndTheTermFromReview(Base):
+    """Fixes from a review that ran the real functions: finals week decided on
+    the calendar, the pre-picked format, a format's end, a typed number of
+    weeks over a typed end, and finals never counted as a unit."""
+
+    def test_a_term_of_eight_calendar_weeks_has_a_finals_week(self):
+        # Online October 8-week: 7 weeks with class plus Thanksgiving week.
+        plan = self.plan(start=None, end=None, format_id="online-oct-8wk", level="full")
+        self.assertEqual(plan["weeks"][-1]["kind"], "finals")
+        last = buildout.teaching_weeks(plan)[-1]["n"]
+        by = {it["key"]: it for it in buildout.planned_items(plan)}
+        self.assertEqual(by[f"w{last:02d}-quiz"]["title"], "Final Exam")
+        units = self.plan(start=None, end=None, format_id="online-oct-8wk", level="full", by="units", units=3)
+        self.assertEqual(units["units"][-1]["key"], "fin")
+        self.assertEqual({it["key"]: it for it in buildout.planned_items(units)}["fin-quiz"]["title"], "Final Exam")
+        # Every Fall 2026 format: 8 calendar weeks or more have finals, the 4-week ones do not.
+        with_finals = set()
+        for f in termcal.formats("Fall 2026"):
+            p = self.plan(start=None, end=None, format_id=f["id"], by="weeks")
+            if p["weeks"][-1]["kind"] == "finals":
+                with_finals.add(f["id"])
+        self.assertEqual(with_finals, {"f2f-full", "f2f-8wk-1", "f2f-13wk", "f2f-8wk-2", "online-aug-15wk",
+                                       "online-aug-8wk", "online-sep-13wk", "online-oct-8wk"})
+
+    def test_a_format_is_suggested_only_when_it_starts_near_the_course(self):
+        every = buildout.term_formats(None)
+        # A Spring course opening Dec 28 is not the November 4-week.
+        self.assertEqual(buildout.suggest_format(every, "2026-12-28", "Online"), "")
+        # A Canvas start of Jul 31 is the Fall term opening three weeks later.
+        self.assertEqual(buildout.suggest_format(every, "2026-07-31", "In person"), "f2f-full")
+        self.assertEqual(buildout.suggest_format(every, "2026-07-31", "Online"), "online-aug-15wk")
+        self.assertEqual(buildout.suggest_format(every, "2026-06-01", "Online"), "")
+
+    def test_a_format_lends_its_end_only_to_its_own_start(self):
+        plan = self.plan(start="2026-10-14", end=None, format_id="f2f-8wk-1")
+        self.assertEqual((plan["info"]["start"], plan["info"]["end"]), ("2026-10-14", "2026-12-11"))
+        self.assertEqual(plan["info"]["format_id"], "")
+        other = self.plan(start="2027-01-11", end=None, format_id="online-oct-8wk")   # another term's format
+        self.assertEqual(other["info"]["end"], "2027-05-07")
+
+    def test_a_typed_number_of_weeks_over_a_typed_end_says_which_was_used(self):
+        plan = self.plan(start="2026-08-24", end="2026-10-09", weeks="4")
+        self.assertEqual(plan["info"]["end"], "2026-09-18")
+        self.assertIn("The number of weeks was used", plan["term_note"])
+        self.assertIn("Sep 18", plan["term_note"])
+        self.assertIn("Oct 9", plan["term_note"])
+        self.assertEqual(buildout.status(self.app, 101)["term_note"], plan["term_note"])
+        self.assertEqual(self.plan(start="2026-08-24", end="2026-09-18", weeks="4")["term_note"], "")
+        self.assertEqual(self.plan(start="2026-08-24", end="2026-10-09")["term_note"], "")
+        js = (REPO / "courseforge/web/js/buildout.js").read_text(encoding="utf-8")
+        self.assertIn("${st.term_note ? `<div class=\"callout\">${esc(st.term_note)}</div>` : ''}", js)
+        self.assertIn("if ($('#boWeeks').value) $('#boEnd').value = '';", js)
 
 
 class UnitsOnExistingModules(Base):

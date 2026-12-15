@@ -760,6 +760,82 @@ class TheSend(Base):
         self.assertEqual((row["action"], row["reason"]), ("skip", "does not pass its checks yet"))
 
 
+class TheSendFromReview(Base):
+    WEEKS = "\n".join(f"T{n}" for n in range(1, 17))
+    UNITS = "\n".join(f"U{n}" for n in range(1, 7))
+    ready = TheSend.ready
+    send = TheSend.send
+
+    def finals_check(self):
+        quizzes = [q for q in self.canvas._quizzes if q["title"] == "Final Exam"]
+        guides = [p for p in self.canvas._pages.values() if p.get("title") == "Final Exam Study Guide"]
+        self.assertEqual((len(quizzes), len(guides)), (1, 1))
+        st = statemod.load(self.build)
+        fin = next(m for m in self.canvas.modules(101, include_items=True) if m["id"] == st["buildout_modules"]["fin"])
+        self.assertIn(("Quiz", quizzes[0]["id"]), {(i["type"], i.get("content_id")) for i in fin["items"]})
+
+    def test_the_final_exam_and_its_guide_are_the_tools_own_in_either_layout(self):
+        # The units layout already has its own Final Exam and guide written; the
+        # weeks layout is sent first. Its "Final Exam" is the tool's own, not "already there".
+        self.ready(level="full", topics=self.WEEKS)
+        self.plan(level="full", by="units", units=5, topics=self.UNITS)
+        self.write()
+        self.plan(level="full", by="weeks", topics="")
+        self.send()
+        self.plan(level="full", by="units", units=5, topics="")
+        p = buildout.send_plan(self.app, 101, self.canvas)
+        rows = {r["key"]: r for r in p["rows"]}
+        self.assertEqual(rows["fin-quiz"]["action"], "replace")
+        self.assertEqual(rows["u-guide-final"]["action"], "replace")
+        self.send()
+        self.finals_check()
+
+    def test_switching_layouts_carries_the_final_exam_already_sent(self):
+        self.ready(level="full", topics=self.WEEKS)
+        self.send()
+        weeks_final = f"w{buildout.teaching_weeks(buildout.load(self.build))[-1]['n']:02d}-quiz"
+        plan = self.plan(level="full", by="units", units=5, topics=self.UNITS)
+        self.assertEqual(plan["items"]["fin-quiz"], plan["items"][weeks_final])
+        self.assertEqual(plan["sent"]["u-guide-final"]["hash"], plan["sent"]["guide-final"]["hash"])
+        self.write()
+        p = buildout.send_plan(self.app, 101, self.canvas)
+        rows = {r["key"]: r for r in p["rows"]}
+        self.assertEqual(rows["fin-quiz"]["reason"], "already in the course, unchanged")
+        self.assertEqual(rows["u-guide-final"]["reason"], "already in the course, unchanged")
+        self.send()
+        self.finals_check()
+
+    def test_a_send_canvas_stops_part_way_is_written_down_so_it_can_be_taken_back(self):
+        self.ready()
+        real = self.canvas.add_module_item
+        calls = {"n": 0}
+
+        def flaky(cid, mid, item):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("Canvas answered 500")
+            return real(cid, mid, item)
+        self.canvas.add_module_item = flaky
+        with self.assertRaises(buildout.PartialSend):
+            self.send()
+        sends = self.build.read_json(buildout.sends_path(self.build), [])
+        self.assertEqual(len(sends), 1)
+        entry = sends[0]
+        self.assertTrue(entry["partial"])
+        self.assertEqual({i["key"]: i["action"] for i in entry["items"]},
+                         {"start-here": "create", "syllabus-quiz": "create", "syllabus": "create"})
+        self.assertTrue(all(i["id"] for i in entry["items"]))
+        self.assertEqual([(m["key"], m["action"], len(m["added_ids"])) for m in entry["modules"]],
+                         [("start", "created", 1)])
+        self.assertTrue(entry["syllabus"] is not None and set(entry) >= {"id", "at", "publish"})
+        # Sent again, what went in is not logged a second time as "replace".
+        self.canvas.add_module_item = real
+        self.send()
+        again = self.build.read_json(buildout.sends_path(self.build), [])[-1]
+        self.assertNotIn("partial", again)
+        self.assertEqual([i for i in again["items"] if i["action"] == "replace"], [])
+
+
 class ThePage(unittest.TestCase):
     def setUp(self):
         self.js = (REPO / "courseforge/web/js/buildout.js").read_text(encoding="utf-8")

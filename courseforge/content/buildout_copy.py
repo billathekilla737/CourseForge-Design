@@ -53,8 +53,10 @@ PREFIX = "/api/build/{cid}/course/copy"
 COPY_FILE = "copy.json"          # in the section's build folder: what was copied from where
 ADDED_FILE = "sections.json"     # in this course's build folder: sections added by link
 
-# The pieces that name the section and the instructor.
-OWN_ROLES = ("syllabus", "start")
+# The pieces that name the section and the instructor. The syllabus quiz is
+# one: it asks about that section's own syllabus (how to reach the instructor,
+# office hours), so a copy of it would quiz one section on another's instructor.
+OWN_ROLES = ("syllabus", "start", "syllabus-quiz")
 # What in a plan's info belongs to one section, not to the course.
 OWN_INFO = ("section", "instructor", "email")
 # What in a plan belongs to one section's own Canvas course.
@@ -99,8 +101,10 @@ def plan_fp(plan: dict | None) -> str:
     if not plan:
         return ""
     body = {k: v for k, v in plan.items() if k not in VOLATILE}
-    body["weeks"] = [{k: v for k, v in w.items() if k != "existing"} if isinstance(w, dict) else w
-                     for w in plan.get("weeks") or []]
+    for rows in ("weeks", "units"):                 # a unit course ties its modules the same way
+        if isinstance(plan.get(rows), list):
+            body[rows] = [{k: v for k, v in w.items() if k != "existing"} if isinstance(w, dict) else w
+                          for w in plan[rows]]
     body["info"] = {k: v for k, v in (plan.get("info") or {}).items() if k not in OWN_INFO}
     return _digest(body)
 
@@ -150,6 +154,29 @@ def _code_term(app, cid) -> tuple[str, str]:
     code = code or sections.code_key(info.get("code")) or sections.code_key(info.get("title"))
     term = term or " ".join(str(info.get("term") or "").split()).lower()
     return code, term
+
+
+def _term_names(*rows) -> tuple[set, set]:
+    """(registrar codes, names) a term goes by across these rows. The saved
+    course list says "202630" where Canvas's own answer says "Fall 2026", so
+    the two are only ever compared like for like."""
+    codes, names = set(), set()
+    for row in rows:
+        for field in ("term_code", "term_label", "term"):
+            val = " ".join(str((row or {}).get(field) or "").split()).lower()
+            if val:
+                (codes if val.isdigit() else names).add(val)
+    return codes, names
+
+
+def same_term(mine: tuple[set, set], theirs: tuple[set, set]) -> bool:
+    """False only when both sides name the term the same way and disagree."""
+    (my_codes, my_names), (their_codes, their_names) = mine, theirs
+    if my_names and their_names:
+        return bool(my_names & their_names)
+    if my_codes and their_codes:
+        return bool(my_codes & their_codes)
+    return True                                    # nothing comparable: do not refuse on a guess
 
 
 def added(app, cid) -> list[dict]:
@@ -205,11 +232,11 @@ def add_section(app, cid, link: str) -> dict:
     f = got["facts"]
     code, term = _code_term(app, cid)
     theirs_code = sections.code_key(f.get("code")) or sections.code_key(f.get("name"))
-    theirs_term = " ".join(str(f.get("term") or "").split()).lower()
     name = f.get("name") or f"course {sid}"
     if code and theirs_code and theirs_code != code:
         raise ValueError(f"{name} is {theirs_code}, not another section of {code}. Nothing was added.")
-    if term and theirs_term and theirs_term != term:
+    mine = _term_names(_me(app, cid), (buildout.load(_build(app, cid)) or {}).get("info") or {})
+    if not same_term(mine, _term_names(f)):
         raise ValueError(f"{name} is in {f.get('term')}, not the same term as this course. "
                          "Only sections in the same term are offered.")
     row = {"id": str(sid), "name": name, "section": f.get("section") or "",
@@ -360,9 +387,11 @@ def _fresh_plan(src_plan: dict, sid, facts: dict) -> dict:
     kept_syllabus = p.pop("kept_syllabus", False)
     for key in ("start_existing", "existing_at", "cleared_at", "sent_at"):
         p.pop(key, None)
-    for w in p.get("weeks") or []:
-        if isinstance(w, dict):
-            w.pop("existing", None)            # a module of this course is not one of theirs
+    for rows in ("weeks", "units"):
+        for w in (p.get(rows) if isinstance(p.get(rows), list) else []):
+            if isinstance(w, dict):
+                w.pop("existing", None)        # a module of this course is not one of theirs
+                w.pop("adopt_id", None)
     if kept_syllabus and "syllabus" not in (p.get("chosen") or {}):
         p.setdefault("options", {})["syllabus"] = True
     p.update(course_id=str(sid), mode="new", module_map={}, sent={}, items={},
@@ -663,8 +692,13 @@ def send_many(app, cid, ids: list[str], names: dict, publish: bool, token, log=N
             out.append(res)
             continue
         except Exception as exc:  # noqa: BLE001 -- one section failing must not stop the rest
+            # A refusal (ValueError, a gate that did not pass) comes before any
+            # write. Anything else may have come after some: do not say "nothing".
+            refused = isinstance(exc, (ValueError, PermissionError))
             res.update(outcome="failed", why=error_text(exc) if not isinstance(exc, ValueError) else str(exc),
-                       sentence=f"Nothing was put in {name}.")
+                       sentence=(f"Nothing was put in {name}." if refused else
+                                 f"It did not finish in {name}, and some of it may be in the course. "
+                                 "Open its modules in Canvas to see, then put it in again; nothing is created twice."))
             out.append(res)
             continue
         if not got.get("applied"):

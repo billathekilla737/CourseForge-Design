@@ -337,6 +337,93 @@ class BuildingOnIt(Existing):
         self.assertIn("Week 1: Why Stories Matter", [m["name"] for m in self.canvas.modules(101)])
 
 
+class ChoicesFollowedFromReview(Existing):
+    """The designer's choice of module for a slot is what is used, and the
+    confirmation says what happens to every module of theirs it touches."""
+    FORM = {**Existing.FORM, "level": "skeleton"}
+
+    def test_the_finals_choice_stays_on_finals_when_a_unit_is_added(self):
+        plan = self.read(by="units", units=5)
+        fin = plan["units"][-1]
+        self.assertEqual(fin["key"], "fin")
+        buildout.edit_plan(self.build, {"weeks": [{"n": fin["n"], "module": "4"}]})   # "Instructor Resources"
+        self.assertEqual(buildout.load(self.build)["module_map"], {"fin": "4"})
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        plan = self.plan(by="units", units=6)
+        self.assertEqual(plan["units"][-1]["existing"]["id"], 4)
+        self.assertFalse(any((u.get("existing") or {}).get("id") == 4 for u in plan["units"][:-1]))
+        dry = buildout.send_plan(self.app, 101, self.canvas)
+        rows = {m["key"]: m for m in dry["modules"]}
+        self.assertEqual(rows["fin"]["action"], "keep")
+        self.assertEqual(rows["u06"]["action"], "create")
+        self.canvas.writes.clear()
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        mine = statemod.load(self.build)["buildout_modules"]
+        self.assertEqual(mine["fin"], 4)
+        self.assertNotEqual(mine["u06"], 4)
+        self.assertEqual([w for w in self.canvas.of("update_module") if w[1] == 4], [])
+        self.assertTrue(next(m for m in self.canvas._modules if m["id"] == 4)["name"].startswith("Finals Week"))
+
+    def test_an_old_plans_finals_choice_is_read_once_as_fin(self):
+        plan = self.read(by="units", units=5)
+        n = plan["units"][-1]["n"]
+        plan["module_map"] = {f"u{n}": "4"}                             # as a plan saved before the fix
+        buildout.save(self.build, plan)
+        self.assertEqual(buildout.load(self.build)["module_map"], {"fin": "4"})
+        plan = self.plan(by="units", units=6)
+        self.assertEqual(plan["module_map"], {"fin": "4"})
+        self.assertEqual(plan["units"][-1]["existing"]["id"], 4)
+        self.assertNotIn("existing", plan["units"][5])
+
+    def test_a_new_pick_for_a_week_is_followed_and_the_old_module_is_left_as_it_is(self):
+        self.read()
+        buildout.edit_plan(self.build, {"options": {"rename_modules": False}})
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        self.assertEqual(statemod.load(self.build)["buildout_modules"]["w01"], 2)
+        # Week 1 moved onto another of their modules.
+        buildout.edit_plan(self.build, {"weeks": [{"n": 1, "module": "4"}]})
+        dry = buildout.send_plan(self.app, 101, self.canvas)
+        rows = {m["key"]: m for m in dry["modules"]}
+        self.assertEqual((rows["w01"]["name"], rows["w01"]["action"], rows["w01"]["theirs"]),
+                         ("Instructor Resources", "keep", True))
+        self.assertEqual([(x["id"], x["action"]) for x in dry["left_theirs"]], [(2, "left")])
+        self.assertIn("'Week 1: Why Stories Matter' is no longer used", dry["sentence"])
+        self.canvas.writes.clear()
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        self.assertEqual(statemod.load(self.build)["buildout_modules"]["w01"], 4)
+        self.assertEqual(self.canvas.of("update_module"), [])
+        self.assertIn(("the instructor's module", "left as it is"), {(d["from"], d["to"]) for d in self.gated[2]})
+        # Then "a new module": theirs is left, a module of ours is made.
+        buildout.edit_plan(self.build, {"weeks": [{"n": 1, "module": "new"}]})
+        dry = buildout.send_plan(self.app, 101, self.canvas)
+        rows = {m["key"]: m for m in dry["modules"]}
+        self.assertEqual((rows["w01"]["action"], rows["w01"]["theirs"]), ("create", False))
+        self.assertEqual([x["id"] for x in dry["left_theirs"]], [4])
+        before = [dict(i) for i in self.canvas._items[4]]
+        self.canvas.writes.clear()
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        self.assertNotIn(statemod.load(self.build)["buildout_modules"]["w01"], (2, 4))
+        self.assertEqual(self.canvas.of("update_module"), [])
+        names = {m["id"]: m["name"] for m in self.canvas._modules}
+        self.assertEqual((names[2], names[4]), ("Week 1: Why Stories Matter", "Instructor Resources"))
+        self.assertEqual(self.canvas._items[4], before)
+
+    def test_the_same_for_a_unit(self):
+        self.read(by="units", units=5)
+        buildout.edit_plan(self.build, {"options": {"rename_modules": False}})
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        first = statemod.load(self.build)["buildout_modules"]["u01"]
+        self.assertIn(first, (2, 3))
+        buildout.edit_plan(self.build, {"weeks": [{"n": 1, "module": "new"}]})
+        dry = buildout.send_plan(self.app, 101, self.canvas)
+        self.assertEqual({m["key"]: m["action"] for m in dry["modules"]}["u01"], "create")
+        self.assertEqual([x["id"] for x in dry["left_theirs"]], [first])
+        self.canvas.writes.clear()
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        self.assertEqual(self.canvas.of("update_module"), [])
+        self.assertNotEqual(statemod.load(self.build)["buildout_modules"]["u01"], first)
+
+
 class StartingFresh(Existing):
     def test_the_old_work_is_material_and_the_weeks_stay_clear(self):
         plan = self.read(mode="fresh")

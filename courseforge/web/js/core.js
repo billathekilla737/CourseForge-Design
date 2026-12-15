@@ -55,6 +55,12 @@ async function api(path, opts = {}) {
     if (res.status === 403 && /Reload this browser page/.test(data.error || '')) {
       noticeKeyStale();
     }
+    // A plain request (not a job) that ran into Claude's usage limit tells the
+    // header too, so the banner says so without waiting for the next check.
+    if (data.usage_limit && S.health) {
+      S.health.claude = Object.assign({}, S.health.claude, { logged_in: true, limited: true, resets: data.resets || '' });
+      if (typeof renderBanners === 'function') renderBanners();
+    }
     // Carry the whole body along. A refused write is not a failure -- it is the
     // server asking, and its answer (the summary and the one-time token) lives
     // in here.

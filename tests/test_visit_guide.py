@@ -135,6 +135,22 @@ class WhatComesNext(unittest.TestCase):
                             self.assertTrue(n["href"].startswith("#/c/7/visit/") and n["label"] and n["text"])
 
 
+class OddInput(unittest.TestCase):
+    """The path must not fall over on a sign-off state it did not expect."""
+
+    def test_a_malformed_sign_off_state_still_gives_a_path(self):
+        for so in ({"latest": "yesterday", "waiting_total": "many"}, {"not_covered": ["x", {"count": "2"}]}, [], "x"):
+            g = core.guide_from(card(session=LIVE, sections=FOUND), so)
+            self.assertTrue(g["next"]["label"], so)
+
+    def test_times_are_compared_as_moments_not_as_text(self):
+        # 05:30 at -05:00 is 10:30 UTC: after a visit that started at 10:00 UTC.
+        so = waiting(2, covered=True, at="2026-12-14T05:30:00-05:00")
+        sess = dict(LIVE, started_at="2026-12-14T10:00:00+00:00")
+        n = core.guide_from(card(session=sess, sections=FOUND), so)["next"]
+        self.assertEqual(n["step"], "wrap")                 # signed during this visit
+
+
 class WhatEachStepSays(unittest.TestCase):
     def steps(self, c, so=NOTHING_WAITING):
         return {s["id"]: s for s in core.guide_from(c, so)["steps"]}
@@ -160,6 +176,30 @@ class WhatEachStepSays(unittest.TestCase):
         self.assertEqual((s["fix"]["state"], s["fix"]["note"]), ("done", "nothing found to fix"))
         self.assertEqual((s["signoff"]["state"], s["signoff"]["note"]), ("done", "approved"))
         self.assertEqual(s["wrap"]["state"], "done")
+
+
+class OnTheHub(unittest.TestCase):
+    """Opening a course lands on its hub. The Visit card leads it and names the next step."""
+
+    def test_the_hub_has_a_visit_card_first_with_the_next_step_as_its_button(self):
+        hub_js = (REPO / "courseforge/web/js/hub.js").read_text(encoding="utf-8")
+        cards = hub_js[hub_js.index("const CARDS = ["):hub_js.index("];", hub_js.index("const CARDS = ["))]
+        self.assertLess(cards.index("id: 'visit'"), cards.index("id: 'a11y'"))
+        hub_py = (REPO / "courseforge/hub/routes.py").read_text(encoding="utf-8")
+        self.assertIn('areas["visit"] = _normalise(visit_status(app, cid))', hub_py)
+
+    def test_the_card_says_where_the_visit_stands_and_what_is_next(self):
+        from unittest import mock
+        from courseforge.visit import routes
+        c = card(session=LIVE, questions={"open": 2, "total": 2}, sections=FOUND)
+        with mock.patch.object(core, "card", return_value=c), \
+                mock.patch("courseforge.visit.safety.signoff_state", return_value=NOTHING_WAITING):
+            got = routes.hub_status(object(), "7")
+        self.assertIn("A visit is in progress with Avery Chen.", got["lines"][0])
+        self.assertTrue(got["lines"][1].startswith("Next: Ask the instructor 2 questions"))
+        self.assertEqual(got["actions"], [{"label": "Go to the questions", "href": "#/c/7/visit/ask"}])
+        self.assertIn("Fix it: 2 things found", got["lines"][2])
+        self.assertNotIn("Ask the instructor", got["lines"][2])        # not said twice
 
 
 class OnThePage(unittest.TestCase):

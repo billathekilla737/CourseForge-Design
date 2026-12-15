@@ -384,17 +384,26 @@ def apply_to_plan(plan: dict, record: dict) -> None:
         placed = map_modules(plan, record)
         chosen = plan.get("module_map") or {}             # the designer's own choices win
         by_id = {str(m["id"]): m for m in record.get("modules") or [] if not m.get("ours")}
-        used = set()
+        # The designer's picks are placed first, so a module they put on a slot
+        # is never taken by an earlier slot's automatic placement. Finals week
+        # in a course by units is picked under "fin" (buildout.map_key).
+        picks = {}
         for w in in_use:
             pick = chosen.get(buildout.map_key(plan, w["n"]))
             if pick == "new":
-                module = None
+                picks[id(w)] = None
             elif pick and str(pick) in by_id:
-                module = by_id[str(pick)]
+                # One module, one slot: a second slot picking it gets a new module.
+                taken = any(m is not None and str(m["id"]) == str(pick) for m in picks.values())
+                picks[id(w)] = None if taken else by_id[str(pick)]
+        used = {str(m["id"]) for m in picks.values() if m is not None}
+        for w in in_use:
+            if id(w) in picks:
+                module = picks[id(w)]
             else:
                 module = placed["weeks"].get(w["n"])
-            if module is not None and str(module["id"]) in used:
-                module = None
+                if module is not None and str(module["id"]) in used:
+                    module = None
             if module is not None:
                 used.add(str(module["id"]))
             attach(w, module, record)

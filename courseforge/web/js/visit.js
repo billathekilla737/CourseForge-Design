@@ -98,11 +98,32 @@
     return p;
   }
 
+  let guideSeq = 0;
+  /* Something half typed in the tab below the path (an answer, a name, a
+     note). A repaint of the tab would throw it away. */
+  const typedInTab = () => Array.from(document.querySelectorAll('.vsTabBody textarea, .vsTabBody input[type=text]'))
+    .some(el => el.value.trim() && !el.readOnly && !el.disabled);
+  /* The visit moved on (started, got ready). Read the path again; repaint the
+     tab too unless that would lose what is being typed in it. */
+  const moveOn = cid => {
+    if (!guideBox || !guideBox.isConnected || S.visit.courseId !== String(cid)) return;   // they have left the visit
+    if (typedInTab()) EXT.refreshGuide(); else route();
+  };
+
   async function paintGuide(cid, box, at) {
+    const seq = ++guideSeq;
     let g;
     try { g = await loadGuide(cid); }
-    catch (err) { if (box.isConnected) box.remove(); return null; }
-    if (S.visit.courseId !== String(cid) || !box.isConnected) return g;
+    catch (err) {
+      // Keep the box: a later refresh can fill it, and an empty space says nothing.
+      if (box.isConnected && seq === guideSeq) {
+        box.innerHTML = `<p class="hint">Where the visit stands could not be read (${esc(firstLine(err.message))}).
+          The tabs above still work.</p>`;
+      }
+      return null;
+    }
+    // An older reading that arrives late must not paint over a newer one.
+    if (seq !== guideSeq || S.visit.courseId !== String(cid) || !box.isConnected) return g;
     S.visit.guide = g;
     const v = g.visit || {};
     const nx = g.next || {};
@@ -115,15 +136,22 @@
     const ahead = !nx.action && iAt >= 0 && iAt >= iNx;
     const cur = ahead ? g.steps[iAt] : null;
     const then = ahead ? g.steps[iAt + 1] : null;
-    const said = !ahead || iAt === iNx ? (nx.text || '') : cur.label + ': ' + cur.note + '.';
+    // On the summary with the visit still on, the thing to do is end it.
+    const closing = v.live && at === 'wrap';
+    const said = closing ? 'This is the summary so far. End the visit when you are done with the instructor; '
+      + 'the summary then covers this visit, ready to print or copy.'
+      : !ahead || iAt === iNx ? (nx.text || '') : cur.label + ': ' + cur.note + '.';
+    // Canvas already knows who teaches the course; the name is only typed to change it.
+    const teachers = (S.course && String(S.course.id) === String(cid) && S.course.teachers) || [];
+    const known = teachers.length === 1 ? String(teachers[0]) : '';
     const top = v.live
       ? `<span><b>Visit in progress</b>${v.instructor ? ' with ' + esc(v.instructor) : ''},
            started ${esc(when(v.started_at))}.</span>
          <span class="spacer"></span>
-         <button class="btn${nx.action === 'end' ? ' primary' : ''}" type="button" id="vgEnd">End the visit and open the summary</button>`
+         <button class="btn${nx.action === 'end' || closing ? ' primary' : ''}" type="button" id="vgEnd">${closing ? 'End the visit' : 'End the visit and open the summary'}</button>`
       : `${v.ended_at ? `<span>The last visit ended ${esc(when(v.ended_at))}.</span>` : ''}
          <label class="vsWho">Instructor <input id="vgWho" type="text" autocomplete="off"
-            placeholder="their name, for the summary (optional)" value=""></label>
+            placeholder="their name, for the summary (optional)" value="${esc(known)}"></label>
          <button class="btn${nx.action === 'start' ? ' primary' : ''}" type="button" id="vgStart">${v.ended_at ? 'Start a new visit' : 'Start the visit'}</button>
          <span class="hint">Marks where the summary begins. It changes nothing in Canvas.</span>`;
     const steps = `<ol class="steps vsPath" aria-label="The order of a visit">${(g.steps || []).map((st, i) =>
@@ -151,7 +179,8 @@
         // Straight to the first thing to do with the instructor, not back to where we were.
         const fresh = await loadGuide(cid).catch(() => null);
         const to = fresh && fresh.next && !fresh.next.action ? fresh.next.href : '';
-        goTo(to || hereHash());
+        // ...unless something is half typed on this tab: then stay, and let the path point the way.
+        if (to && to !== hereHash() && !typedInTab()) location.hash = to; else moveOn(cid);
       } catch (err) { start.disabled = false; setStatus(firstLine(err.message), 'err'); }
     };
     if (who && start) who.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); start.click(); } };
@@ -166,7 +195,7 @@
     };
     const prep = box.querySelector('#vgNext');
     if (prep) {
-      prep.onclick = () => prepNow(cid, () => route());
+      prep.onclick = () => prepNow(cid, () => moveOn(cid));
       estimateInto(box.querySelector('#vgEta'), { course_ids: [String(cid)], fix_pdfs: true });
     }
     return g;
@@ -302,9 +331,14 @@
       // Nothing to ask is one of two different things, and neither sends the
       // designer back where they came from: either the course has not been
       // looked at (do that, here), or there is nothing to ask (go on).
-      const g = (await (S.visit.guideP || Promise.resolve(null))) || {};
+      const g = await (S.visit.guideP || Promise.resolve(null));
       if (S.visit.courseId !== String(cid) || !body.isConnected) return;
       body.innerHTML = '';
+      if (!g) {
+        body.appendChild(emptyState('There is nothing to ask the instructor right now. Questions come from the '
+          + 'course\'s PowerPoint, Word and PDF files once they have been looked at.'));
+        return;
+      }
       body.appendChild(g.needs_prep
         ? emptyState('There is nothing to ask yet, because this course has not been looked at. Questions come '
           + 'from its PowerPoint, Word and PDF files: pictures with no description, slides with no title, '
@@ -672,7 +706,7 @@
       picked.add(String(row.id));                         // added in order to be got ready
       setStatus('added: ' + (row.title || row.name || 'the course'), 'ok');
       announce((row.title || row.name || 'The course') + ' was added to the list and ticked');
-      openPrep();
+      if (location.hash.indexOf('#/prep') === 0) openPrep();
     };
     const paintResults = result => {
       const out = $('#prepSearchOut');
@@ -710,7 +744,7 @@
           picked.add(String(row.id));
         }
         setStatus('added to the list and ticked', 'ok');
-        openPrep();
+        if (location.hash.indexOf('#/prep') === 0) openPrep();
       };
     };
     const search = async q => {
@@ -737,7 +771,7 @@
         if (out) out.innerHTML = `<p class="callout bad">${esc(firstLine(err.message))}</p>`;
       } finally {
         const again = $('#prepSearchGo');
-        if (again) again.disabled = false;
+        if (again && seq === S.visit.prepSeq) again.disabled = false;   // a newer search is still running otherwise
       }
     };
     $('#prepSearchForm').onsubmit = ev => { ev.preventDefault(); search($('#prepSearchQ').value); };

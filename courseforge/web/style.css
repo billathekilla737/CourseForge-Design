@@ -1452,6 +1452,7 @@ body>header{border-top:3px solid var(--gold)}
    rather than auto-fill's four-plus-one orphan. */
 @media (min-width:1460px){ .hubGrid{grid-template-columns:repeat(5,1fr)} }
 @media (min-width:1040px) and (max-width:1459px){ .hubGrid{grid-template-columns:repeat(3,1fr)} }
+.hubCard[data-zone="visit"]{grid-column:1/-1}
 .hubCard{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
   padding:14px 16px 12px;display:flex;flex-direction:column;gap:8px;
   border-top:3px solid var(--line)}

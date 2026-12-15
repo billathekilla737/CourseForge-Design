@@ -20,6 +20,8 @@ LIMITS = ["Claude AI usage limit reached|1797300000",
           'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}',
           "You have hit your weekly limit. It resets Monday at 9am."]
 NOT_LIMITS = ["Invalid API key", "not logged in", "The page is limited to 5 items",
+              "at cli.js:429:12", "output token limit reached", "Context limit reached",
+              "limit reached for file descriptors",
               "A timeout was reached", "", "Overloaded"]
 
 
@@ -34,6 +36,8 @@ class TellingThemApart(unittest.TestCase):
         self.assertEqual(claude_cli.limit_resets(LIMITS[1]), "at 8:20pm")
         self.assertTrue(claude_cli.limit_resets(LIMITS[0]).startswith("at "))
         self.assertEqual(claude_cli.limit_resets(LIMITS[2]), "")
+        self.assertEqual(claude_cli.limit_resets(LIMITS[3]), "Monday at 9am")       # not "at Monday at 9am"
+        self.assertEqual(claude_cli.limit_resets("limit reached, resets in 2h 15m"), "in 2h 15m")
 
     def test_the_message_is_a_sentence_that_says_to_wait_not_to_sign_in(self):
         text = str(claude_cli.UsageLimit(LIMITS[1]))

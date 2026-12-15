@@ -30,7 +30,7 @@ blind, so it is left and the page asks the designer for it.
 
 Routes (this module registers them at import; nothing here calls Canvas):
 
-    GET  /api/build/{cid}/drafts/{id}/pictures   {pictures: [{index, alt, problem, words}]}
+    GET  /api/build/{cid}/drafts/{id}/pictures   {pictures: [{index, alt, problem, words, src}]}
     POST /api/build/{cid}/drafts/{id}/repair     job; body {mode?: "safe", let_claude?: bool}
                                                  409 {error, edited, safe} when the text was
                                                  changed by hand and Claude would be needed
@@ -78,6 +78,17 @@ def _some(n: int, one: str, many: str | None = None) -> str:
 _ATTR = re.compile(r'(\s+)([^\s=/>"\']+)(\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+))?', re.S)
 _TAG_FULL = re.compile(r'<([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s=/>"\']+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|'
                        r'[^\s"\'>]+))?)*)\s*(/?)>', re.S)
+# One <img> tag, read with its quotes so a ">" inside a description does not end
+# it; a tag too malformed for that is still taken the plain way, so no picture
+# is skipped. content.js (IMG_TAG) numbers pictures with the same pattern.
+_IMG = re.compile(r'<img\b((?:\s+[^\s=/>"\']+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+))?)*)\s*/?>'
+                  r'|<img\b([^>]*)>', re.I | re.S)
+
+
+def _img_attrs(h: str):
+    """The attribute text of every <img>, in order."""
+    for m in _IMG.finditer(h or ""):
+        yield m.group(1) if m.group(1) is not None else m.group(2)
 
 
 def _parse_attrs(s: str) -> list[list]:
@@ -149,8 +160,33 @@ _INLINE = ("a|abbr|acronym|b|bdi|bdo|big|cite|code|data|del|dfn|em|font|i|ins|kb
 _INLINE_RX = re.compile(r"</?(?:%s)\b[^>]*>" % _INLINE, re.I)
 
 
+_LIST_KEEP = {"decimal", "inside", "outside"}
+
+
+def _plain_numbers(attrs: list[list]) -> bool:
+    """Whether an <ol> shows plain "1." "2." counting up: no type other than 1,
+    not reversed, and no style that sets letters, roman numerals, pictures or
+    no marker at all."""
+    if (_attr(attrs, "type") or "1").strip() != "1":
+        return False
+    if any(a[0].lower() == "reversed" for a in attrs):
+        return False
+    for decl in (_attr(attrs, "style") or "").split(";"):
+        prop, _, value = decl.partition(":")
+        prop = prop.strip().lower()
+        words = set(value.lower().replace("!important", " ").split())
+        if prop == "list-style-type" and words != {"decimal"}:
+            return False
+        if prop == "list-style-image" and words - {"none"}:
+            return False
+        if prop == "list-style" and not words <= _LIST_KEEP:
+            return False
+    return True
+
+
 def _number_lists(h: str) -> str:
-    """Type in the number a browser shows before each item of an <ol>."""
+    """Type in the number a browser shows before each item of an <ol> that
+    counts 1., 2. A list numbered any other way is left as it is."""
     out, pos, stack = [], 0, []
     for m in _LIST_TOK.finditer(h):
         out.append(h[pos:m.start()])
@@ -158,8 +194,11 @@ def _number_lists(h: str) -> str:
         tok = m.group(0)
         close, name = m.group(1), m.group(2).lower()
         if name in ("ol", "ul") and not close:
-            start = _attr(_parse_attrs(m.group(3)), "start") if name == "ol" else None
+            attrs = _parse_attrs(m.group(3))
+            start = _attr(attrs, "start") if name == "ol" else None
             n = int(start) - 1 if start and re.fullmatch(r"\s*-?\d+\s*", start) else 0
+            if name == "ol" and not _plain_numbers(attrs):
+                name = "ol-other"
             stack.append([name, n])
         elif name in ("ol", "ul"):
             if stack:
@@ -221,10 +260,86 @@ def _fixed_parts(h: str) -> dict:
     each link's address, each embedded frame's address, in order."""
     def val(attrs, name):
         return _attr(_parse_attrs(attrs), name)
-    return {"img": [(val(m.group(1), "src"), val(m.group(1), "alt"))
-                    for m in re.finditer(r"<img\b([^>]*)>", h or "", re.I)],
+    return {"img": [(val(a, "src"), val(a, "alt")) for a in _img_attrs(h)],
             "href": [val(m.group(1), "href") for m in re.finditer(r"<a\b([^>]*)>", h or "", re.I)],
             "iframe": [val(m.group(1), "src") for m in re.finditer(r"<iframe\b([^>]*)>", h or "", re.I)]}
+
+
+# What hides words from a reader, or changes what a screen reader says, without
+# changing the words themselves. A repair may not add, drop, move or change any.
+_SAYS = {"hidden", "title", "alt", "role"}              # plus every aria-* attribute
+_HIDING_TAGS = {"details", "template", "noscript", "dialog"}
+_ZERO = re.compile(r"^[+-]?0*\.?0+(?:[a-z%]+)?$")
+_NEG = re.compile(r"(?<![\w.])-(\d*\.?\d+)([a-z%]*)")
+
+
+def _hiding_decls(style: str) -> list[str]:
+    """The declarations in a style that hide its words, normalised."""
+    decls = {}
+    for d in htmlmod.unescape(style or "").split(";"):
+        prop, sep, value = d.partition(":")
+        if not sep:
+            continue
+        prop = prop.strip().lower()
+        value = " ".join(value.lower().replace("!important", " ").split())
+        decls[prop] = value
+    out = []
+    for prop, value in decls.items():
+        if prop == "display" and value == "none":
+            out.append("display:none")
+        elif prop == "visibility" and value in ("hidden", "collapse"):
+            out.append("visibility:" + value)
+        elif prop in ("font-size", "opacity") and _ZERO.match(value):
+            out.append(prop + ":0")
+        elif prop == "font" and re.match(r"^0*\.?0+[a-z%]*(?:/|\s|$)", value):
+            out.append("font-size:0")
+        elif prop == "color" and (value == "transparent" or re.search(r"rgba\(.*,\s*0*\.?0+\s*\)", value)):
+            out.append("color:transparent")
+        elif prop in ("clip", "clip-path", "transform", "mask", "filter") and value not in ("auto", "none", ""):
+            out.append(f"{prop}:{value}")
+        elif prop in ("left", "right", "top", "bottom", "inset", "text-indent") and _NEG.search(value):
+            out.append(f"{prop}:{value}")
+        elif prop.startswith("margin") and any(float(n) >= (100 if u in ("", "px") else 10)
+                                               for n, u in _NEG.findall(value)):
+            out.append(f"{prop}:{value}")
+    shut = any(decls.get(p) is not None and _ZERO.match(decls[p])
+               for p in ("height", "width", "max-height", "max-width"))
+    if shut and decls.get("overflow", decls.get("overflow-x", decls.get("overflow-y", ""))) in ("hidden", "clip"):
+        out.append("size:0 overflow:hidden")
+    return sorted(out)
+
+
+def _element_text(h: str, m, name: str) -> str:
+    """The words inside the element that starts at tag match m."""
+    if name in _VOID or m.group(3):
+        return ""
+    depth, pos = 1, m.end()
+    for t in re.finditer(r"<(/?)%s\b[^>]*>" % re.escape(name), h[pos:], re.I):
+        depth += -1 if t.group(1) else 1
+        if depth == 0:
+            return _closed_text(h[pos:pos + t.start()])
+    return _closed_text(h[pos:])
+
+
+def hiding(h: str, blank: set[int] | frozenset = frozenset()) -> dict:
+    """Every hiding style, hiding tag and screen-reader attribute on the page,
+    each with the words it covers: {(what, words): how many}. Two pages that
+    hide and announce the same things give the same answer."""
+    h = re.sub(r"<(script|style)\b.*?</\1\s*>", " ", prepared(h, blank), flags=re.S | re.I)
+    out: dict = {}
+    for m in _TAG_FULL.finditer(h):
+        name = m.group(1).lower()
+        feats = [f"<{name}>"] if name in _HIDING_TAGS else []
+        for k, v in _parse_attrs(m.group(2)):
+            k = k.lower()
+            if k == "style":
+                feats += _hiding_decls(v or "")
+            elif k in _SAYS or k.startswith("aria-"):
+                feats.append(f"{k}={htmlmod.unescape(v) if v is not None else ''}")
+        if feats:
+            key = (tuple(sorted(feats)), _element_text(h, m, name))
+            out[key] = out.get(key, 0) + 1
+    return out
 
 
 # ------------------------------------------------------------ measuring
@@ -286,8 +401,8 @@ def pictures(h: str) -> list[dict]:
     """Every picture in order, with what is wrong with its description (the
     check's own three rules) in words, or problem "" when it is fine."""
     out = []
-    for i, m in enumerate(re.finditer(r"<img\b([^>]*)>", h or "", re.I)):
-        am = re.search(r'alt\s*=\s*"([^"]*)"', m.group(1), re.I)
+    for i, attrs in enumerate(_img_attrs(h)):
+        am = re.search(r'(?:^|\s)alt\s*=\s*"([^"]*)"', attrs, re.I)
         alt = htmlmod.unescape(am.group(1)) if am else None
         if am is None:
             problem, words = "missing", "It has no description."
@@ -297,7 +412,8 @@ def pictures(h: str) -> list[dict]:
             problem, words = "long", f"Its description is longer than {MAX_ALT} letters."
         else:
             problem, words = "", ""
-        out.append({"index": i, "alt": alt, "problem": problem, "words": words})
+        out.append({"index": i, "alt": alt, "problem": problem, "words": words,
+                    "src": _attr(_parse_attrs(attrs), "src")})
     return out
 
 
@@ -433,10 +549,8 @@ def fix_ol(h, ctx):
             entry = [name, 0, False]
             if name == "ol":
                 attrs = _parse_attrs(m.group(3))
-                typ, start = _attr(attrs, "type"), _attr(attrs, "start")
-                if typ in (None, "1") and _attr(attrs, "reversed") is None \
-                        and not any(a[0].lower() == "reversed" for a in attrs) \
-                        and (start is None or re.fullmatch(r"\s*-?\d+\s*", start)):
+                start = _attr(attrs, "start")
+                if _plain_numbers(attrs) and (start is None or re.fullmatch(r"\s*-?\d+\s*", start)):
                     entry = [name, int(start) - 1 if start else 0, True]
                     attrs = [a for a in attrs if a[0].lower() not in ("start", "type")]
                     _style_add(attrs, "list-style: none", first=False)
@@ -711,24 +825,39 @@ def fix_contrast(h, ctx):
                "text too faint to read on its background (now in the school's " + names[0] + ")"]
 
 
+# Where a colour is set: a style, or the old colour attributes. A "#abcdef" in a
+# title, a link's address or anything else is words or an address, not a colour.
+_COLOUR_ATTRS = {"style", "color", "bgcolor"}
+
+
 def palette_steps(h, ctx):
     """One step per colour that is not the school's, each kept or not on its own."""
     if not ctx["palette"]:
         return []
     off = []
-    for m in re.finditer(r"<[a-zA-Z][^>]*>", h):
-        for x in re.findall(r"(?<!&)#[0-9a-fA-F]{6}\b", m.group(0)):
-            x = x.lower()
-            if x not in ctx["palette"] and x not in off:
-                off.append(x)
+    for m in _TAG_FULL.finditer(h):
+        for k, v in _parse_attrs(m.group(2)):
+            if k.lower() not in _COLOUR_ATTRS or not v:
+                continue
+            for x in re.findall(r"(?<!&)#[0-9a-fA-F]{6}\b", v):
+                x = x.lower()
+                if x not in ctx["palette"] and x not in off:
+                    off.append(x)
     steps = []
     for colour in off:
         def step(h, ctx, colour=colour):
             new = _nearest(colour, ctx["palette"])[0]
 
+            def value(m):
+                if m.group(3) is None or m.group(2).lower() not in _COLOUR_ATTRS:
+                    return m.group(0)
+                return m.group(1) + m.group(2) + re.sub(r"(?<!&)%s\b" % re.escape(colour), new, m.group(3),
+                                                        flags=re.I)
+
             def tag(m):
-                return re.sub(r"(?<!&)%s\b" % re.escape(colour), new, m.group(0), flags=re.I)
-            h2 = re.sub(r"<[a-zA-Z][^>]*>", tag, h)
+                s, a, b = m.start(), m.start(2), m.end(2)
+                return m.group(0)[:a - s] + _ATTR.sub(value, m.group(2)) + m.group(0)[b - s:]
+            h2 = _TAG_FULL.sub(tag, h)
             return h2, ([f"a colour that is not one of the school's (now the nearest school colour, "
                          f"{ctx['names'].get(new, 'a school colour')})"] if h2 != h else [])
         steps.append(step)
@@ -768,6 +897,7 @@ def mechanical_html(h: str, brand: dict, title: str = "") -> tuple[str, list[str
     fixed: list[str] = []
     now = measure(h, palette)
     fixed_parts = _fixed_parts(h)
+    hidden = hiding(h)
     original = h
 
     def attempt(step):
@@ -778,7 +908,7 @@ def mechanical_html(h: str, brand: dict, title: str = "") -> tuple[str, list[str
             return
         if new == h or not said:
             return
-        if not words_same(original, new) or _fixed_parts(new) != fixed_parts:
+        if not words_same(original, new) or _fixed_parts(new) != fixed_parts or hiding(new) != hidden:
             return
         after = measure(new, palette)
         if not better(now, after):
@@ -1046,6 +1176,9 @@ def judge(original: str, before: str, after: str, palette) -> tuple[bool, str]:
     if not words_same(original, after, blank):
         return False, ("Claude's fix was not kept: it changed words a reader sees, so that part of the page "
                        "is left exactly as it was.")
+    if hiding(after, blank) != hiding(original, blank):
+        return False, ("Claude's fix was not kept: it would have hidden part of the page or changed what a screen "
+                       "reader says about it, so that part of the page is left exactly as it was.")
     if not better(measure(before, palette), measure(after, palette)):
         return False, ("Claude's fix was not kept: the page would not have passed more checks than before "
                        "(or would have failed a new one), so that part of the page is left exactly as it was.")
@@ -1081,6 +1214,12 @@ def mechanical(record: dict, brand: dict, allow_words: bool = True) -> dict:
     return out
 
 
+def _stamp(record: dict) -> tuple:
+    """What says a draft was saved again: its time, its text, its questions."""
+    return (record.get("updated_at"), record.get("html") or "",
+            repr((record.get("quiz") or {}).get("questions")))
+
+
 def repair(cfg, build: BuildDir, draft_id: str, allow_model: bool = True, log=None,
            brand: dict | None = None, blocked: str = "") -> dict:
     """Fix one draft. Saves only when something provably better came of it;
@@ -1092,7 +1231,8 @@ def repair(cfg, build: BuildDir, draft_id: str, allow_model: bool = True, log=No
     brand = brand or generate.load_brand(getattr(cfg, "brand_path", "") or None)
     palette = generate.palette_of(brand)
     original = record.get("html") or ""
-    quiz_mine = "quiz" in generate.hand_edited(record)
+    stamp = _stamp(record)
+    quiz_mine ="quiz" in generate.hand_edited(record)
     mech = mechanical(record, brand, allow_words=not quiz_mine)
     html = mech["html"]
     problems = model_problems(html, palette)
@@ -1136,16 +1276,31 @@ def repair(cfg, build: BuildDir, draft_id: str, allow_model: bool = True, log=No
                              or _fixed_parts(html) != _fixed_parts(original)):
         html, mech["fixed"], claude_fixed = original, [], []
         thrown = "Nothing was kept: the words would have changed, so the draft is left exactly as it was."
+    elif html != original and hiding(html, _blank_links(original)) != hiding(original, _blank_links(original)):
+        html, mech["fixed"], claude_fixed = original, [], []
+        thrown = ("Nothing was kept: part of the page would have been hidden or announced differently by a "
+                  "screen reader, so the draft is left exactly as it was.")
     changed_quiz = mech["questions"] is not None
     saved = False
     if html != original or changed_quiz:
-        record["html"] = html
-        if changed_quiz:
-            record["quiz"] = dict(record.get("quiz") or {}, questions=mech["questions"])
-        record["findings"] = generate.scan(record, palette)
-        record["updated_at"] = record["repaired_at"] = _now()
-        build.save_draft(record)
-        saved = True
+        # Claude can take minutes. If the piece was saved in the meantime (the
+        # designer opened it and changed it), the copy fixed here is out of date:
+        # saving it would throw their changes away, so it is left as it is now.
+        now_rec = build.draft(draft_id)
+        if not now_rec or _stamp(now_rec) != stamp:
+            record = now_rec or record
+            html = record.get("html") or ""
+            mech["fixed"], mech["quiz_held"], claude_fixed, changed_quiz = [], [], [], False
+            thrown = ("This piece was changed while it was being fixed, so it was left as it is now and none of "
+                      "the fixes were saved. Press Fix what the checks found again to fix it as it is now.")
+        else:
+            record["html"] = html
+            if changed_quiz:
+                record["quiz"] = dict(record.get("quiz") or {}, questions=mech["questions"])
+            record["findings"] = generate.scan(record, palette)
+            record["updated_at"] = record["repaired_at"] = _now()
+            build.save_draft(record)
+            saved = True
     fixed = mech["fixed"] + (mech["quiz_fixed"] if changed_quiz else [])
     todo = left_in_body(html, palette) + left_in_quiz(record) + \
         [{"what": t, "where": "questions"} for t in mech["quiz_held"]]

@@ -436,6 +436,138 @@ class Batch(BuildoutBase):
             self.run_batch({"keys": "all"})
 
 
+class ReviewedBugs(Base):
+    """One regression test per reviewed finding."""
+    NESTED = OnePiece.NESTED
+    FLAT = OnePiece.FLAT
+
+    # 1 Claude's answer may not hide words or change what a screen reader says
+    def test_an_answer_that_hides_words_is_thrown_away(self):
+        hide = [
+            ("<li>inner</li>", '<li style="display:none">inner</li>'),
+            ("<li>inner</li>", '<li style="visibility: hidden;">inner</li>'),
+            ("<li>inner</li>", '<li style="font-size: 0px">inner</li>'),
+            ("<li>inner</li>", '<li style="opacity:0">inner</li>'),
+            ("<li>inner</li>", '<li style="height: 0; overflow: hidden;">inner</li>'),
+            ("<li>inner</li>", '<li style="position: absolute; left: -9999px;">inner</li>'),
+            ("<li>inner</li>", '<li style="text-indent: -9999px">inner</li>'),
+            ("<li>inner</li>", '<li style="clip: rect(0 0 0 0); position: absolute;">inner</li>'),
+            ("<li>inner</li>", "<li hidden>inner</li>"),
+            ("<li>inner</li>", '<li aria-hidden="true">inner</li>'),
+            ("<li>inner</li>", '<li aria-label="something else">inner</li>'),
+            ("<li>inner</li>", '<li aria-describedby="x">inner</li>'),
+            ("<li>inner</li>", '<li title="more words">inner</li>'),
+        ]
+        for old, new in hide:
+            with self.subTest(new):
+                self.assertTrue(repair.words_same(self.NESTED, self.FLAT.replace(old, new)))   # the hole
+                kept, why = repair.judge(self.NESTED, self.NESTED, self.FLAT.replace(old, new), PALETTE)
+                self.assertFalse(kept, new)
+                self.assertIn("hidden part of the page or changed what a screen reader says", why)
+        # A label that was there may not change or move either.
+        src = self.NESTED.replace("<li>inner", '<li aria-label="Inner">inner')
+        for bad in (self.FLAT.replace("<li>inner", '<li aria-label="Other">inner'),
+                    self.FLAT.replace("<li>outer", '<li aria-label="Inner">outer'),
+                    self.FLAT):
+            self.assertFalse(repair.judge(src, src, bad, PALETTE)[0], bad)
+        kept, _ = repair.judge(src, src, self.FLAT.replace("<li>inner", '<li aria-label="Inner">inner'), PALETTE)
+        self.assertTrue(kept)
+        # ...and through the route, the draft is left byte for byte.
+        self.save(self.NESTED)
+        before = self.raw()
+        with mock.patch.object(llm, "run", return_value=answer(
+                self.FLAT.replace("<li>inner</li>", '<li style="display:none">inner</li>'))):
+            out = self.run_repair()
+        self.assertFalse(out["saved"])
+        self.assertIn("screen reader", out["thrown_away"])
+        self.assertEqual(self.raw(), before)
+
+    def test_the_mechanical_steps_keep_the_hiding_the_same(self):
+        html = page('<p title="t" aria-label="Note">one<br>two <em aria-hidden="true">*</em></p>'
+                    '<ol aria-label="Steps"><li>a</li></ol><h4 title="x">Deep</h4>')
+        out, fixed = repair.mechanical_html(html, BRAND, "Week 3: Loops")
+        self.assertTrue(fixed)
+        self.assertNotIn("<br>", out)
+        self.assertNotIn("<ol", out)
+        self.assertEqual(repair.hiding(out), repair.hiding(html))
+
+    # 2 the repair does not save over changes made while it ran
+    def test_changes_saved_while_fixing_are_not_overwritten(self):
+        self.save(self.NESTED.replace("</ul></div>", "</ul><p>a<br>b</p></div>"))
+
+        def slow_claude(*_a, **_k):
+            rec = self.build.draft("d1")
+            rec["html"] = rec["html"].replace("<p>a<br>b</p>", "<p>my own new words</p>")
+            rec["updated_at"] = "2026-06-01T00:00:00+00:00"
+            self.build.save_draft(rec)
+            return answer(self.FLAT)
+        with mock.patch.object(llm, "run", side_effect=slow_claude):
+            out = self.run_repair()
+        self.assertFalse(out["saved"])
+        self.assertIn("changed while it was being fixed", out["said"])
+        self.assertEqual(out["fixed"], [])
+        rec = self.build.draft("d1")
+        self.assertIn("my own new words", rec["html"])
+        self.assertEqual(rec["updated_at"], "2026-06-01T00:00:00+00:00")
+
+    # 3 the picture save handler writes only when the editor's pictures are the ones listed
+    def test_picture_save_refuses_when_the_body_box_pictures_differ(self):
+        js = (REPO / "courseforge" / "web" / "js" / "content.js").read_text(encoding="utf-8")
+        handler = js[js.index("#bdPicSave').onclick"):]
+        handler = handler[:handler.index("api(buildBase(courseId) + '/drafts'")]
+        self.assertIn("picSrcs(html)", handler)
+        self.assertIn("nowSrcs.length !== pics.length", handler)
+        self.assertIn("Nothing was saved", handler)
+        self.assertLess(handler.index("nowSrcs.length"), handler.index("setAlt(html"))
+        self.save(page('<h2>Two</h2><img src="https://e.edu/a.png">'))
+        pics = repair.pictures_route(req(self.app, {}, id="d1"))["pictures"]
+        self.assertEqual(pics[0]["src"], "https://e.edu/a.png")
+
+    # 4 a list numbered with letters or roman numerals is left alone
+    def test_a_list_not_numbered_1_2_is_left_alone(self):
+        for ol in ('<ol style="list-style-type: lower-alpha">', '<ol type="a">', '<ol type="I">',
+                   '<ol style="list-style: upper-roman inside">', '<ol style="list-style: none">', "<ol reversed>"):
+            with self.subTest(ol):
+                html = page(ol + "<li>first</li><li>second</li></ol>")
+                self.assertEqual(repair.fix_ol(html, {}), (html, []))
+                out, _ = repair.mechanical_html(html, BRAND, "Week 3: Loops")
+                self.assertNotIn("1. first", out)
+                # The proof does not assume it shows 1., 2. either.
+                self.assertFalse(repair.words_same(html, page("<ul><li>1. first</li><li>2. second</li></ul>")))
+        plain = page('<ol style="list-style-type: decimal"><li>first</li></ol>')
+        self.assertIn("<li>1. first</li>", repair.fix_ol(plain, {})[0])
+
+    # 5 the off-palette fix changes colours only where colours are set
+    def test_the_palette_fix_changes_only_colours(self):
+        ctx = repair.context(BRAND)
+        html = page('<p title="Ticket #abcdef" style="color: #abcdef;"><a href="#abcdef" '
+                    'style="text-decoration: underline;">Go</a></p>')
+        out = html
+        for step in repair.palette_steps(html, ctx):
+            out = step(out, ctx)[0]
+        self.assertIn('title="Ticket #abcdef"', out)
+        self.assertIn('href="#abcdef"', out)
+        self.assertNotIn("color: #abcdef", out)
+        only_words = page('<p title="Ticket #abcdef">a</p>')
+        self.assertEqual(repair.palette_steps(only_words, ctx), [])
+        legacy = page('<table bgcolor="#abcdef"><tr><th scope="col">a</th></tr></table>')
+        self.assertEqual(len(repair.palette_steps(legacy, ctx)), 1)
+
+    # 6 a ">" inside a picture's description does not break the count, in Python and JS
+    def test_a_greater_than_sign_in_a_description(self):
+        html = page('<img src="https://e.edu/a.png" alt="cost > price"><img src="https://e.edu/b.png">')
+        pics = repair.pictures(html)
+        self.assertEqual([(p["index"], p["problem"]) for p in pics], [(0, ""), (1, "missing")])
+        self.assertEqual(pics[0]["alt"], "cost > price")
+        self.assertEqual(repair._fixed_parts(html)["img"][0], ("https://e.edu/a.png", "cost > price"))
+        js = (REPO / "courseforge" / "web" / "js" / "content.js").read_text(encoding="utf-8")
+        set_alt = js[js.index("function setAlt("):js.index("async function buildPictures(")]
+        self.assertIn("IMG_TAG", set_alt)
+        self.assertNotIn("/<img\\b([^>]*)>/gi", set_alt)
+        self.assertIn(r'''const IMG_TAG = /<img\b((?:\s+[^\s=\/>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)'''
+                      r'''\s*\/?>|<img\b([^>]*)>/gi;''', js)
+
+
 class PageSource(unittest.TestCase):
     def test_the_scripts_plug_in_and_say_it_plainly(self):
         js = (REPO / "courseforge" / "web" / "js" / "content.js").read_text(encoding="utf-8")
@@ -456,6 +588,19 @@ class PageSource(unittest.TestCase):
         content = (REPO / "courseforge" / "web" / "css" / "content.css").read_text(encoding="utf-8")
         mine = content[content.index("fix what the checks found"):content.index("course plan file and rubrics")]
         self.assertNotRegex(mine, r"#[0-9a-fA-F]{3,6}\b|rgb")
+
+
+
+class TheCheckAndTheBoxAgree(unittest.TestCase):
+    def test_a_described_picture_with_a_greater_than_sign_passes_the_check(self):
+        html = page('<p>Before</p><img src="a.png" alt="x > y on the number line"><p>After</p>')
+        got = check_style.check(html, palette=PALETTE)
+        self.assertFalse([w for w in got["failed"] if "alt" in w.lower()], got["failed"])
+        self.assertEqual([p["problem"] for p in repair.pictures(html)], [""])
+        # And one with no description is still caught by both.
+        bare = page('<img src="a.png" title="x > y">')
+        self.assertTrue([w for w in check_style.check(bare, palette=PALETTE)["failed"] if "alt" in w.lower()])
+        self.assertEqual([p["problem"] for p in repair.pictures(bare)], ["missing"])
 
 
 if __name__ == "__main__":

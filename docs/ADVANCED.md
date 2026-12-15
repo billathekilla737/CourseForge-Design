@@ -128,6 +128,9 @@ and still has grading steps; skip those.
 For the hour an instructor spends with a designer on one course. **Visit** is
 the first tab in every course, and none of it writes to Canvas.
 
+Opening a course lands on its hub, and the **Visit** card leads it: where the
+visit stands and the next step as its button.
+
 **The path.** A visit has an order, and every Visit screen shows it in a bar
 under the tabs: **Get ready, Ask the instructor, Fix it, Sign off, Wrap up**,
 each with where it stands ("2 questions to ask", "7 things found", "6 things
@@ -384,13 +387,16 @@ asks before Claude touches it. Nothing is sent to Canvas.
 the same course and term are listed (paste a link to add one). **Copy this
 build** puts the plan, material and written pieces into each ticked section's
 own build on this computer; each keeps its own section number, instructor,
-syllabus and Start Here page. **Put it in the ticked sections** shows what
+syllabus, Start Here page and syllabus quiz (it asks about that section's own
+syllabus). **Put it in the ticked sections** shows what
 would happen in every section and asks once for all of them. A section whose
 course changed since that question is skipped, not guessed at.
 
 **Taking a build back out.** **Visit > Sign-off and undo** lists each send
 with **Undo this**. It deletes only what that send created that is still
-unpublished, has nothing handed in, and has not been changed in Canvas since;
+unpublished, has nothing handed in, and has not been changed in Canvas since
+(for a quiz or discussion that is read from the assignment behind it, and an
+item Canvas gives no "last changed" time for is kept, not deleted);
 it deletes a module only when nothing else is in it, gives a renamed module
 its old name back, and puts the old syllabus back only when Canvas still holds
 the one it wrote. Everything else is left and named with the reason. The

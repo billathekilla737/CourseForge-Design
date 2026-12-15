@@ -388,9 +388,13 @@
     $('#boEnd').addEventListener('change', () => {
       const f = formats.find(x => x.id === termPick.value);
       if (f && f.end !== $('#boEnd').value) { termPick.value = ''; sayTerm(''); }
+      // A last day typed now is the one meant: a number of weeks would quietly replace it.
+      if ($('#boEnd').value) $('#boWeeks').value = '';
     });
     $('#boWeeks').addEventListener('input', () => {
       if ($('#boWeeks').value && termPick.value) { termPick.value = ''; sayTerm(''); }
+      // The number of weeks sets the last day, so the old last day is cleared, not silently overruled.
+      if ($('#boWeeks').value) $('#boEnd').value = '';
     });
     paintTemplate(cid, st);
     if (plan.weeks) wireSteps(cid, body, st);
@@ -645,6 +649,7 @@
             kept. Tick Syllabus to write a new one from the model instead; nothing replaces theirs until you say so at the last step.</span>` : ''}
         </fieldset>
         ${plan.calendar_note ? `<p class="muted">${esc(plan.calendar_note)}</p>` : ''}
+        ${st.term_note ? `<div class="callout">${esc(st.term_note)}</div>` : ''}
         ${st.needs_outline
           ? `<p class="muted">Each ${esc(w1)}'s pages are written about its topic and what students should be able
                to do. Type them as the instructor talks, or let Claude propose them from the material and
@@ -898,7 +903,9 @@
           saved on this computer as a draft you can open, read and change. Nothing is sent to Canvas here.
           To leave out the syllabus, the Start Here page or the syllabus quiz, or to change what each piece is
           worth, use <b>For the whole course</b> on the Outline step.</p>
-        ${missing.length ? `<div class="callout bad">${missing.length === 1 ? esc(slotWord(st)) + ' ' + esc(missing[0]) + ' has'
+        ${missing.length ? `<div class="callout bad">${st.missing_names
+          ? esc(st.missing_names.charAt(0).toUpperCase() + st.missing_names.slice(1)) + (missing.length === 1 ? ' has' : ' have')
+          : missing.length === 1 ? esc(slotWord(st)) + ' ' + esc(missing[0]) + ' has'
           : esc(slotWord(st)) + 's ' + esc(missing.join(', ')) + ' have'} pieces planned but no topic. Go back to
           <b>Outline</b> and give ${missing.length === 1 ? 'it' : 'them'} a topic, or untick the pieces.</div>` : ''}
         ${noMaterial && anyLesson ? `<div class="callout">No material was added, so the lesson pages are written
@@ -1133,7 +1140,7 @@
       ${result ? `<div class="callout ok"><b>Done.</b> ${esc(done.sentence || '')}
           ${done.review_url ? `<a href="${esc(done.review_url)}" target="_blank" rel="noopener">Open the modules in Canvas</a> (opens in a new tab).` : ''}
           ${(result.mismatches || []).length ? `<br><b>Worth a look:</b> ${esc(result.mismatches.slice(0, 4).join('; '))}` : ''}
-          <br>Next: give the work its due dates under <a href="#/c/${esc(cid)}/tools">Tools</a>, and when the
+          <br>Next: give the work its due dates under <a href="#/c/${esc(cid)}/tools/dates">Tools &gt; Due dates</a>, and when the
           instructor is happy with a module, publish it in Canvas.
           <br>Teaching other sections of this course? Use <b>The instructor's other sections</b> below to copy
           this build to them and put it in.</div>`
@@ -1146,6 +1153,9 @@
         <ul class="applyList">${stale.map(x => `<li class="${x.action === 'remove' ? (result ? 'done' : 'planned') : 'bad'}"><b>${esc(x.name)}</b>
           <span class="muted"> ${x.action === 'remove' ? (result ? 'removed: it was empty' : 'empty, so it will be removed')
             : 'has ' + esc(n1(x.items, 'item')) + ' in it, so it is left. Move or delete it in Canvas if it is not wanted.'}</span></li>`).join('')}</ul>` : ''}
+      ${(p.left_theirs || []).length ? `<h3 class="gwH">The instructor's modules no longer used (${p.left_theirs.length})</h3>
+        <ul class="applyList">${p.left_theirs.map(x => `<li class="planned"><b>${esc(x.name)}</b>
+          <span class="muted"> no longer used for “${esc(x.for || '')}”; left exactly as it is: not renamed, nothing added or taken out.</span></li>`).join('')}</ul>` : ''}
       <h3 class="gwH">Pieces (${rows.length})</h3>
       <div class="gwTableWrap"><table class="gwTable">
         <caption class="srOnly">Every piece of the plan and what would happen to it</caption>

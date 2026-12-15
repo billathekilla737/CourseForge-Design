@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -58,10 +59,17 @@ RECORD = {"at": "2026-12-01T10:00:00+00:00",
 
 class BuildoutSyncTests(unittest.TestCase):
     def setUp(self):
-        self._saved = (build_sync.BACKGROUND, build_sync.TEXT_BUDGET, paths.on_change)
+        self._saved = (build_sync.BACKGROUND, build_sync.TEXT_BUDGET, paths.on_change,
+                       build_sync.DRAFT_BUDGET, build_sync.HYDRATE_RETRY_S,
+                       build_sync.HYDRATE_REPEAT_S)
         build_sync.BACKGROUND = False
+        # Two fake PCs open Build back to back: the page-open throttle is off
+        # here and tested on its own.
+        build_sync.HYDRATE_RETRY_S = 0
+        build_sync.HYDRATE_REPEAT_S = 0
         build_sync._PENDING.clear()
         build_sync._WATCHED.clear()
+        build_sync._RECENT.clear()
         tmp = Path(tempfile.mkdtemp())
         self.client = CountingClient()
         self.a = _pc(tmp / "a", self.client, "aa")
@@ -70,9 +78,11 @@ class BuildoutSyncTests(unittest.TestCase):
         self.bb = BuildDir(self.b.course_dir(CID), CID)
 
     def tearDown(self):
-        build_sync.BACKGROUND, build_sync.TEXT_BUDGET, paths.on_change = self._saved
+        (build_sync.BACKGROUND, build_sync.TEXT_BUDGET, paths.on_change, build_sync.DRAFT_BUDGET,
+         build_sync.HYDRATE_RETRY_S, build_sync.HYDRATE_REPEAT_S) = self._saved
         build_sync._PENDING.clear()
         build_sync._WATCHED.clear()
+        build_sync._RECENT.clear()
 
     # ------------------------------------------------------------ helpers
     def _course_on_a(self):
@@ -323,6 +333,186 @@ class BuildoutSyncTests(unittest.TestCase):
         build_sync.hydrate(self.b, CID)
         self.assertFalse(self.bb.backups_dir.exists() and any(self.bb.backups_dir.iterdir()))
         self.assertIsNone(self.bb.last_push())
+
+    # ------------------------------------------------- reviewed bug fixes
+    @staticmethod
+    def _draft(i: int, size: int, stamp: str) -> dict:
+        return {"id": f"big{i}", "kind": "page", "title": f"Big {i}",
+                "html": "<p>" + str(i) * size + "</p>", "updated_at": stamp}
+
+    def test_drafts_too_large_for_the_copy_are_named_and_never_deleted(self):
+        build_sync.DRAFT_BUDGET = 1500
+        for i in range(1, 5):                    # four small drafts: all fit
+            self.ba.save_draft(self._draft(i, 100, f"2026-12-01T0{i}"))
+        build_sync.hydrate(self.a, CID)
+        self.assertEqual(build_sync.hydrate(self.b, CID)["did"], "picked_up")
+        self.assertEqual(len(self.bb.drafts()), 4)
+
+        for i in range(1, 5):                    # they grow: only two fit now
+            self.ba.save_draft(self._draft(i, 600, f"2026-12-02T0{i}"))
+        sent = build_sync.hydrate(self.a, CID)
+        self.assertEqual(sent["did"], "sent")
+        files = self._remote()["files"]
+        self.assertEqual(sorted(files["drafts"]), ["big3", "big4"])
+        self.assertEqual([r["id"] for r in files["drafts_left_out"]], ["big1", "big2"])
+        self.assertEqual(sent["buildout_left_out"]["drafts"], ["Big 1", "Big 2"])
+        self.assertIn("only on this computer", sent["buildout_left_out"]["sentence"])
+
+        # B had all four: the two the replica could not carry are not deleted.
+        self.assertEqual(build_sync.hydrate(self.b, CID)["did"], "picked_up")
+        self.assertEqual(sorted(d["id"] for d in self.bb.drafts()), ["big1", "big2", "big3", "big4"])
+
+        # A third PC that never had them is told where they are.
+        c = _pc(Path(tempfile.mkdtemp()) / "c", self.client, "cc")
+        got = build_sync.hydrate(c, CID)
+        self.assertEqual(got["did"], "picked_up")
+        self.assertEqual(got["buildout_left_out"]["drafts_elsewhere"], ["Big 1", "Big 2"])
+        self.assertIn("too large to carry over", got["buildout_left_out"]["sentence"])
+
+        # B drops its old copies and sends; the replica no longer names them.
+        # A, which trimmed them, must not lose its newer copies when it pulls.
+        self.bb.delete_draft("big1")
+        self.bb.delete_draft("big2")
+        d = self.bb.draft("big4")
+        d["title"] = "Big 4 edited on B"
+        self.bb.save_draft(d)
+        self.assertEqual(build_sync.hydrate(self.b, CID)["did"], "sent")
+        self.assertNotIn("drafts_left_out", self._remote()["files"])
+        self.assertEqual(build_sync.hydrate(self.a, CID)["did"], "picked_up")
+        self.assertEqual(self.ba.draft("big4")["title"], "Big 4 edited on B")
+        self.assertIn("1" * 600, self.ba.draft("big1")["html"], "A's own large draft was deleted")
+        self.assertIn("2" * 600, self.ba.draft("big2")["html"])
+
+    def test_an_older_replica_without_drafts_left_out_still_applies(self):
+        self.bb.save_draft({"id": "gone", "kind": "page", "title": "Sent once"})
+        self.bb.save_draft({"id": "mine", "kind": "page", "title": "Never sent"})
+        build_sync.apply(self.bb, {"format": 2, "files": {
+            "drafts": {"new": {"id": "new", "kind": "page", "title": "From A"}}}},
+            known={"gone"})
+        self.assertIsNotNone(self.bb.draft("new"))
+        self.assertIsNone(self.bb.draft("gone"), "a draft both sides had and A removed goes")
+        self.assertIsNotNone(self.bb.draft("mine"), "work no replica has seen stays")
+
+    def test_an_apply_on_one_thread_holds_pushes_on_every_thread(self):
+        self._course_on_a()
+        build_sync.hydrate(self.a, CID)
+        build_sync.request(self.a, CID)
+        before = self.client.uploads
+        seen = {}
+        orig = build_sync._apply_buildout
+
+        def midway(build, section):              # half applied: drafts in, plan not yet
+            def other():
+                seen["push"] = build_sync.push_now(self.a, CID, force=True)
+                seen["check"] = build_sync.check(self.a, CID)
+                build_sync._fire(CID)
+            t = threading.Thread(target=other)
+            t.start()
+            t.join(10)
+            orig(build, section)
+
+        payload = build_sync.pack(self.ba)
+        payload["files"]["buildout"]["plan.json"]["weeks"][0]["topic"] = "Applied"
+        build_sync._apply_buildout = midway
+        try:
+            build_sync.apply(self.ba, payload)
+        finally:
+            build_sync._apply_buildout = orig
+        self.assertEqual(seen["push"]["did"], "skipped")
+        self.assertFalse(seen["check"])
+        self.assertTrue(build_sync.pending(CID), "the waiting push is kept for after the apply")
+        self.assertEqual(self.client.uploads, before)
+        self.assertFalse(build_sync._applying(self.a, CID))
+
+    def test_a_save_while_canvas_is_read_is_not_overwritten(self):
+        self._course_on_a()
+        build_sync.hydrate(self.a, CID)
+        build_sync.hydrate(self.b, CID)
+        d = self.ba.draft("d1")
+        d["html"] = "<p>from A</p>"
+        self.ba.save_draft(d)
+        self.assertEqual(build_sync.push_now(self.a, CID)["did"], "sent")
+
+        orig = self.b.state_sync.hydrate
+
+        def racing(*args, **kwargs):             # another tab saves after the pack
+            self.b.state_sync.hydrate = orig
+            mine = self.bb.draft("d1")
+            mine["html"] = "<p>saved on B meanwhile</p>"
+            self.bb.save_draft(mine)
+            return orig(*args, **kwargs)
+
+        self.b.state_sync.hydrate = racing
+        out = build_sync.hydrate(self.b, CID)
+        self.assertEqual(self.bb.draft("d1")["html"], "<p>saved on B meanwhile</p>")
+        self.assertEqual(out["did"], "diverged")
+
+    def test_start_over_that_cannot_be_sent_is_not_undone(self):
+        buildout.save(self.ba, _plan())
+        self.ba.save_draft({"id": "d1", "kind": "page", "title": "W1", "html": "<p>x</p>",
+                            "buildout": {"key": "w01-lesson"}})
+        build_sync.hydrate(self.a, CID)
+        build_sync.hydrate(self.b, CID)
+        buildout.discard(self.ba, drafts_too=True)
+        self.assertEqual(self.ba.drafts(), [])
+        self.a.cfg.allow_canvas_writes = False   # or the network is down
+        for _ in range(2):                        # and again, after the failed send
+            out = build_sync.hydrate(self.a, CID)
+            self.assertEqual(out["did"], "error")
+            self.assertIsNone(buildout.load(self.ba), "Start over came back")
+            self.assertEqual(self.ba.drafts(), [])
+        self.a.cfg.allow_canvas_writes = True
+        build_sync.hydrate(self.a, CID)
+        self.assertIsNone(buildout.load(self.ba))
+        self.assertEqual(build_sync.hydrate(self.b, CID)["did"], "picked_up")
+        self.assertIsNone(buildout.load(self.bb))
+
+    def test_a_malformed_replica_is_applied_whole_or_not_at_all(self):
+        self.bb.save_draft({"id": "keep", "kind": "page", "title": "Keep"})
+        build_sync.apply(self.bb, {"files": {"state.json": {"course_id": CID}}})
+        self.assertIsNotNone(self.bb.draft("keep"), "no drafts key means no opinion")
+        build_sync.apply(self.bb, {"files": {
+            "drafts": {"...": {"id": "..."}, "x": "junk", "ok": {"id": "ok", "title": "OK"}},
+            "buildout": {"plan.json": _plan()}}})
+        self.assertIsNotNone(self.bb.draft("ok"))
+        self.assertIsNotNone(buildout.load(self.bb), "the rest of the replica was written")
+
+    def test_page_opens_do_not_wait_on_an_unreachable_canvas(self):
+        build_sync.HYDRATE_RETRY_S = 60
+        build_sync.HYDRATE_REPEAT_S = 30
+        reads = {"n": 0, "down": False}
+        real = self.client.read_user_named
+
+        def counting(*args, **kwargs):
+            reads["n"] += 1
+            if reads["down"]:
+                raise OSError("network unreachable")
+            return real(*args, **kwargs)
+
+        self.client.read_user_named = counting
+        self._course_on_a()
+        first = build_sync.hydrate(self.a, CID)
+        self.assertEqual(first["did"], "seeded")
+        n = reads["n"]
+        self.assertEqual(build_sync.hydrate(self.a, CID), first)       # a quick reopen
+        self.assertEqual(reads["n"], n)
+        self.ba.save_draft({"id": "new", "kind": "page", "title": "New"})
+        self.assertEqual(build_sync.hydrate(self.a, CID)["did"], "sent")  # local change: read
+        self.assertGreater(reads["n"], n)
+
+        reads["down"] = True
+        self.assertEqual(build_sync.hydrate(self.b, CID)["did"], "error")
+        n = reads["n"]
+        self.assertEqual(build_sync.hydrate(self.b, CID)["did"], "error")
+        self.assertEqual(reads["n"], n, "a failed Canvas is not tried again on every open")
+        build_sync.hydrate(self.b, CID, force=True)
+        self.assertGreater(reads["n"], n, "a forced call goes to Canvas")
+
+        reads["down"] = False
+        self.assertEqual(build_sync.resolve(self.b, CID, "remote")["did"], "picked_up")
+        n = reads["n"]
+        self.assertEqual(build_sync.hydrate(self.b, CID)["did"], "in_sync")
+        self.assertGreater(reads["n"], n, "after resolve the next open reads Canvas")
 
 
 if __name__ == "__main__":

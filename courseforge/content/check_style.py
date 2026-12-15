@@ -270,7 +270,11 @@ def check(html: str, palette: set[str] | None = None, max_alt_len: int = 110,
         ok("no tables")
 
     # --- images -----------------------------------------------------------
-    imgs = re.findall(r"<img\b([^>]*)>", h, re.I)
+    # Quote-aware, so a ">" inside a description ("a > b") does not cut the tag
+    # short and make a described picture look undescribed. The fix box counts
+    # pictures the same way (repair._IMG).
+    imgs = [x or y for x, y in re.findall(
+        r"""<img\b((?:[^>"']|"[^"]*"|'[^']*')*)>|<img\b([^>]*)>""", h, re.I | re.S)]
     alt_bad = 0
     if not imgs:
         ok("no images")

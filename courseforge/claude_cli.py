@@ -142,9 +142,14 @@ class UsageLimit(ClaudeError):
 
 # What the Claude CLI and the API say when the allowance has run out. Matched on
 # the error text only, never on a reply's own words.
+# Narrow on purpose: a stack trace with ":429:" in it, or "output token limit
+# reached", is not the allowance running out, and calling it that would hide a
+# real crash or sign-in problem behind "wait for the reset".
 _LIMIT = re.compile(
-    r"usage limit|hit your (?:\w+[- ]?){0,3}limit|limit reached|rate[ _-]?limit|"
-    r"out of (?:extra )?usage|\b429\b|quota (?:exceeded|reached)", re.I)
+    r"usage limit|hit your (?:\w+[- ]?){0,3}limit|rate[ _-]?limit|"
+    r"(?:session|hourly|daily|weekly|monthly|\d+[- ]?hour) limit (?:has been )?reached|"
+    r"out of (?:extra )?usage|quota (?:exceeded|reached)", re.I)
+_CLOCK = re.compile(r"^\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b", re.I)
 _RESETS = re.compile(r"resets?\s+(?:at\s+)?([^.|\n(]{3,40})", re.I)
 _EPOCH = re.compile(r"\|\s*(\d{10})\b")
 
@@ -159,7 +164,9 @@ def limit_resets(text: str) -> str:
     text = str(text or "")
     hit = _RESETS.search(text)
     if hit:
-        return "at " + hit.group(1).strip(" ·-").rstrip(")")
+        said = hit.group(1).strip(" ·-").rstrip(")").strip()
+        # "resets 8:20pm" reads "at 8:20pm"; "resets in 2h" and "resets Monday at 9am" already read right.
+        return ("at " + said) if _CLOCK.match(said) else said
     stamp = _EPOCH.search(text)
     if stamp:
         try:
@@ -223,6 +230,11 @@ def doctor() -> dict:
         result = run("Reply with exactly: OK", model="sonnet", timeout_s=120, expect_json=False)
         info["logged_in"] = "OK" in result.text.upper()
         info["detail"] = result.text.strip()[:200] or "no output"
+        if not info["logged_in"] and is_usage_limit(result.text):
+            # The limit came back as the reply itself, not as an error. This
+            # check asks for the single word OK, so limit wording here is Claude
+            # saying it is out of allowance, not an answer that mentions one.
+            info.update(logged_in=True, limited=True, resets=limit_resets(result.text))
     except NotLoggedIn as exc:
         info["detail"] = str(exc)
     except UsageLimit as exc:

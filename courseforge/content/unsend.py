@@ -163,16 +163,25 @@ def _assignment_behind(kind: str, obj: dict, by_id: dict, by_quiz: dict, by_topi
     return None
 
 
+NO_TIME = "Canvas did not say when it was last changed, so it cannot be shown that nobody has worked on it"
+NOT_SAID = "Canvas did not say whether it is published"
+NOT_SHOWN = "Canvas did not show the assignment behind it, so whether work was handed in could not be checked"
+# Reasons that may be different on another try (Canvas left something out of
+# its answer). A send with rows left for one of these stays open, so it can be
+# taken back again later; every other reason is settled and closes it.
+RETRY = (NOT_SAID, NOT_SHOWN)
+
+
 def _why_kept(kind: str, obj: dict, assignment, sent_at: datetime | None) -> str:
     """Why a created item must stay, or "" when it is safe to delete."""
     if "published" not in obj:
-        return "Canvas did not say whether it is published"
+        return NOT_SAID
     if obj.get("published"):
         return "it is published, so people in the course may have seen it"
     if kind == "page" and obj.get("front_page"):
         return "it is the course's home page"
     if assignment is _UNKNOWN:
-        return "Canvas did not show the assignment behind it, so whether work was handed in could not be checked"
+        return NOT_SHOWN
     if isinstance(assignment, dict):
         if assignment.get("has_submitted_submissions"):
             return "work has been handed in to it"
@@ -182,8 +191,16 @@ def _why_kept(kind: str, obj: dict, assignment, sent_at: datetime | None) -> str
         return "Canvas says work has been handed in to it"
     if kind == "discussion" and int(obj.get("discussion_subentry_count") or 0) > 0:
         return "people have already replied to it"
-    changed = _parse(obj.get("updated_at"))
-    if sent_at is not None and changed is not None and changed > sent_at + EDIT_SLACK:
+    # When it was last changed. Canvas's lists of quizzes and discussions carry
+    # no such time of their own, so the assignment behind a marked one answers
+    # for it; the later of the two counts. With no time at all there is no way
+    # to show the instructor has not worked on it, and then it stays.
+    times = [t for t in (_parse(obj.get("updated_at")),
+                         _parse(assignment.get("updated_at")) if isinstance(assignment, dict) else None)
+             if t is not None]
+    if not times:
+        return NO_TIME
+    if sent_at is not None and max(times) > sent_at + EDIT_SLACK:
         return "it was changed in Canvas after it went in, so someone may be working on it"
     return ""
 
@@ -343,19 +360,35 @@ def unsend_plan(app, cid, send_id=None, client=None) -> dict:
         did = ((plan.get("items") or {}).get("syllabus") or {}).get("draft_id")
         draft = build.draft(did) if did else None
         mark = (plan.get("sent") or {}).get("syllabus") or {}
-        if not draft or not mark.get("hash"):
-            syl["reason"] = "CourseForge cannot tell which syllabus it put there, so it was left"
+        # A later send that also wrote the syllabus, since taken back, put this
+        # send's syllabus back in Canvas from the copy it saved first. That copy
+        # is then the proof of what this send wrote: the draft has moved on.
+        later = [r for r in sends(build)[idx + 1:] if r.get("undone_at")
+                 and any(it.get("section") == "syllabus" for it in r.get("items") or [])]
+        put_back = _backup_body(build, later[0])[0] if later else None
+        if put_back is not None and put_back.strip():
+            ours = same_text(current, put_back)
+            why_not = "the syllabus was changed in Canvas after it went in"
+        elif not draft or not mark.get("hash"):
+            ours, why_not = False, "CourseForge cannot tell which syllabus it put there, so it was left"
         elif mark["hash"] != buildout.content_hash(draft):
-            syl["reason"] = ("the syllabus on this computer was edited after it went in, so CourseForge "
-                             "cannot check that the course still has the one it put there")
-        elif not same_text(current, draft.get("html") or ""):
-            syl["reason"] = "the syllabus was changed in Canvas after it went in"
+            ours, why_not = False, ("the syllabus on this computer was edited after it went in, so CourseForge "
+                                    "cannot check that the course still has the one it put there")
+        else:
+            ours = same_text(current, draft.get("html") or "")
+            why_not = "the syllabus was changed in Canvas after it went in"
+        if not ours:
+            syl["reason"] = why_not
         else:
             body, why = _backup_body(build, entry)
             replaced = bool((entry.get("syllabus") or {}).get("replaced"))
             if body is not None and (replaced or body.strip()):
                 syl["action"], syl["body"] = "restore", body
             elif replaced:
+                syl["reason"] = why
+            elif body is None and (entry.get("syllabus") or {}).get("backup"):
+                # A copy was saved first, so there was something there, and it
+                # cannot be read now. Emptying would lose it; leave it.
                 syl["reason"] = why
             else:                                      # it wrote the syllabus into an empty course
                 syl["action"], syl["body"] = "clear", ""
@@ -450,8 +483,9 @@ def unsend(app, cid, send_id, gate, log=None, client=None) -> dict:
         left = [{"kind": r["kind"], "title": r["title"], "reason": r["reason"]}
                 for r in rows if r["action"] == "leave"]
         # Nothing in Canvas to change: what is gone is forgotten, what stays is
-        # named, and the send is closed so the one before it can be taken back.
-        undone = True
+        # named, and the send is closed so the one before it can be taken back
+        # (unless something was left only because Canvas did not answer fully).
+        undone = not any(r["action"] == "leave" and r["reason"] in RETRY for r in rows)
         if p["syllabus"] and p["syllabus"]["action"] == "leave":
             left.append({"kind": "syllabus", "title": "Syllabus", "reason": p["syllabus"]["reason"]})
         left += [{"kind": "module", "title": m["name"], "reason": m["reason"]}
@@ -567,7 +601,7 @@ def unsend(app, cid, send_id, gate, log=None, client=None) -> dict:
             left.append({"kind": "syllabus", "title": "Syllabus", "reason": syl["reason"]})
 
         # 4) This computer agrees with Canvas.
-        undone = not failures
+        undone = not failures and not any(r["action"] == "leave" and r["reason"] in RETRY for r in rows)
         _settle(build, p, removed=deleted_rows + gone_rows, removed_mods=deleted_mods + gone_mods,
                 syllabus_done=syllabus_done, mark=undone,
                 summary={"removed": changes, "left": len(left), "failures": len(failures)})

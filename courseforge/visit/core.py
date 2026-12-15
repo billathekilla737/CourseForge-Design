@@ -337,7 +337,7 @@ def card(app, cid) -> dict:
             if f["severity"] >= 3:
                 first.append({"text": f"{sec['label']}: {f['text']}", "href": sec["href"]})
     if pol and pol.get("empty"):
-        first.append({"text": "There is no syllabus in this course", "href": f"#/c/{cid}/build"})
+        first.append({"text": "There is no syllabus in this course", "href": f"#/c/{cid}/build/new/syllabus"})
     elif pol and pol.get("missing"):
         first.append({"text": "The syllabus does not mention: " + ", ".join(pol["missing"]),
                       "href": f"#/c/{cid}/build"})
@@ -571,6 +571,26 @@ def polish(app, said: str, context: str = "", what: str = "image", model: str = 
 # Visit screen shows that order and the one thing to do next, so no screen is
 # a dead end. `guide_from` is pure: the report card and the sign-off state go
 # in, the path comes out.
+def _int(value) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _not_before(a, b) -> bool:
+    """a >= b as moments, not as text: "05:30-05:00" is after "10:00+00:00"."""
+    try:
+        x, y = datetime.fromisoformat(str(a)), datetime.fromisoformat(str(b))
+        if x.tzinfo is None:
+            x = x.replace(tzinfo=timezone.utc)
+        if y.tzinfo is None:
+            y = y.replace(tzinfo=timezone.utc)
+        return x >= y
+    except ValueError:
+        return str(a) >= str(b)
+
+
 PATH = (("ready", "Get ready"), ("ask", "Ask the instructor"), ("fix", "Fix it"),
         ("signoff", "Sign off"), ("wrap", "Wrap up"))
 
@@ -583,17 +603,17 @@ def guide_from(c: dict, signoff: dict | None = None) -> dict:
     live = started and not ended
     needs = bool(c.get("needs_prep"))
     q = c.get("questions") or {}
-    open_q, total_q = int(q.get("open") or 0), int(q.get("total") or 0)
+    open_q, total_q = _int(q.get("open")), _int(q.get("total"))
     found = sum(len(sec.get("findings") or []) for sec in c.get("sections") or [])
     pol = c.get("policies") or {}
     if pol.get("empty") or pol.get("missing"):
         found += 1
-    so = signoff or {}
-    waiting = int(so.get("waiting_total") or 0)
-    unsigned = sum(int(w.get("count") or 0) for w in so.get("not_covered") or []) \
+    so = signoff if isinstance(signoff, dict) else {}
+    waiting = _int(so.get("waiting_total"))
+    unsigned = sum(_int(w.get("count")) for w in so.get("not_covered") or [] if isinstance(w, dict)) \
         if "not_covered" in so else (0 if so.get("covered") else waiting)
-    latest = so.get("latest") or {}
-    signed_now = bool(latest.get("at")) and (not started or str(latest["at"]) >= str(sess["started_at"]))
+    latest = so.get("latest") if isinstance(so.get("latest"), dict) else {}
+    signed_now = bool(latest.get("at")) and (not started or _not_before(latest["at"], sess["started_at"]))
 
     def step(sid, state, note):
         href = {"ready": here + "/card", "ask": here + "/ask", "fix": here + "/card/fix",

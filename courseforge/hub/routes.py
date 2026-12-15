@@ -353,6 +353,13 @@ def build_hub(app, cid) -> dict:
     except Exception as exc:  # noqa: BLE001
         areas["record"] = _not_installed(f"{type(exc).__name__}: {exc}")
 
+    # The visit leads the hub: where it stands and the one thing to do next.
+    try:
+        from ..visit.routes import hub_status as visit_status
+        areas["visit"] = _normalise(visit_status(app, cid))
+    except Exception as exc:  # noqa: BLE001
+        areas["visit"] = _not_installed(f"{type(exc).__name__}: {exc}")
+
     rows = ledger.read(cdir, limit=8)
     needs = sorted({n for a in areas.values() for n in (a.get("needs") or []) if n})
     state = local_state(app, cid)

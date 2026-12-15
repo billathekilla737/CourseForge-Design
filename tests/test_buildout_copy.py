@@ -137,6 +137,29 @@ class FindingTheSections(Sections):
         self.assertEqual(rows["102"]["href"], "#/c/102/build/course")
         self.assertEqual(self.router.all_writes(), [])
 
+    def test_a_term_is_compared_like_for_like(self):
+        """Found in review: the saved list says "202630" and Canvas says "Fall 2026",
+        so every pasted section was refused as "not the same term"."""
+        mine = bc._term_names({"term_code": "202630", "term_label": "Fall 2026"})
+        self.assertTrue(bc.same_term(mine, bc._term_names({"term": "Fall 2026"})))
+        self.assertFalse(bc.same_term(mine, bc._term_names({"term": "Spring 2027"})))
+        self.assertFalse(bc.same_term(mine, bc._term_names({"term_code": "202710"})))
+        # A code on one side and only a name on the other cannot be compared: not refused on a guess.
+        self.assertTrue(bc.same_term(bc._term_names({"term_code": "202630"}), bc._term_names({"term": "Fall 2026"})))
+        self.assertTrue(bc.same_term(bc._term_names({}), bc._term_names({"term": "Fall 2026"})))
+
+    def test_a_unit_course_leaves_its_ties_to_this_sections_modules_behind(self):
+        src = {"by": "units", "weeks": [{"n": 1, "existing": {"id": 9}}],
+               "units": [{"n": 2, "existing": {"id": 9, "has": ["quiz"]}, "topic": "Genes"}],
+               "info": {}, "items": {"x": {}}, "sent": {"x": {}}, "module_map": {"u2": "9"}}
+        fresh = bc._fresh_plan(src, 102, {})
+        self.assertNotIn("existing", fresh["units"][0])
+        self.assertNotIn("existing", fresh["weeks"][0])
+        self.assertEqual(fresh["module_map"], {})
+        self.assertEqual(fresh["units"][0]["topic"], "Genes")
+        # And the fingerprint that says "this copy is up to date" ignores the tie as well.
+        self.assertEqual(bc.plan_fp(src), bc.plan_fp({**src, "units": [{"n": 2, "topic": "Genes"}]}))
+
     def test_a_section_not_in_the_list_is_added_by_its_link(self):
         row = bc.add_section(self.app, 101, "https://canvas.example.edu/courses/105/modules")
         self.assertEqual((row["id"], row["section"], row["teachers"]), ("105", "05", ["Jo Diaz"]))
@@ -171,7 +194,11 @@ class Copying(Sections):
         self.assertEqual(plan["info"]["title"], "Intro to Programming")
         self.assertEqual([w.get("topic") for w in buildout.teaching_weeks(plan)][:2], ["Topic 1", "Topic 2"])
         mine = self.sbuild(102).drafts()
-        self.assertEqual(len(mine), len(src_ids) - 2)                 # less the syllabus and Start Here
+        # Less the pieces that name the section's own instructor: the syllabus,
+        # Start Here, and the syllabus quiz (it asks about that syllabus).
+        own = [d for d in self.build.drafts() if (d.get("buildout") or {}).get("role") in bc.OWN_ROLES]
+        self.assertIn("syllabus-quiz", {d["buildout"]["role"] for d in own})
+        self.assertEqual(len(mine), len(src_ids) - len(own))
         for d in mine:
             self.assertNotIn(d["id"], src_ids)
             self.assertIsNone(d["placed"])
@@ -186,8 +213,8 @@ class Copying(Sections):
         self.assertEqual(by_key["start-here"]["state"], "planned")
         self.assertEqual(by_key["w01-overview"]["state"], "written")
         self.assertEqual(st["counts"]["in_canvas"], 0)
-        self.assertEqual(st["to_write"], 2)
-        self.assertEqual(row["left"], ["Syllabus", "Start Here"])
+        self.assertEqual(st["to_write"], len(own))
+        self.assertEqual(row["left"], ["Syllabus", "Start Here", "Syllabus Quiz"])
         self.assertIn("left to write for this section (section 02, Avery Chen)", row["sentence"])
         srow = {r["course_id"]: r for r in bc.state(self.app, 101)["sections"]}["102"]
         self.assertEqual(srow["state"], "copy")

@@ -195,6 +195,13 @@ def _error_payload(exc: Exception) -> dict:
             return {"error": str(exc), "needs_login": True, "_status": 401}
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from .claude_cli import UsageLimit
+        if isinstance(exc, UsageLimit):
+            # Not a crash and not a sign-in problem: say so, and let the page's banner know.
+            return {"error": str(exc), "usage_limit": True, "resets": exc.resets, "_status": 429}
+    except Exception:  # noqa: BLE001
+        pass
     if isinstance(exc, (ValueError, KeyError, FileNotFoundError)):
         return {"error": f"{name}: {exc}", "_status": 400}
     traceback.print_exception(exc)

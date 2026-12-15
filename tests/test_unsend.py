@@ -26,11 +26,37 @@ DELETES = ("delete_module", "delete_item", "delete_page", "delete_assignment",
 class DeletingCanvas(Canvas):
     """The fake Canvas, with the deletes, and pages that say whether they are published."""
 
+    # Real Canvas always says when a page or an assignment was last changed.
+    # This fake says "long ago" unless a test sets a time, or sets NO_TIME to
+    # play a Canvas that left it out.
+    LONG_AGO = "2020-01-01T00:00:00Z"
+    NO_TIME = object()
+
+    def _when(self, row):
+        t = row.get("updated_at", self.LONG_AGO)
+        return {} if t is self.NO_TIME else {"updated_at": t or self.LONG_AGO}
+
     def pages(self, cid):
         return [{"url": u, "title": p.get("title"), "page_id": p.get("page_id"),
                  "published": bool(p.get("published")), "front_page": bool(p.get("front_page")),
-                 **({"updated_at": p["updated_at"]} if p.get("updated_at") else {})}
+                 **self._when(p)}
                 for u, p in self._pages.items()]
+
+    def assignments_content(self, cid):
+        """With the assignment Canvas keeps behind every marked quiz, and a time on each."""
+        rows = [dict(a) for a in super().assignments_content(cid)]
+        have = {a.get("quiz_id") for a in rows}
+        for q in self._quizzes:
+            if q["id"] not in have:
+                rows.append({"id": 900000 + int(q["id"]), "name": q.get("title"), "quiz_id": q["id"],
+                             "published": bool(q.get("published")),
+                             **({"updated_at": q["assignment_updated_at"]} if q.get("assignment_updated_at") else {})})
+        out = []
+        for a in rows:
+            t = self._when(a)
+            a.pop("updated_at", None)
+            out.append({**a, **t})
+        return out
 
     def create_discussion(self, cid, title, message, published=False, assignment=None, **extra):
         d = super().create_discussion(cid, title, message, published, assignment, **extra)
@@ -287,6 +313,48 @@ class TakingItBack(UnsendBase):
         back = self.take_back(out["send_id"])
         self.assertEqual(self.canvas.syllabus, "<p>The instructor rewrote it in Canvas.</p>")
         self.assertIn("changed in Canvas", next(x["reason"] for x in back["left"] if x["kind"] == "syllabus"))
+
+
+class WorkedOnSince(UnsendBase):
+    """Found in review: Canvas's quiz and discussion lists carry no "last
+    changed" time, so an instructor's edits to one were invisible and it was
+    deleted. The assignment behind it answers now, and no time at all means it
+    stays."""
+
+    def test_a_quiz_the_instructor_worked_on_after_it_went_in_is_kept(self):
+        out = self.skeleton()
+        self.canvas._quizzes[0]["assignment_updated_at"] = "2999-01-01T00:00:00Z"   # questions added later
+        p = unsend.unsend_plan(self.app, 101, out["send_id"], self.canvas)
+        row = next(r for r in p["rows"] if r["kind"] == "quiz")
+        self.assertEqual(row["action"], "leave")
+        self.assertIn("changed in Canvas after it went in", row["reason"])
+        self.assertIn(row["title"], p["sentence"])                    # and the confirmation names it
+        self.take_back(out["send_id"])
+        self.assertEqual(len(self.canvas._quizzes), 1)
+        self.assertNotIn("delete_quiz", [w[0] for w in self.canvas.writes])
+
+    def test_an_item_canvas_gives_no_time_for_is_kept(self):
+        out = self.skeleton()
+        for page in self.canvas._pages.values():
+            page["updated_at"] = DeletingCanvas.NO_TIME
+        p = unsend.unsend_plan(self.app, 101, out["send_id"], self.canvas)
+        pages = [r for r in p["rows"] if r["kind"] == "page"]
+        self.assertTrue(pages)
+        self.assertTrue(all(r["action"] == "leave" and r["reason"] == unsend.NO_TIME for r in pages), pages)
+
+    def test_a_send_stays_open_when_canvas_did_not_answer_fully(self):
+        """Left for a reason that may pass must not close the send for good."""
+        out = self.skeleton()
+        full = self.canvas.pages
+        self.canvas.pages = lambda cid: [{k: v for k, v in pg.items() if k != "published"} for pg in full(cid)]
+        back = self.take_back(out["send_id"])
+        self.assertFalse(back["undone"])
+        self.assertFalse(self.entries()[-1].get("undone_at"))
+        self.assertTrue(any(x["reason"] == unsend.NOT_SAID for x in back["left"]))
+        self.canvas.pages = full                                      # Canvas answers properly the next time
+        again = self.take_back(out["send_id"])
+        self.assertTrue(again["undone"])
+        self.assertTrue(self.entries()[-1].get("undone_at"))
 
 
 class TheGuards(UnsendBase):

@@ -864,17 +864,43 @@
     }
     return out;
   }
+  /* One <img> tag, read with its quotes so a ">" inside a description does not
+     end it; a tag too malformed for that is still taken the plain way. The same
+     pattern as repair.py's _IMG, so both number the pictures the same way. */
+  const IMG_TAG = /<img\b((?:\s+[^\s=\/>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*\/?>|<img\b([^>]*)>/gi;
+  const IMG_ATTR = /(\s+)([^\s=\/>"']+)(\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+  function imgAttrs(tag, a1, a2) { return a1 !== undefined ? a1 : (a2 || ''); }
+  /* The address of every picture in the text, in order (null when it has none). */
+  function picSrcs(html) {
+    const out = [];
+    String(html).replace(IMG_TAG, (tag, a1, a2) => {
+      let src = null;
+      imgAttrs(tag, a1, a2).replace(IMG_ATTR, (m, sp, name, eq, dq, sq, bare) => {
+        if (src === null && name.toLowerCase() === 'src' && eq) src = dq !== undefined ? dq : (sq !== undefined ? sq : bare);
+        return m;
+      });
+      out.push(src);
+      return tag;
+    });
+    return out;
+  }
   /* Set the description of the picture at `index`, counted the way the
      checks count pictures (every <img> in order). */
   function setAlt(html, index, text) {
     let i = -1;
-    return String(html).replace(/<img\b([^>]*)>/gi, (tag, attrs) => {
+    return String(html).replace(IMG_TAG, (tag, a1, a2) => {
       i += 1;
       if (i !== index) return tag;
-      const val = altEscape(text);
-      const rx = /(\s)alt\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i;
-      if (rx.test(attrs)) return '<img' + attrs.replace(rx, (m, sp) => sp + 'alt="' + val + '"') + '>';
-      return '<img alt="' + val + '"' + attrs + '>';
+      const attrs = imgAttrs(tag, a1, a2);
+      const tail = tag.slice(4 + attrs.length);
+      const val = 'alt="' + altEscape(text) + '"';
+      let done = false;
+      const next = attrs.replace(IMG_ATTR, (m, sp, name) => {
+        if (done || name.toLowerCase() !== 'alt') return m;
+        done = true;
+        return sp + val;
+      });
+      return done ? '<img' + next + tail : '<img ' + val + attrs + tail;
     });
   }
 
@@ -953,6 +979,16 @@
     });
     host.querySelector('#bdPicSave').onclick = () => {
       let html = ctx.area.value;
+      // The list was made from the saved draft; the body box may hold changes
+      // since. Write only when its pictures are the ones listed, in the same
+      // order, so no description lands on the wrong picture.
+      const nowSrcs = picSrcs(html);
+      if (nowSrcs.length !== pics.length
+          || nowSrcs.some((s, k) => s !== (pics[k].src == null ? null : pics[k].src))) {
+        setStatus('the pictures in the body box are not the ones listed here: one was added, taken out or moved '
+          + 'since. Nothing was saved. Save your changes first, then say what each picture shows again', 'err');
+        return;
+      }
       let count = 0;
       for (const p of bad) {
         const input = host.querySelector('[data-picalt="' + p.index + '"]');

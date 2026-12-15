@@ -11,6 +11,10 @@
   /* The cards, in the order the area bar shows them. `blurb` is the empty
      state: what the first action does, and that nothing is pushed. */
   const CARDS = [
+    // First, and across the whole row: the hour with the instructor is what a
+    // course is opened for, and the card says what to do next in it.
+    { id: 'visit', label: 'Visit', zone: 'visit', href: cid => `#/c/${cid}/visit`,
+      blurb: 'The hour with the instructor, in order: get the course ready, ask what only they can answer, fix it, get their sign-off, hand them the summary.' },
     { id: 'a11y', label: 'Accessibility', zone: 'a11y', href: cid => `#/c/${cid}/a11y`,
       blurb: 'Fix pages, PowerPoints, Word files and PDFs to ADA and Ally standards. Every change is verified against the original and sent to Canvas only when you confirm.' },
     { id: 'build', label: 'Build', zone: 'build', href: cid => `#/c/${cid}/build`,
