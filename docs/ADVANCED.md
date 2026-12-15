@@ -300,6 +300,29 @@ says what is there and asks which way to go:
 
 Either way it is the same course in Canvas. A new one is never made.
 
+**When things do not go to plan.**
+
+- *The level is changed later.* Going from Skeleton to Full course, or back,
+  re-plans every week. Only a tick you changed yourself for a week is kept.
+- *The dates were wrong.* Lay the term out again with the right first day: the
+  modules are renamed, and an empty module left over from the earlier layout is
+  removed (one with anything in it is named and left).
+- *Canvas stops part way through.* What did go in is written in the Record,
+  and the message says how much. Put it in the course again and it carries on;
+  nothing is created twice.
+- *Claude is not available.* The modules can still go in without any written
+  piece, so the instructor leaves with the term's frame.
+- *An old .doc or .ppt.* It is converted on this computer when Word,
+  PowerPoint or LibreOffice is installed; otherwise the message says to save
+  it as .docx or .pptx.
+- *A published course.* The confirmation says what students will see at once
+  (renamed modules; new items only if you ticked Publish).
+- *Other sections of the same course.* Build one, then in each other section
+  use **Tools > Import** with the built course as the source.
+- *A number of weeks.* It counts weeks with class in them; a week off in the
+  middle is added on top. The line under the steps shows the first and last
+  day, so check it against the college's calendar for a short term.
+
 **The syllabus model.** New syllabi follow a model. Out of the box that is a
 plain layout that leaves a marked blank where each college statement belongs
 (accessibility, Title IX, academic integrity, attendance, withdrawal), because

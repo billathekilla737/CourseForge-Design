@@ -199,7 +199,8 @@
             <span class="bdHint">Left empty, the college calendar's last day is used.</span></label>
           <label class="bdField"><span>Or a number of weeks</span>
             <input id="boWeeks" type="number" min="1" max="30" step="1" placeholder="for example 8">
-            <span class="bdHint">For an 8-week or 4-week term. Weeks with no class are not counted.</span></label>
+            <span class="bdHint">For an 8-week or 4-week term: the weeks with class in them. A week off in the
+              middle is added on top, so check the last day shown once the term is laid out, or give the last day instead.</span></label>
         </div>
         <p class="bdHint boCal">The weeks, and the days with no class, come from the college's academic
           calendar. You see them before anything is written.</p>
@@ -392,6 +393,13 @@
         <span class="stepNum" aria-hidden="true">${i + 1}</span>${esc(s.label)}</button></li>`).join('')}</ol>`;
   }
 
+  /* "2026-12-11" as "Fri, Dec 11", without the time zone moving the day. */
+  function shortDay(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    if (!m) return '';
+    return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+
   /* The numbered steps, on every screen that shows them, set-up included. */
   function wireSteps(cid, body, st) {
     body.querySelectorAll('[data-bostep]').forEach(b => {
@@ -411,7 +419,8 @@
     const teach = plan.weeks.filter(w => w.kind !== 'break').length;
     body.innerHTML = `${stepsRow(st, step)}
       <p class="boSummary"><b>${esc(lvl.label || plan.level)}</b> · ${esc(plan.info.code || '')} ${esc(plan.info.title || '')}
-        · ${esc(plan.info.term || '')} · ${esc(n1(teach, 'week'))}${plan.weeks.length > teach
+        · ${esc(plan.info.term || '')} · <span class="boSpan">${esc(shortDay(plan.info.start))} to ${esc(shortDay(plan.info.end))}</span>
+        · ${esc(n1(teach, 'week'))}${plan.weeks.length > teach
           ? ' and ' + esc(n1(plan.weeks.length - teach, 'week')) + ' with no class' : ''}
         · ${esc(n1((st.items || []).length, 'piece'))} planned</p>
       <div id="boStep"></div>`;
@@ -466,6 +475,10 @@
             <label class="tick"><input type="checkbox" data-wide="${k}" ${(plan.options || {})[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}
           ${st.mode === 'build_on' ? `<label class="tick"><input type="checkbox" data-wide="rename_modules"
             ${(plan.options || {}).rename_modules === false ? '' : 'checked'}> Rename the instructor's modules to the calendar names</label>` : ''}
+          <span class="boPoints">${[['assignment', 'Assignment'], ['discussion', 'Discussion'], ['quiz', 'Quiz'], ['syllabus-quiz', 'Syllabus quiz']].map(([k, label]) => `
+            <label class="boPoint">${esc(label)} <input type="number" min="0" step="1" data-points="${k}"
+              value="${esc(String((plan.points || st.default_points || {})[k] ?? ''))}" aria-label="Points for each ${esc(label.toLowerCase())}"> points</label>`).join('')}
+            <span class="bdHint">What each one is worth. It applies to pieces written from now on; one already written keeps its points until it is written again or changed on its own page.</span></span>
           ${plan.kept_syllabus && !(plan.options || {}).syllabus ? `<span class="bdHint">The course has a syllabus already, so it is
             kept. Tick Syllabus to write a new one from the model instead; nothing replaces theirs until you say so at the last step.</span>` : ''}
         </fieldset>
@@ -598,6 +611,15 @@
           .catch(err => setStatus('could not save: ' + firstLine(err.message), 'err'));
       };
     });
+    host.querySelectorAll('[data-points]').forEach(box => {
+      box.onchange = () => {
+        if (box.value === '' || +box.value < 0) return;
+        (timer ? saveNow() : Promise.resolve())
+          .then(() => api(base(cid) + '/plan', { body: { points: { [box.dataset.points]: +box.value } } }))
+          .then(res => { S.buildout.state = res; setStatus('saved', 'ok'); })
+          .catch(err => setStatus('could not save: ' + firstLine(err.message), 'err'));
+      };
+    });
     const reread = $('#boReadAgain');
     if (reread) reread.onclick = () => (timer ? saveNow() : Promise.resolve()).then(() => readCourse(cid, body, S.buildout.state || st));
     onLeaveSave(saveNow, () => !!timer);
@@ -687,7 +709,9 @@
       <section class="boPanel" aria-labelledby="boWriteH">
         <h3 id="boWriteH" class="gwH">Write the course</h3>
         <p class="muted">Claude writes each piece in the school's page design and checks it. Each one is
-          saved on this computer as a draft you can open, read and change. Nothing is sent to Canvas here.</p>
+          saved on this computer as a draft you can open, read and change. Nothing is sent to Canvas here.
+          To leave out the syllabus, the Start Here page or the syllabus quiz, or to change what each piece is
+          worth, use <b>For the whole course</b> on the Outline step.</p>
         ${missing.length ? `<div class="callout bad">${missing.length === 1 ? 'Week ' + esc(missing[0]) + ' has'
           : 'Weeks ' + esc(missing.join(', ')) + ' have'} pieces planned but no topic. Go back to
           <b>Outline</b> and give ${missing.length === 1 ? 'it' : 'them'} a topic, or untick the pieces.</div>` : ''}
@@ -795,8 +819,9 @@
         </div>
         <div class="bdActs">
           <button class="btn primary" type="button" id="boCheck">Check what would happen</button>
-          <button class="btn danger" type="button" id="boSend">Put it in the course…</button>
-          <span class="hint">${esc(n1(ready, 'piece'))} ready to go. The check reads the course and changes nothing.</span>
+          <button class="btn danger" type="button" id="boSend"${st.must_clear ? ' disabled' : ''}>Put it in the course…</button>
+          <span class="hint">${st.must_clear ? 'Clear out the old work above first: you chose to start fresh.'
+            : esc(n1(ready, 'piece')) + ' ready to go. The check reads the course and changes nothing.'}</span>
         </div>
       </section>
       <div id="boPlan"></div>`;
@@ -851,8 +876,8 @@
       </div>
       ${fresh ? `
         <p class="muted">Starting fresh removes the modules, pages, assignments, discussions and quizzes that were in
-          the course before. Its files are kept, and so is anything built here. Do it when the new work is ready to
-          go in, so the course is never left empty.</p>
+          the course before. Its files are kept, and so is anything built here. Do this before putting the new
+          work in: a new page or quiz that shares a name with an old one would otherwise be left out.</p>
         ${blocked ? '<div class="callout bad">Work has already been handed in in this course, so it cannot be cleared out. Go back to Set up and build on what is there instead.</div>' : ''}
         <div class="bdActs">
           <button class="btn" type="button" id="boClearCheck"${blocked ? ' disabled' : ''}>Check what would be removed</button>
@@ -912,18 +937,25 @@
     if (!host || !p) return;
     const rows = p.rows || [];
     const mods = (p.modules || []).filter(m => m.action === 'create' || m.action === 'rename');
+    const stale = p.stale || [];
     const result = done && done.result;
     host.innerHTML = `
       ${result ? `<div class="callout ok"><b>Done.</b> ${esc(done.sentence || '')}
           ${done.review_url ? `<a href="${esc(done.review_url)}" target="_blank" rel="noopener">Open the modules in Canvas</a> (opens in a new tab).` : ''}
           ${(result.mismatches || []).length ? `<br><b>Worth a look:</b> ${esc(result.mismatches.slice(0, 4).join('; '))}` : ''}
           <br>Next: give the work its due dates under <a href="#/c/${esc(cid)}/tools">Tools</a>, and when the
-          instructor is happy with a module, publish it in Canvas.</div>`
+          instructor is happy with a module, publish it in Canvas.
+          <br>Teaching other sections of this course? Open each one and use <b>Tools &gt; Import</b> with this
+          course as the source, so it is built once and copied.</div>`
         : `<div class="callout"><b>${p.nothing && !mods.length ? 'Nothing to do.' : 'This is what would happen.'}</b> ${esc(p.sentence || '')}</div>`}
       ${mods.length ? `<h3 class="gwH">${result ? 'Modules' : 'Modules that would be created or renamed'} (${mods.length})</h3>
         <ul class="applyList">${mods.map(m => `<li class="${result ? 'done' : 'planned'}"><b>${esc(m.name)}</b>
           <span class="muted"> ${esc(result ? (m.action === 'create' ? 'created' : 'renamed')
             : (ACTION_WORDS[m.action] || [m.action])[0])}${m.was ? ' from “' + esc(m.was) + '”' : ''}</span></li>`).join('')}</ul>` : ''}
+      ${stale.length ? `<h3 class="gwH">Modules from an earlier run that the plan no longer has (${stale.length})</h3>
+        <ul class="applyList">${stale.map(x => `<li class="${x.action === 'remove' ? (result ? 'done' : 'planned') : 'bad'}"><b>${esc(x.name)}</b>
+          <span class="muted"> ${x.action === 'remove' ? (result ? 'removed: it was empty' : 'empty, so it will be removed')
+            : 'has ' + esc(n1(x.items, 'item')) + ' in it, so it is left. Move or delete it in Canvas if it is not wanted.'}</span></li>`).join('')}</ul>` : ''}
       <h3 class="gwH">Pieces (${rows.length})</h3>
       <div class="gwTableWrap"><table class="gwTable">
         <caption class="srOnly">Every piece of the plan and what would happen to it</caption>

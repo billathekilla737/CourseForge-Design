@@ -34,7 +34,7 @@ RECORD = "existing.json"
 BACKUP_FRESH_HOURS = 24
 MAX_FILES = 40                    # course files read for their words
 MAX_ITEM_TEXT = 60_000
-READABLE = (".docx", ".pptx", ".pdf", ".txt", ".md", ".html", ".htm")
+READABLE = (".docx", ".pptx", ".pdf", ".txt", ".md", ".html", ".htm", ".doc", ".ppt")
 KIND_WORDS = {"page": ("page", "pages"), "assignment": ("assignment", "assignments"),
               "discussion": ("discussion", "discussions"), "quiz": ("quiz", "quizzes"),
               "module": ("module", "modules"), "file": ("file", "files")}
@@ -255,34 +255,63 @@ def topic_from(name: str) -> str:
     return " ".join(rest.split())[:160]
 
 
+WEEK_REF = re.compile(r"\b(?:weeks?|wks?)\s*#?\s*(\d{1,2})", re.I)
+FINALS = re.compile(r"\b(final exam|finals?( week)?|final project)\b", re.I)
+BY_ORDER_NEEDS = 3                # unnumbered modules it takes before their order is read as weeks
+
+
+def week_number(name: str) -> int | None:
+    """The week a module's name points at. A week named anywhere in it wins
+    ("Unit 2 (Weeks 4-6)" is week 4); otherwise the module's own number."""
+    hit = WEEK_REF.search(name or "")
+    if hit:
+        return int(hit.group(1))
+    hit = NUMBERED.search(name or "")
+    return int(hit.group(2)) if hit else None
+
+
 def map_modules(plan: dict, record: dict) -> dict:
-    """Which existing module is which week. By the number in its name ("Week
-    3", "Module 3", "Unit 3") when the modules are numbered; in their own order
-    when they are not. A front-door module ("Start Here", "Welcome") is the
-    plan's Start Here. Returns {"weeks": {n: module}, "start": module | None,
-    "left": [modules not placed]}."""
+    """Which existing module is which week. Returns {"weeks": {n: module},
+    "start": module | None, "left": [modules not placed]}.
+
+    - A numbered module goes on its number: "Week 3", "Module 3", "Unit 3", and
+      "Unit 2 (Weeks 4-6)" on week 4.
+    - A front-door module ("Start Here", "Welcome", "Week 0") is Start Here.
+    - "Final Exam" goes on finals week.
+    - Modules with no numbers are read in their own order, but only when there
+      are at least three of them: one catch-all "Course Content" module is not
+      week 1, and is left for the designer to place.
+    - Anything that does not fit is left exactly as it is.
+    """
     teach = buildout.teaching_weeks(plan)
     mods = [m for m in record.get("modules") or [] if not m.get("ours")]
     by_week: dict[int, dict] = {}
     start = None
     left = []
-    numbered = [(m, NUMBERED.search(m["name"])) for m in mods]
-    use_numbers = sum(1 for _m, hit in numbered if hit) >= max(1, len(mods) // 2)
-    order = 0
-    for m, hit in numbered:
-        if start is None and not hit and INTRO.search(m["name"]):
+    numbers = {str(m["id"]): week_number(m["name"]) for m in mods}
+    use_numbers = sum(1 for n in numbers.values() if n is not None) >= max(1, len(mods) // 2)
+    finals_n = next((w["n"] for w in teach if w.get("kind") == "finals"), None)
+    plain = []
+    for m in mods:
+        n = numbers[str(m["id"])]
+        if start is None and (n == 0 or (n is None and INTRO.search(m["name"]))):
             start = m
-            continue
-        n = None
-        if use_numbers:
-            n = int(hit.group(2)) if hit else None
+        elif n is None and finals_n and FINALS.search(m["name"]) and finals_n not in by_week:
+            by_week[finals_n] = m
+        elif use_numbers:
+            if n and 1 <= n <= len(teach) and n not in by_week:
+                by_week[n] = m
+            else:
+                left.append(m)
         else:
-            order += 1
-            n = order
-        if n and 1 <= n <= len(teach) and n not in by_week:
+            plain.append(m)
+    if len(plain) >= BY_ORDER_NEEDS:
+        free = [w["n"] for w in teach if w["n"] not in by_week]
+        for m, n in zip(plain, free):
             by_week[n] = m
-        else:
-            left.append(m)
+        left += plain[len(free):]
+    else:
+        left += plain
     return {"weeks": by_week, "start": start, "left": left}
 
 

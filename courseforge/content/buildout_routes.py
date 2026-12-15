@@ -167,7 +167,17 @@ def send(req):
         def gate(payload, sentence, detail):
             app._gate("build.course", payload, sentence, token, detail=json.dumps(detail[:60]),
                       what="building out the course")
-        out = buildout.send(app, cid, gate, log, replace_syllabus=replace_syllabus, publish=publish)
+        from ..courseops.common import Refused
+        try:
+            out = buildout.send(app, cid, gate, log, replace_syllabus=replace_syllabus, publish=publish)
+        except buildout.PartialSend as exc:
+            # Canvas was changed, so it goes in the record even though it did not finish.
+            ledger.record(app.course_dir(cid), AREA, exc.sentence,
+                          url=course_url(app.cfg.base_url, cid, "/modules"), count=exc.made,
+                          kind="buildout.partial")
+            raise Refused(str(exc)) from None
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
         if out.get("applied"):
             ledger.record(app.course_dir(cid), AREA, out["sentence"],
                           url=course_url(app.cfg.base_url, cid, "/modules"),

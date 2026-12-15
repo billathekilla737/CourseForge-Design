@@ -372,7 +372,8 @@ def canvas_facts(app, cid, client=None) -> dict:
         code, title = "", ""
     try:
         from .. import terms as termsmod
-        term_label = termsmod.term_of(detail).get("label") or ""
+        found = termsmod.term_of(detail)
+        term_label = (found.get("label") or "") if found.get("code") else ""
     except Exception:  # noqa: BLE001
         term_label = str(term.get("name") or "")
     description = visible_text(detail.get("public_description") or "")[:6000]
@@ -424,7 +425,8 @@ def new_plan(app, cid, form: dict) -> dict:
             raise ValueError("A term here is between 1 and 30 weeks.")
         end = None
     if end is None and count is None:
-        raise ValueError("Give the last day of the term or the number of weeks.")
+        raise ValueError(f"The college calendar on this computer has no dates for {cal['term'] or 'that term'} "
+                         "yet, so give the last day of the term or the number of weeks.")
     if end is not None and end < start:
         raise ValueError("The last day of the term is before the first day of class.")
     breaks = {}
@@ -476,6 +478,11 @@ def new_plan(app, cid, form: dict) -> dict:
             for key in ("topic", "topic_source", "objectives", "titles", "pieces", "existing"):
                 if prev.get(key):
                     w[key] = prev[key]
+            # Ticks that only repeat what the old level gave are not a choice the
+            # designer made: they must not hold the week back when the level changes.
+            if isinstance(prev.get("pieces"), dict) and old.get("options") and \
+                    {p: bool(prev["pieces"].get(p)) for p in PIECES} == _level_pieces(old, prev):
+                w.pop("pieces", None)
             if i < len(typed):
                 w["topic"], w["topic_source"] = typed[i][:160], "typed"
         plan = {
@@ -535,6 +542,11 @@ def week_pieces(plan: dict, week: dict) -> dict:
         and week.get("kind") != "finals" and not has.get("discussion"),
         "quiz": built and bool(opts.get("quiz")) and not has.get("quiz"),
     }
+
+
+def _level_pieces(plan: dict, week: dict) -> dict:
+    """What the level alone would give this week, whatever was ticked."""
+    return week_pieces(plan, {k: v for k, v in week.items() if k != "pieces"})
 
 
 def _piece_title(week: dict, piece: str) -> str:
@@ -607,7 +619,9 @@ def modules(plan: dict) -> list[dict]:
         out.append({"key": "start", "name": theirs.get("name") or "Start Here", "kind": "start",
                     "adopt_id": theirs.get("id")})
     for i, w in enumerate(plan.get("weeks") or []):
-        key = f"w{w['n']:02d}" if w["kind"] != "break" else f"b{i:02d}"
+        # A week off is known by its date, not its place in the list, so it is
+        # still the same module after the term is laid out again.
+        key = f"w{w['n']:02d}" if w["kind"] != "break" else "b" + str(w.get("start") or i)[5:].replace("-", "")
         out.append({"key": key, "name": module_name(w, rename), "kind": w["kind"],
                     "adopt_id": (w.get("existing") or {}).get("id")})
     return out
@@ -648,7 +662,14 @@ def edit_plan(build: BuildDir, changes: dict) -> dict:
                 w["titles"] = {p: " ".join(str(v or "").split())[:160]
                                for p, v in row["titles"].items() if p in PIECES and str(v or "").strip()}
             if isinstance(row.get("pieces"), dict):
-                w["pieces"] = {p: bool(row["pieces"].get(p)) for p in PIECES}
+                # Kept only where the designer's ticks differ from what the level
+                # gives. The page sends every week's ticks with every edit; if all
+                # of them were kept, choosing a higher level later would change nothing.
+                picked = {p: bool(row["pieces"].get(p)) for p in PIECES}
+                if picked == _level_pieces(plan, w):
+                    w.pop("pieces", None)
+                else:
+                    w["pieces"] = picked
             elif row.get("pieces") is None and "pieces" in row:
                 w.pop("pieces", None)
         if isinstance(changes.get("points"), dict):
@@ -799,8 +820,20 @@ def extract_text(name: str, data: bytes) -> str:
             raise ValueError(f"{name} has no text in it: it looks like a scan. Fix it under "
                              "Accessibility > PDFs first, or bring the original file.")
     elif ext in (".doc", ".ppt"):
-        raise ValueError(f"{name} is in the old {ext} format. Open it and save it as "
-                         f"{ext}x, then add that.")
+        # The old formats are converted here when Word, PowerPoint or LibreOffice
+        # is on this computer, the same way Accessibility converts them.
+        import tempfile
+        from ..docs import convert
+        with tempfile.TemporaryDirectory(prefix="cf-material-") as tmp:
+            src = Path(tmp) / ("old" + ext)
+            dst = Path(tmp) / ("new" + ext + "x")
+            src.write_bytes(data)
+            got = convert.convert(src, dst)
+            if not got.get("ok"):
+                raise ValueError(f"{name} is in the old {ext} format and could not be converted here "
+                                 f"({' '.join(str(got.get('error') or '').split())[:160]}). Open it and "
+                                 f"save it as {ext}x, then add that.")
+            return extract_text(Path(name).stem + ext + "x", dst.read_bytes())
     else:
         raise ValueError(f"{name}: this kind of file cannot be read here. Use Word (.docx), "
                          "PowerPoint (.pptx), PDF, or plain text.")
@@ -1337,6 +1370,7 @@ def status(app, cid) -> dict:
     except Exception:  # noqa: BLE001
         backup = None
     return {**base, "plan": plan, "items": rows, "mode": plan.get("mode") or "new",
+            "must_clear": must_clear_first(plan, build),
             "existing": existingmod.summary(app, cid, plan), "backup": backup,
             "modules": [{**m, "items": by_mod.get(m["key"], [])} for m in mods],
             "needs_outline": needs_outline(plan), "missing_topics": missing_topics(plan),
@@ -1569,6 +1603,7 @@ def send_plan(app, cid, client=None, replace_syllabus: bool = False, publish: bo
     has_syllabus = len(visible_text(detail.get("syllabus_body") or "").split()) > 20
     existing_mods = list(client.modules(cid, include_items=True))
 
+    live = str(detail.get("workflow_state") or "") == "available"
     rows, keep = [], set()
     for it in planned_items(plan):
         w = where.get(it["key"]) or {}
@@ -1609,6 +1644,7 @@ def send_plan(app, cid, client=None, replace_syllabus: bool = False, publish: bo
     by_id = {str(m.get("id")): m for m in existing_mods}
     mod_rows = []
     adopted_ids = set()
+    in_use = set()                                         # modules the plan will be using
     for m in manifest["modules"]:
         mine = by_id.get(str(ours_mods.get(m["key"]) or ""))
         theirs = False
@@ -1624,9 +1660,26 @@ def send_plan(app, cid, client=None, replace_syllabus: bool = False, publish: bo
         theirs = theirs or str((mine or {}).get("id")) in {str(x) for x in st.get("buildout_adopted") or []}
         if theirs:
             adopted_ids.add(str(mine.get("id")))
+        if mine is not None:
+            in_use.add(str(mine.get("id")))
+        elif action == "use":
+            in_use.add(str(by_name[m["name"]].get("id")))
         mod_rows.append({"key": m["key"], "name": m["name"], "action": action, "theirs": theirs,
                          "adds": len(m.get("items") or []),
                          "was": (mine or {}).get("name") if action == "rename" else ""})
+    # Modules this tool made on an earlier run that the plan no longer has (the
+    # term was laid out again with fewer weeks, say). An empty one is removed;
+    # one with anything in it is left and named.
+    planned_keys = {m["key"] for m in manifest["modules"]}
+    stale = []
+    for key, mid in ours_mods.items():
+        mod = by_id.get(str(mid))
+        if key in planned_keys or mod is None or str(mid) in in_use \
+                or str(mid) in {str(x) for x in st.get("buildout_adopted") or []}:
+            continue
+        n_items = len(mod.get("items") or [])
+        stale.append({"key": key, "id": mod.get("id"), "name": mod.get("name") or "", "items": n_items,
+                      "action": "remove" if not n_items else "left"})
     counts = {a: sum(1 for r in rows if r["action"] == a) for a in ("create", "replace", "skip")}
     new_mods = sum(1 for m in mod_rows if m["action"] == "create")
     others = len([m for m in existing_mods if str(m.get("id")) not in {str(v) for v in ours_mods.values()}
@@ -1656,22 +1709,65 @@ def send_plan(app, cid, client=None, replace_syllabus: bool = False, publish: bo
     built_on = sum(1 for m in mod_rows if m["theirs"] and m["adds"])
     if built_on:
         bits.append(f"add to {_n(built_on, 'module')} the instructor already made")
+    gone = [x for x in stale if x["action"] == "remove"]
+    if gone:
+        bits.append(f"remove {_n(len(gone), 'empty module')} this tool made earlier that the plan no longer has")
     nothing = not bits
     theirs_renamed = sum(1 for m in mod_rows if m["theirs"] and m["action"] == "rename")
     tail = ("Nothing already in the course is deleted. The instructor's own pages, assignments and "
             f"quizzes are not changed; {_n(theirs_renamed, 'module')} of theirs "
             f"{'is' if theirs_renamed == 1 else 'are'} renamed, as listed." if theirs_renamed else
             "Nothing already in the course is deleted, and nothing this tool did not create is changed.")
+    if gone:
+        tail = tail.replace("Nothing already in the course is deleted",
+                            "Nothing of the instructor's is deleted")
+    if live and (renamed or (publish and counts["create"])):
+        tail += (" This course is published: students see "
+                 + " and ".join(x for x in ("the new names straight away" if renamed else "",
+                                            "what is created as soon as it is there" if publish and counts["create"] else "")
+                                if x) + ".")
     sentence = (f"In {name}: " + "; ".join(bits) + ". " + tail if bits else
                 f"There is nothing new to put in {name}.")
+    # Starting fresh, the old work goes first: a new page that shares a name
+    # with an old one would otherwise be left out as "already in the course".
+    must_clear = must_clear_first(plan, build)
     return {"course_name": name, "rows": rows, "modules": mod_rows, "counts": counts,
             "new_modules": new_mods, "other_modules": others, "new_groups": new_groups,
             "has_syllabus": has_syllabus, "syllabus_ours": bool(st.get("buildout_syllabus")),
             "publish": publish, "sentence": sentence, "nothing": nothing,
+            "stale": stale, "live": live, "must_clear": must_clear,
             "keys": sorted(keep), "fingerprint": {
+                "stale": sorted(str(x["id"]) for x in gone),
                 "course_id": str(cid), "publish": publish, "replace_syllabus": bool(replace_syllabus),
                 "items": sorted((k, content_hash(_draft_of(build, plan, k))) for k in keep),
                 "modules": [(m["key"], m["name"], m["action"]) for m in mod_rows]}}
+
+
+class PartialSend(RuntimeError):
+    """Canvas stopped answering part way through. What was created is in the
+    course and is recorded; running it again carries on from there."""
+
+    def __init__(self, made: int, cause: Exception, course: str):
+        self.made = made
+        self.sentence = (f"Part of the build for {course} went in before Canvas stopped it: "
+                         f"{_n(made, 'item or module', 'items or modules')}. The rest was not sent.")
+        super().__init__(f"It stopped part way: {_n(made, 'thing')} had been put in the course when Canvas "
+                         f"answered with an error ({' '.join(str(cause).split())[:200]}). Nothing is lost and "
+                         "nothing is doubled: put it in the course again and it carries on from where it stopped.")
+
+
+def _made(state: dict) -> int:
+    return sum(len(state.get(k) or {}) for k in ("pages", "assignments", "discussions", "quizzes", "buildout_modules"))
+
+
+def must_clear_first(plan: dict, build: BuildDir) -> bool:
+    """Starting fresh with the old work still in the course."""
+    if plan.get("mode") != "fresh" or plan.get("cleared_at"):
+        return False
+    from . import existing as existingmod
+    record = existingmod.load(build) or {}
+    counts = record.get("counts") or {}
+    return any(counts.get(k) for k in ("module", "page", "assignment", "discussion", "quiz"))
 
 
 def merge_modules(client, cid, manifest: dict, state: dict, publish: bool, log=None) -> list[dict]:
@@ -1760,12 +1856,17 @@ def send(app, cid, gate, log=None, client=None, replace_syllabus: bool = False,
     build = BuildDir(app.course_dir(cid), cid)
     log("reading the course", 0, 4)
     p = send_plan(app, cid, client, replace_syllabus, publish)
+    if p["must_clear"]:
+        raise ValueError("Clear out the old work first. You chose to start fresh, and a new page or quiz "
+                         "that shares a name with an old one would be left out while the old one is still there.")
     if p["nothing"] and not any(m["action"] in ("create", "rename") for m in p["modules"]):
         return {"plan": p, "applied": False, "nothing": True}
     detail = [{"label": r["title"], "from": r["what"], "to": r["action"] + (", " + publish_word(publish) if r["action"] == "create" else "")}
               for r in p["rows"] if r["action"] != "skip"]
     detail += [{"label": m["name"], "from": "module", "to": m["action"]}
                for m in p["modules"] if m["action"] in ("create", "rename")]
+    detail += [{"label": x["name"], "from": "empty module", "to": "remove"}
+               for x in p["stale"] if x["action"] == "remove"]
     gate(p["fingerprint"], p["sentence"], detail)
 
     plan = load(build)
@@ -1785,15 +1886,28 @@ def send(app, cid, gate, log=None, client=None, replace_syllabus: bool = False,
     def save_state(s):
         statemod.save(build, s)
     log("creating the content", 1, 4)
-    result = push_project.apply(client, cid, manifest, build.root, st, publish, log,
-                                skip_modules=True, on_state=save_state, backup_dir=build.backups_dir)
-    if result.get("syllabus"):
-        st["buildout_syllabus"] = True
-    log("placing it in the modules", 3, 4)
-    # Every module, whether or not its content went this time: a skeleton is
-    # mostly empty modules, and they are the point of it.
-    full, _ = to_manifest(plan, build, st)
-    mods = merge_modules(client, cid, full, st, publish, log)
+    before = _made(st)
+    try:
+        result = push_project.apply(client, cid, manifest, build.root, st, publish, log,
+                                    skip_modules=True, on_state=save_state, backup_dir=build.backups_dir)
+        if result.get("syllabus"):
+            st["buildout_syllabus"] = True
+        log("placing it in the modules", 3, 4)
+        # Every module, whether or not its content went this time: a skeleton is
+        # mostly empty modules, and they are the point of it.
+        full, _ = to_manifest(plan, build, st)
+        mods = merge_modules(client, cid, full, st, publish, log)
+        # An empty module of ours that the plan no longer has (fewer weeks now).
+        for x in p["stale"]:
+            if x["action"] == "remove":
+                client.delete_module(cid, x["id"])
+                st.get("buildout_modules", {}).pop(x["key"], None)
+    except Exception as exc:  # noqa: BLE001 -- what did go in must still be written down
+        statemod.save(build, st)
+        made = _made(st) - before
+        if made <= 0:
+            raise
+        raise PartialSend(made, exc, p["course_name"]) from exc
     statemod.save(build, st)
 
     base = app.cfg.base_url

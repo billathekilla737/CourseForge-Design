@@ -168,6 +168,13 @@ class TheCalendar(Base):
         self.assertTrue(any("no class" in m["name"] and "Nov 23 - 27" in m["name"] for m in mods))
         self.assertEqual(mods[-1]["name"], "Finals Week (Dec 7 - 11)")
 
+    def test_a_term_the_calendar_does_not_have_says_so(self):
+        with self.assertRaises(ValueError) as ctx:
+            self.plan(start="2029-08-20", end=None)
+        self.assertIn("no dates for Fall 2029", str(ctx.exception))
+        self.assertIn("last day of the term or the number of weeks", str(ctx.exception))
+        self.assertEqual(len(buildout.teaching_weeks(self.plan(start="2029-08-20", end=None, weeks=15))), 15)
+
     def test_bad_dates_are_refused_in_a_sentence(self):
         for over in ({"start": ""}, {"end": "2026-08-01"}, {"weeks": "lots"}, {"weeks": 99}):
             with self.assertRaises(ValueError):
@@ -308,6 +315,39 @@ class TheLevels(Base):
         self.assertEqual((w2["topic"], w2["topic_source"]), ("Loops", "typed"))
         self.assertEqual(w2["objectives"], ["Write a for loop", "Trace a while loop"])
 
+    def test_choosing_a_higher_level_later_still_adds_its_pieces(self):
+        # The page sends every week's ticks with every edit. Those ticks used to be
+        # kept as the designer's own choice, so going from Skeleton to Full course
+        # after typing one topic added nothing at all.
+        self.plan(level="skeleton")
+        plan = buildout.load(self.build)
+        rows = [{"n": w["n"], "topic": "Variables" if w["n"] == 1 else "", "objectives": "",
+                 "pieces": dict(buildout.week_pieces(plan, w))} for w in buildout.teaching_weeks(plan)]
+        buildout.edit_plan(self.build, {"weeks": rows})
+        self.assertFalse(any("pieces" in w for w in buildout.teaching_weeks(buildout.load(self.build))))
+        full = [it["key"] for it in buildout.planned_items(self.plan(level="full"))]
+        self.assertIn("w01-lesson", full)
+        self.assertIn("w05-quiz", full)
+        # A tick the designer really changed is theirs and outlives the level.
+        plan = buildout.load(self.build)
+        rows = [{"n": w["n"], "pieces": {**buildout.week_pieces(plan, w), "quiz": w["n"] != 5}}
+                for w in buildout.teaching_weeks(plan)]
+        buildout.edit_plan(self.build, {"weeks": rows})
+        plan = buildout.load(self.build)
+        self.assertEqual([w["n"] for w in buildout.teaching_weeks(plan) if "pieces" in w], [5])
+        keys = [it["key"] for it in buildout.planned_items(self.plan(level="starter"))]
+        self.assertNotIn("w05-quiz", keys)
+        self.assertIn("w02-quiz", keys)
+        self.assertNotIn("w06-quiz", keys)                               # starter builds three weeks
+
+    def test_a_plan_saved_before_the_fix_is_not_held_back(self):
+        self.plan(level="skeleton")
+        plan = buildout.load(self.build)
+        for w in buildout.teaching_weeks(plan):                          # as the old page left it
+            w["pieces"] = {p: False for p in buildout.PIECES}
+        buildout.save(self.build, plan)
+        self.assertIn("w03-overview", [it["key"] for it in buildout.planned_items(self.plan(level="outline"))])
+
     def test_laying_the_term_out_again_keeps_the_outline(self):
         self.plan(level="outline")
         buildout.edit_plan(self.build, {"weeks": [{"n": 1, "topic": "Variables"}]})
@@ -374,10 +414,30 @@ class TheMaterial(Base):
         self.assertEqual(buildout.extract_text("list.txt", b"Week 1\nWeek 2"), "Week 1\nWeek 2")
 
     def test_what_cannot_be_read_says_what_to_do(self):
-        for name, data in (("old.doc", b"x"), ("pic.png", b"x"), ("empty.txt", b"  "), ("bad.docx", b"nope")):
+        no_office = {"ok": False, "engine": "", "error": "Converting needs Microsoft Word or LibreOffice"}
+        with mock.patch("courseforge.docs.convert.convert", return_value=no_office):
+            for name, data in (("old.doc", b"x"), ("pic.png", b"x"), ("empty.txt", b"  "), ("bad.docx", b"nope")):
+                with self.assertRaises(ValueError) as ctx:
+                    buildout.extract_text(name, data)
+                self.assertIn(name, str(ctx.exception))
             with self.assertRaises(ValueError) as ctx:
-                buildout.extract_text(name, data)
-            self.assertIn(name, str(ctx.exception))
+                buildout.extract_text("old.doc", b"x")
+            self.assertIn("save it as .docx", str(ctx.exception))
+
+    def test_an_old_word_or_powerpoint_file_is_converted_when_this_computer_can(self):
+        from docx import Document
+
+        def fake_convert(src, dst, timeout=0):
+            self.assertEqual(Path(src).suffix, ".doc")
+            doc = Document()
+            doc.add_heading("Week 1", 1)
+            doc.add_paragraph("From the old file.")
+            doc.save(str(dst))
+            return {"ok": True, "engine": "office", "error": ""}
+        with mock.patch("courseforge.docs.convert.convert", side_effect=fake_convert):
+            text = buildout.extract_text("Syllabus 2019.doc", b"\xd0\xcf\x11\xe0")
+        self.assertIn("## Week 1", text)
+        self.assertIn("From the old file.", text)
 
     def test_material_is_kept_listed_and_removed(self):
         self.plan()
@@ -622,6 +682,68 @@ class TheSend(Base):
         items = next(m for m in self.canvas.modules(101, include_items=True) if m["id"] == week1["id"])["items"]
         self.assertEqual([i["type"] for i in items], ["Page", "Page", "Discussion", "Assignment", "Quiz"])
         self.assertIn("rename", out["plan"]["sentence"])
+
+    def test_a_send_that_canvas_stops_part_way_is_recorded_and_carries_on(self):
+        self.ready(level="starter", topics="\n".join(f"T{n}" for n in range(1, 17)))
+        real = self.canvas.create_quiz
+        calls = {"n": 0}
+
+        def flaky(cid, **fields):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("Canvas answered 500")
+            return real(cid, **fields)
+        self.canvas.create_quiz = flaky
+        with self.assertRaises(buildout.PartialSend) as ctx:
+            self.send()
+        exc = ctx.exception
+        self.assertGreater(exc.made, 10)
+        self.assertIn("went in before Canvas stopped it", exc.sentence)          # what the record will say
+        self.assertIn("put it in the course again and it carries on", str(exc))
+        self.assertIn("Canvas answered 500", str(exc))
+        routes = (REPO / "courseforge/content/buildout_routes.py").read_text(encoding="utf-8")
+        self.assertIn('except buildout.PartialSend as exc:', routes)
+        self.assertIn('kind="buildout.partial"', routes)
+        self.canvas.create_quiz = real
+        self.send()
+        names = [a.get("name") for a in self.canvas._assignments]
+        self.assertEqual(len(names), len(set(names)))                            # nothing doubled
+        self.assertEqual(len(self.canvas._quizzes), len({q["title"] for q in self.canvas._quizzes}))
+        self.assertEqual(len(self.canvas.modules(101)), 17)
+
+    def test_a_week_the_plan_lost_does_not_leave_its_empty_module_behind(self):
+        self.ready(start="2026-08-17")                    # Canvas's date: a week too early
+        self.send()
+        self.assertEqual(len(self.canvas.modules(101)), 18)
+        self.plan(start="2026-08-24")                     # corrected
+        plan = buildout.send_plan(self.app, 101, self.canvas)
+        self.assertEqual([(x["name"], x["action"]) for x in plan["stale"]],
+                         [("Finals Week (Dec 7 - 11)", "remove")])
+        self.assertIn("remove 1 empty module this tool made earlier", plan["sentence"])
+        self.assertIn("Nothing of the instructor's is deleted", plan["sentence"])
+        self.canvas.writes.clear()
+        self.send()
+        names = [m["name"] for m in self.canvas.modules(101)]
+        self.assertEqual(len(names), 17)
+        self.assertEqual(len(names), len(set(names)))                            # no two with one name
+        self.assertEqual(len(self.canvas.of("delete_module")), 1)
+        # One with something in it is never removed: it is named and left.
+        self.plan(start="2026-08-31")
+        last = next(m for m in self.canvas.modules(101) if m["name"].startswith("Finals"))
+        self.canvas._items[last["id"]] = [{"id": 1, "type": "Page", "title": "The instructor added this"}]
+        plan = buildout.send_plan(self.app, 101, self.canvas)
+        self.assertEqual([x["action"] for x in plan["stale"]], ["left"])
+        self.assertNotIn("remove", plan["sentence"])
+
+    def test_a_published_course_is_told_what_people_in_it_will_see(self):
+        self.ready()
+        self.send()
+        self.canvas.course_detail = lambda cid, include=None: {"id": cid, "name": "Fake Course",
+                                                               "workflow_state": "available", "syllabus_body": "x"}
+        self.plan(topics="Variables")
+        plan = buildout.send_plan(self.app, 101, self.canvas)
+        self.assertTrue(plan["live"])
+        self.assertIn("This course is published: students see the new names straight away.", plan["sentence"])
 
     def test_a_piece_changed_after_it_went_is_offered_again_and_a_failing_one_is_left_out(self):
         self.ready()

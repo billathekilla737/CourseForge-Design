@@ -202,13 +202,33 @@ class BuildingOnIt(Existing):
     def test_modules_with_no_numbers_are_taken_in_order(self):
         self.canvas._modules = [{"id": 1, "name": "Welcome", "position": 1},
                                 {"id": 2, "name": "Why Stories Matter", "position": 2},
-                                {"id": 3, "name": "Structure", "position": 3}]
+                                {"id": 3, "name": "Structure", "position": 3},
+                                {"id": 4, "name": "Character", "position": 4},
+                                {"id": 5, "name": "Final Exam", "position": 5}]
         plan = self.read()
-        w1, w2 = buildout.teaching_weeks(plan)[:2]
-        self.assertEqual((w1["existing"]["name"], w2["existing"]["name"]), ("Why Stories Matter", "Structure"))
+        w1, w2, w3 = buildout.teaching_weeks(plan)[:3]
+        self.assertEqual([w["existing"]["name"] for w in (w1, w2, w3)],
+                         ["Why Stories Matter", "Structure", "Character"])
         self.assertEqual(plan["start_existing"]["name"], "Welcome")
+        self.assertEqual(buildout.teaching_weeks(plan)[-1]["existing"]["name"], "Final Exam")   # finals week
         self.assertEqual(existing.topic_from("Module 3: Character and Motivation (Sep 7-11)"),
                          "Character and Motivation")
+
+    def test_names_that_do_not_say_a_week_are_not_guessed_at(self):
+        def placed(names):
+            record = {"modules": [{"id": i + 1, "name": n, "items": []} for i, n in enumerate(names)], "items": {}}
+            got = existing.map_modules(self.plan(mode="build_on"), record)
+            return ({n: m["name"] for n, m in got["weeks"].items()}, (got["start"] or {}).get("name"),
+                    [m["name"] for m in got["left"]])
+        # One catch-all module is not week 1.
+        self.assertEqual(placed(["Course Content"]), ({}, None, ["Course Content"]))
+        # A unit that says which weeks it covers goes on the first of them.
+        weeks, start, left = placed(["Week 0 - Orientation", "Unit 1 (Weeks 1-3): Basics", "Unit 2 (Weeks 4-6): More"])
+        self.assertEqual((weeks, start, left), ({1: "Unit 1 (Weeks 1-3): Basics", 4: "Unit 2 (Weeks 4-6): More"},
+                                                "Week 0 - Orientation", []))
+        # A second module claiming the same week, or one past the end of the term, is left alone.
+        weeks, _start, left = placed(["Week 1: A", "Week 1: B", "Week 2: C", "Week 40: Later"])
+        self.assertEqual((weeks, left), ({1: "Week 1: A", 2: "Week 2: C"}, ["Week 1: B", "Week 40: Later"]))
 
     def test_a_week_gets_only_what_its_module_lacks(self):
         plan = self.read()
@@ -368,13 +388,36 @@ class StartingFresh(Existing):
                       sentence)
         self.assertIn("101_backup.imscc", sentence)
 
-    def test_it_clears_the_old_work_keeps_ours_and_names_what_would_not_go(self):
+    def test_the_old_work_goes_before_the_new_goes_in(self):
+        # Sent first, a new page that shared a name with an old one was left out as
+        # "already in the course", and then the old one was cleared: neither was left.
         self.backup()
         self.read(mode="fresh")
         self.topics()
         self.write()
-        buildout.send(self.app, 101, self.gate, None, client=self.canvas, replace_syllabus=True)
-        ours_modules = set(statemod.load(self.build)["buildout_modules"].values())
+        self.assertTrue(buildout.status(self.app, 101)["must_clear"])
+        with self.assertRaises(ValueError) as ctx:
+            buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        self.assertIn("Clear out the old work first", str(ctx.exception))
+        self.assertEqual(self.canvas.writes, [])
+        existing.clear(self.app, 101, self.gate)
+        self.assertFalse(buildout.status(self.app, 101)["must_clear"])
+        out = buildout.send(self.app, 101, self.gate, None, client=self.canvas, replace_syllabus=True)
+        self.assertTrue(out["applied"])
+        self.assertTrue(all(r["action"] != "skip" for r in out["plan"]["rows"]))
+        self.assertIn("start-here", self.canvas._pages)
+
+    def test_it_clears_the_old_work_keeps_ours_and_names_what_would_not_go(self):
+        self.backup()
+        self.read(mode="build_on")                        # some of ours is in the course already
+        self.topics()
+        self.write()
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        self.plan(mode="fresh")                           # then the instructor decides to start over
+        adopted = set(statemod.load(self.build)["buildout_adopted"])
+        ours_modules = {v for v in statemod.load(self.build)["buildout_modules"].values()
+                        if str(v) not in adopted}
+
         ours_pages = {v["url"] for v in statemod.load(self.build)["pages"].values()}
         self.canvas.writes.clear()
         out = existing.clear(self.app, 101, self.gate)
@@ -444,8 +487,11 @@ class ThePageAndRoutes(unittest.TestCase):
         for call in ("delete_file", "delete_folder", "reset_content", "delete_course"):
             self.assertNotIn(call, src)
         other = (REPO / "courseforge/content/buildout.py").read_text(encoding="utf-8")
-        for call in ("delete_module(", "delete_page(", "delete_assignment(", "delete_quiz(", "delete_discussion("):
+        for call in ("delete_page(", "delete_assignment(", "delete_quiz(", "delete_discussion("):
             self.assertNotIn("client." + call, other)
+        # The one delete the build itself makes: an empty module of its own that the plan no longer has.
+        self.assertEqual(other.count("client.delete_module("), 1)
+        self.assertIn('if x["action"] == "remove":\n                client.delete_module(cid, x["id"])', other)
 
 
 if __name__ == "__main__":
