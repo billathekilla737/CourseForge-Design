@@ -99,7 +99,8 @@ def run(prompt: str, model: str = "opus", timeout_s: int = 600,
     except anthropic.AuthenticationError as exc:
         raise NotLoggedIn(f"The API key was rejected: {exc}") from exc
     except anthropic.RateLimitError as exc:
-        raise ClaudeError(f"Rate limited by the API: {exc}") from exc
+        from .claude_cli import UsageLimit
+        raise UsageLimit(f"rate limit: {exc}") from exc
     except anthropic.APIStatusError as exc:
         raise ClaudeError(f"API error {exc.status_code}: {exc.message}") from exc
     except anthropic.APIConnectionError as exc:

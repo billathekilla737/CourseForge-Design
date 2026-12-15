@@ -444,12 +444,20 @@
     return (prepTitles[t] > 1 && c.name) ? c.name : t;
   };
 
+  /* Get courses ready for a visit.
+
+     The designer running this is not the one who teaches: the courses to get
+     ready belong to the instructors who are coming in, and are rarely on the
+     designer's own list. So the page starts with a search (a name, a course
+     code, an instructor, or the course's Canvas link) and a list the designer
+     builds from it. Courses found before stay on the list; the designer's own
+     courses are kept out of the way under a fold. */
   async function openPrep() {
     showView('reports');
     const host = $('#viewReports');
     crumbs([{ label: 'Courses', href: '#/' }, { label: 'Get courses ready' }]);
     $('#headerActions').innerHTML = '';
-    host.innerHTML = '<p class="hint">Reading your courses…</p>';
+    host.innerHTML = '<p class="hint">Reading the list…</p>';
     if (!S.courses || !S.courses.length || !S.termInfo) {
       try {
         const got = await api('/picker');
@@ -457,18 +465,46 @@
         S.termInfo = got.terms || S.termInfo;
       } catch (_) { S.courses = S.courses || []; }
     }
+    S.visit.prepPicked = S.visit.prepPicked || new Set();
+    S.visit.prepAdded = S.visit.prepAdded || [];           // added this session, newest first
+    const picked = S.visit.prepPicked;
+
+    const all = S.courses.filter(c => !c.excluded);
+    const order = S.visit.prepAdded;
+    // The instructors' courses: found by search, now or on an earlier day.
+    const theirs = all.filter(c => c.found || order.includes(String(c.id)))
+      .sort((x, y) => {
+        const ix = order.indexOf(String(x.id)), iy = order.indexOf(String(y.id));
+        return (ix < 0 ? 999 : ix) - (iy < 0 ? 999 : iy);
+      });
     const chosen = (S.term && S.term !== '__all') ? S.term : null;
     const term = chosen || (S.termInfo && S.termInfo.default) || null;
-    const list = S.courses.filter(c => !c.excluded && (!term || c.term_label === term));
+    const mine = all.filter(c => !theirs.includes(c) && (!term || c.term_label === term));
     prepTitles = {};
-    list.forEach(c => { const t = c.title || c.name || ''; prepTitles[t] = (prepTitles[t] || 0) + 1; });
+    theirs.concat(mine).forEach(c => { const t = c.title || c.name || ''; prepTitles[t] = (prepTitles[t] || 0) + 1; });
     let status = {};
     try {
-      const got = await api('/visit/prep/status', { body: { course_ids: list.map(c => String(c.id)) } });
+      const got = await api('/visit/prep/status', { body: { course_ids: theirs.concat(mine).map(c => String(c.id)) } });
       (got.courses || []).forEach(r => { status[r.course_id] = r; });
     } catch (_) { status = {}; }
-    S.visit.prepPicked = S.visit.prepPicked || new Set();
-    const picked = S.visit.prepPicked;
+    if (location.hash.indexOf('#/prep') !== 0) return;
+
+    const rows = list => list.map(c => {
+      const r = status[String(c.id)] || {};
+      const who = (c.teachers || []).join(', ');
+      return `<tr><td class="gwPick"><input type="checkbox" data-prep="${esc(c.id)}"
+          ${picked.has(String(c.id)) ? 'checked' : ''} aria-label="Get ${esc(prepName(c))} ready"></td>
+        <td><b>${esc(prepName(c))}</b>
+          <span class="vsPrepWho">${esc([c.code, who, c.term_label].filter(Boolean).join(' · '))}</span></td>
+        <td>${r.prepared_at ? esc(when(r.prepared_at)) + ((r.errors || []).length
+          ? ' ' + pill(n1(r.errors.length, 'problem'), 'v-warn') : '')
+          : '<span class="muted">not yet</span>'}</td>
+        <td><a class="btn sm" href="#/c/${esc(c.id)}/visit">Report card</a></td></tr>`;
+    }).join('');
+    const table = (list, caption) => `<table class="gwTable"><caption class="srOnly">${esc(caption)}</caption>
+      <thead><tr><th scope="col" class="gwPick"><span class="srOnly">Pick</span></th><th scope="col">Course</th>
+        <th scope="col">Last looked at</th><th scope="col"></th></tr></thead>
+      <tbody>${rows(list)}</tbody></table>`;
 
     host.innerHTML = `<div class="sectionHead">
         <h2>Get courses ready for a visit</h2>
@@ -478,26 +514,31 @@
         and PDF files (converting old .ppt and .doc files), and checks the syllabus for the required statements.
         It reads Canvas and writes only to this computer. Leave the CourseForge Design window open while it runs;
         a large course can take several minutes.</p>
+
+      <form class="homeSearch vsPrepSearch" id="prepSearchForm" role="search" aria-label="Find the instructor's courses">
+        <label for="prepSearchQ" class="homeSearchLabel">Find the instructor's courses</label>
+        <div class="homeSearchRow">
+          <input type="search" id="prepSearchQ" autocomplete="off" spellcheck="false"
+            placeholder="Instructor's name, course name, code like ENG 1113, or paste the course's Canvas link"
+            value="${esc(S.visit.prepQ || '')}">
+          <button class="btn primary" type="submit" id="prepSearchGo">Search</button>
+        </div>
+      </form>
+      <div id="prepSearchOut" aria-live="polite"></div>
+
       <div class="rpPick">
-        <div class="rpPickHead"><b>${esc(n1(list.length, 'course'))}</b>
-          <span class="hint">${esc(term || 'all terms')}</span><span class="spacer"></span>
+        <div class="rpPickHead"><b>${theirs.length ? esc(n1(theirs.length, 'course')) + ' on the list' : 'The list is empty'}</b>
+          <span class="spacer"></span>
           <label class="tick"><input type="checkbox" id="prepPdfs" checked> Also repair copies of the PDFs here
             <span class="hint">(slower, and the report card is fuller for it)</span></label>
           <button class="btn primary" type="button" id="prepGo">Get them ready</button>
           <span class="hint" id="prepEta"></span></div>
-        <table class="gwTable"><caption class="srOnly">Courses, and when each was last looked at</caption>
-          <thead><tr><th scope="col" class="gwPick"><span class="srOnly">Pick</span></th><th scope="col">Course</th>
-            <th scope="col">Last looked at</th><th scope="col"></th></tr></thead>
-          <tbody>${list.map(c => {
-            const r = status[String(c.id)] || {};
-            return `<tr><td class="gwPick"><input type="checkbox" data-prep="${esc(c.id)}"
-                ${picked.has(String(c.id)) ? 'checked' : ''} aria-label="Get ${esc(prepName(c))} ready"></td>
-              <td><b>${esc(prepName(c))}</b></td>
-              <td>${r.prepared_at ? esc(when(r.prepared_at)) + ((r.errors || []).length
-                ? ' ' + pill(n1(r.errors.length, 'problem'), 'v-warn') : '')
-                : '<span class="muted">not yet</span>'}</td>
-              <td><a class="btn sm" href="#/c/${esc(c.id)}/visit">Report card</a></td></tr>`;
-          }).join('') || '<tr><td colspan="4" class="muted">No courses in this term.</td></tr>'}</tbody></table>
+        ${theirs.length ? table(theirs, 'The courses to get ready, and when each was last looked at')
+          : `<p class="vsPrepEmpty">Search above for the instructor who is coming in, by name or by course, and add
+              their courses here. A course you add stays on this list and on the home page.</p>`}
+        ${mine.length ? `<details class="vsPrepMine"${theirs.length ? '' : ' open'}>
+            <summary>Your own courses in ${esc(term || 'every term')} (${mine.length})</summary>
+            ${table(mine, 'Your own courses, and when each was last looked at')}</details>` : ''}
       </div>`;
 
     const go = $('#prepGo');
@@ -526,6 +567,88 @@
           if (location.hash.indexOf('#/prep') === 0) openPrep();
         });
     };
+
+    // ---- the search
+    const onList = id => theirs.some(c => String(c.id) === String(id));
+    const add = async row => {
+      try { await api('/course-search/open', { body: row }); }
+      catch (err) { setStatus('could not keep it on the list: ' + firstLine(err.message), 'err'); return; }
+      S.courses = (S.courses || []).filter(c => String(c.id) !== String(row.id)).concat([{ ...row, found: true }]);
+      S.visit.prepAdded = [String(row.id)].concat(S.visit.prepAdded.filter(x => x !== String(row.id)));
+      picked.add(String(row.id));                         // added in order to be got ready
+      setStatus('added: ' + (row.title || row.name || 'the course'), 'ok');
+      announce((row.title || row.name || 'The course') + ' was added to the list and ticked');
+      openPrep();
+    };
+    const paintResults = result => {
+      const out = $('#prepSearchOut');
+      if (!out) return;
+      const found = result.courses || [];
+      const notes = (result.notes || []).map(n => `<p class="hint">${esc(n)}</p>`).join('');
+      if (!found.length) {
+        out.innerHTML = `<p class="hint">Nothing matched “${esc(result.q || '')}”. Try the instructor's last name,
+          the course code, or paste the course's link from Canvas.</p>` + notes;
+        return;
+      }
+      out.innerHTML = `<div class="pickList homeResults vsPrepResults">${found.map((c, i) => {
+        const bits = [c.term_label || c.term, (c.teachers || []).join(', ')].filter(Boolean);
+        const have = onList(c.id);
+        return `<div class="pickRow vsPrepRow" title="${esc(c.name || '')}">
+          <span class="pickCode">${esc(c.code || '')}</span>
+          <span><span class="nm">${esc(c.name || c.title || ('Course ' + c.id))}</span>
+            <span class="sub">${esc(bits.join(' · '))}</span></span>
+          <span class="rt">${have ? pill('on the list', 'v-pass')
+            : `<button type="button" class="btn sm" data-add="${i}"
+                aria-label="Add ${esc(c.name || c.title || 'this course')} to the list">Add to the list</button>`}</span>
+        </div>`;
+      }).join('')}</div>
+      ${found.filter(c => !onList(c.id)).length > 1
+        ? `<div class="bdActs"><button type="button" class="btn sm" id="prepAddAll">Add all ${found.filter(c => !onList(c.id)).length} to the list</button>
+            <span class="hint">For an instructor with several courses.</span></div>` : ''}` + notes;
+      out.querySelectorAll('[data-add]').forEach(btn => { btn.onclick = () => add(found[+btn.dataset.add]); });
+      const allBtn = $('#prepAddAll');
+      if (allBtn) allBtn.onclick = async () => {
+        allBtn.disabled = true;
+        for (const row of found.filter(c => !onList(c.id))) {
+          try { await api('/course-search/open', { body: row }); } catch (_) { continue; }
+          S.courses = (S.courses || []).filter(c => String(c.id) !== String(row.id)).concat([{ ...row, found: true }]);
+          S.visit.prepAdded = [String(row.id)].concat(S.visit.prepAdded.filter(x => x !== String(row.id)));
+          picked.add(String(row.id));
+        }
+        setStatus('added to the list and ticked', 'ok');
+        openPrep();
+      };
+    };
+    const search = async q => {
+      q = String(q || '').trim();
+      S.visit.prepQ = q;
+      const out = $('#prepSearchOut');
+      if (!q) { S.visit.prepResult = null; if (out) out.innerHTML = ''; return; }
+      const btn = $('#prepSearchGo');
+      if (btn) btn.disabled = true;
+      if (out) out.innerHTML = '<p class="hint">Searching Canvas…</p>';
+      const seq = (S.visit.prepSeq = (S.visit.prepSeq || 0) + 1);
+      try {
+        const result = await api('/course-search?q=' + encodeURIComponent(q));
+        if (seq !== S.visit.prepSeq) return;
+        S.visit.prepResult = result;
+        // A pasted Canvas link names exactly one course: it goes straight on the list.
+        if (result.direct && (result.courses || []).length === 1 && !onList(result.courses[0].id)) {
+          add(result.courses[0]);
+          return;
+        }
+        paintResults(result);
+      } catch (err) {
+        if (seq !== S.visit.prepSeq) return;
+        if (out) out.innerHTML = `<p class="callout bad">${esc(firstLine(err.message))}</p>`;
+      } finally {
+        const again = $('#prepSearchGo');
+        if (again) again.disabled = false;
+      }
+    };
+    $('#prepSearchForm').onsubmit = ev => { ev.preventDefault(); search($('#prepSearchQ').value); };
+    if (S.visit.prepResult) paintResults(S.visit.prepResult);
+    if (!theirs.length && !S.visit.prepResult) $('#prepSearchQ').focus();
   }
 
   registerArea({ id: 'visit', label: 'Visit', zone: 'visit', open: openVisit, badge: () => null });

@@ -123,6 +123,55 @@ class NotLoggedIn(ClaudeError):
         ))
 
 
+class UsageLimit(ClaudeError):
+    """Claude is signed in, but the account has used up its allowance for now.
+
+    Not the same errand as signing in: nothing is wrong with the set-up, and
+    the fix is to wait. The message is already a sentence for the person.
+    """
+
+    def __init__(self, raw: str = ""):
+        self.raw = " ".join(str(raw or "").split())[:300]
+        self.resets = limit_resets(self.raw)
+        super().__init__(
+            "Claude's usage limit has been reached for now"
+            + (f" (it resets {self.resets})" if self.resets else "")
+            + ". Nothing is wrong with the sign-in. Everything that does not need Claude still "
+              "works; try this again once the limit resets.")
+
+
+# What the Claude CLI and the API say when the allowance has run out. Matched on
+# the error text only, never on a reply's own words.
+_LIMIT = re.compile(
+    r"usage limit|hit your (?:\w+[- ]?){0,3}limit|limit reached|rate[ _-]?limit|"
+    r"out of (?:extra )?usage|\b429\b|quota (?:exceeded|reached)", re.I)
+_RESETS = re.compile(r"resets?\s+(?:at\s+)?([^.|\n(]{3,40})", re.I)
+_EPOCH = re.compile(r"\|\s*(\d{10})\b")
+
+
+def is_usage_limit(text: str) -> bool:
+    return bool(_LIMIT.search(str(text or "")))
+
+
+def limit_resets(text: str) -> str:
+    """When the limit lifts, in the CLI's own words ("8:20pm"), or from the
+    timestamp older versions append ("...limit reached|1765412345")."""
+    text = str(text or "")
+    hit = _RESETS.search(text)
+    if hit:
+        return "at " + hit.group(1).strip(" ·-").rstrip(")")
+    stamp = _EPOCH.search(text)
+    if stamp:
+        try:
+            from datetime import datetime
+            when = datetime.fromtimestamp(int(stamp.group(1)))
+            hour = when.strftime("%I:%M %p").lstrip("0")
+            return f"at {hour}" + ("" if when.date() == datetime.now().date() else when.strftime(" on %b %d"))
+        except (OverflowError, OSError, ValueError):
+            return ""
+    return ""
+
+
 @dataclass
 class ClaudeResult:
     text: str
@@ -156,7 +205,8 @@ def cli_path() -> str:
 
 def doctor() -> dict:
     """Check that the CLI exists and is authenticated. Cheap, no model call."""
-    info: dict = {"cli": None, "version": None, "logged_in": False, "detail": ""}
+    info: dict = {"cli": None, "version": None, "logged_in": False, "detail": "",
+                  "limited": False, "resets": ""}
     try:
         info["cli"] = cli_path()
     except ClaudeError as exc:
@@ -175,6 +225,9 @@ def doctor() -> dict:
         info["detail"] = result.text.strip()[:200] or "no output"
     except NotLoggedIn as exc:
         info["detail"] = str(exc)
+    except UsageLimit as exc:
+        # Signed in, and out of allowance: a different banner from "not signed in".
+        info.update(logged_in=True, limited=True, resets=exc.resets, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         info["detail"] = f"{type(exc).__name__}: {exc}"
     return info
@@ -473,6 +526,8 @@ def run(prompt: str, model: str = "opus", timeout_s: int = 600,
     if "not logged in" in (stdout + stderr).lower():
         raise NotLoggedIn()
     if not stdout:
+        if is_usage_limit(stderr):
+            raise UsageLimit(stderr)
         raise ClaudeError(f"Claude produced no output (exit {code}). {stderr[:400]}")
 
     envelope = _envelope(stdout)
@@ -481,6 +536,8 @@ def run(prompt: str, model: str = "opus", timeout_s: int = 600,
         message = str(envelope.get("result") or stderr or "unknown error")
         if "not logged in" in message.lower():
             raise NotLoggedIn()
+        if is_usage_limit(message):
+            raise UsageLimit(message)
         raise ClaudeError(f"Claude returned an error: {message[:500]}")
 
     text = str(envelope.get("result") or "")

@@ -42,6 +42,27 @@
 #boClearPlan .callout ul{margin:6px 0 0;padding-left:18px}
 @media (max-width:1000px){.boDates{grid-template-columns:1fr}}
 
+/* The shape of the term: which term, what a number of weeks counts, weeks or units. */
+.boTermPick{max-width:560px}
+.boTermPick[hidden],.boUnits[hidden]{display:none}   /* .bdField sets display, which beats [hidden] */
+.boWeeksBox{display:flex;flex-direction:column;gap:6px}
+.boCount,.boUnitWeeks{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.boCount legend,.boUnitWeeks legend{font-size:11.5px;font-weight:650;color:var(--muted);padding:0;margin-bottom:2px}
+.boCount .tick{color:var(--ink)}
+.boCount input:focus-visible,.boUnits .tick input:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.boOrg{min-height:100%}
+.boOrg[aria-checked="true"] b::after{content:" · chosen";font-weight:400;color:var(--muted)}
+.boOrg:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.boUnits{display:flex;flex-direction:column;gap:10px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:var(--radius);background:var(--panel);max-width:860px}
+.boUnitCount{max-width:200px}
+.boUnits .tick{color:var(--ink)}
+.boUnitRow{display:flex;flex-wrap:wrap;gap:8px 12px}
+.boUnitW{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--ink)}
+.boUnitW input{width:64px;padding:5px 7px;border:1px solid var(--rule);border-radius:var(--radius);
+  background:var(--panel);color:var(--ink);font:inherit;font-size:13px}
+.boUnitW input:focus-visible{outline:2px solid var(--zone);outline-offset:1px}
+
 .boTemplate{max-width:860px;margin-top:26px;padding-top:14px;border-top:1px solid var(--line)}
 .boTemplate .gwH{margin-top:0}
 .boTplNow{margin:0 0 10px;font-size:13px;line-height:1.6;max-width:72ch}
@@ -92,3 +113,6 @@
 #boPlan .gwTable tbody th{font-size:13px;text-transform:none;letter-spacing:0;color:var(--ink)}
 
 @media print{.boSteps,.boPanel .bdActs,.boActs{display:none}}
+
+.boExtra{margin:0 0 16px}
+.boExtra:empty{display:none}

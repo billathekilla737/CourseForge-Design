@@ -125,7 +125,7 @@
     const did = sync.did || sync.action || '';
     if (did === 'diverged') {
       const who = sync.remote_machine || 'another computer';
-      host.innerHTML = `<div class="callout warn">Unpublished drafts also changed on
+      host.innerHTML = `<div class="callout warn">Unpublished drafts, or the course build, also changed on
         ${esc(String(who))}. Nothing has been overwritten yet: choose which copy to keep.
         <div class="foot" style="margin-top:.6rem">
           <button class="btn" id="bdTakeRemote" type="button">Use the Canvas copy</button>
@@ -140,7 +140,7 @@
         const warn = document.createElement('p');
         warn.className = 'hint';
         warn.setAttribute('role', 'status');
-        warn.textContent = 'This replaces the drafts on this computer with the copy from ' + who
+        warn.textContent = 'This replaces the drafts and the course build on this computer with the copy from ' + who
           + '. A draft that exists only here is deleted. Click again to go ahead.';
         remote.closest('.callout').appendChild(warn);
       };
@@ -153,7 +153,10 @@
       return;
     }
     if (did === 'picked_up' || did === 'seeded' || did === 'sent' || did === 'in_sync') {
-      host.innerHTML = '<p class="hint">Drafts are saved here and copied to your Canvas files, so another PC signed in as you can pick them up.</p>';
+      // What could not be carried from the other PC is said, not dropped in silence.
+      const left = (sync.buildout_left_out && sync.buildout_left_out.sentence) || '';
+      host.innerHTML = '<p class="hint">Drafts and the course build are saved here and copied to your Canvas files, so another PC signed in as you can pick them up.</p>'
+        + (left ? `<div class="callout warn">${esc(left)}</div>` : '');
       return;
     }
     host.innerHTML = '';
@@ -461,6 +464,7 @@
         Editing it here does not change what is in Canvas. To put a second copy in the course,
         use Draft it again with Claude below: that makes a new draft and leaves this one as it is.</div>` : ''}
       <div class="bdChips" id="bdChips"></div>
+      <div id="bdRepairBox"></div>
       <div class="bdPanes">
         <section aria-labelledby="bdPrevH">
           <h3 id="bdPrevH" class="gwH">How it will read</h3>
@@ -705,6 +709,8 @@
         note: 'Removes the draft here and the copy in your Canvas files. Nothing in the course changes.' });
     };
 
+    buildRepair(courseId, draftId, body, record, preview, { isDirty, saveAll, area });
+
     if (opts.focus) {
       const el = q('#' + opts.focus);
       if (el) el.focus();
@@ -732,6 +738,259 @@
         if (id && id !== draftId) location.hash = '#/c/' + courseId + '/build/draft/' + id;
         else if (body.isConnected) buildReview(courseId, draftId, body, { focus: 'bdTitleH' });
       }, { autoClose: true });
+  }
+
+  /* ------------------------------------------------- fix what was found */
+  /* Beside the checks: one button that fixes what the checks found without
+     changing a word a reader sees, then says in plain words what it fixed and
+     what is still to do. A picture with no description is never guessed: a
+     box per picture asks the designer what it shows and saves that into the
+     page through the ordinary save, then checks again. Nothing here reaches
+     Canvas. The last result is kept so it survives the repaint. */
+  function buildRepair(courseId, draftId, body, record, preview, ctx) {
+    const host = body.querySelector('#bdRepairBox');
+    if (!host) return;
+    const findings = record.findings || {};
+    const style = findings.style || {};
+    const quiz = findings.quiz;
+    const failing = (style.failed || []).length + ((quiz && quiz.failed) || []).length;
+    const last = S.buildArea.repaired && S.buildArea.repaired.id === draftId ? S.buildArea.repaired.res : null;
+    const altBad = (style.chips || []).some(c => c.id === 'alt' && c.state === 'fail');
+    if (!failing && !last) { host.innerHTML = ''; return; }
+    host.innerHTML = `<section class="bdRepair" aria-labelledby="bdRepairH">
+        <h3 id="bdRepairH" class="gwH" tabindex="-1">${failing ? 'Fix what the checks found' : 'The checks pass'}</h3>
+        ${failing ? `<p class="muted">Fixes what can be fixed without changing a single word a reader sees.
+          What code can fix exactly is fixed first; Claude is asked only for what is left, and its fix is
+          thrown away if any word changes. Saved on this computer only; nothing is sent to Canvas.</p>
+        <div class="bdActs">
+          <button class="btn ai" type="button" id="bdRepairGo">Fix what the checks found</button>
+        </div>` : ''}
+        <div id="bdRepairSaid" class="bdRepairSaid" role="status">${last ? buildRepairSaid(last) : ''}</div>
+        <div id="bdPics"></div>
+      </section>`;
+    const go = host.querySelector('#bdRepairGo');
+    if (go) {
+      go.onclick = async () => {
+        let rec = record;
+        if (ctx.isDirty()) {
+          try { rec = await ctx.saveAll(); }
+          catch (err) { setStatus('could not save your changes first: ' + firstLine(err.message), 'err'); return; }
+          if (!body.isConnected) return;
+        }
+        buildRepairRun(courseId, draftId, body, rec, {});
+      };
+    }
+    if (altBad) buildPictures(courseId, draftId, body, host.querySelector('#bdPics'), preview, ctx);
+  }
+
+  /* The result, readable without knowing HTML: what was fixed, what Claude
+     fixed, anything not kept, and what is still to do and where. */
+  function buildRepairSaid(res) {
+    const list = items => `<ul class="bdRepairList">${items.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
+    const out = [];
+    if ((res.fixed || []).length) out.push(`<p><b>Fixed:</b></p>${list(res.fixed)}`);
+    if ((res.claude_fixed || []).length) out.push(`<p><b>Claude fixed, without changing a word:</b></p>${list(res.claude_fixed)}`);
+    if (res.thrown_away) out.push(`<p class="bdRepairNot"><b>Not kept:</b> ${esc(res.thrown_away)}</p>`);
+    if ((res.todo || []).length) {
+      out.push(`<p><b>Still to do:</b></p>${list(res.todo.map(t => t.what))}`);
+      (res.next || []).forEach(s => out.push(`<p class="bdRepairNext">${esc(s)}</p>`));
+    }
+    if (!out.length) out.push(`<p>${esc(res.said || '')}</p>`);
+    else if (res.passes) out.push('<p><b>Every check passes now.</b></p>');
+    return out.join('');
+  }
+
+  /* Start the fix. A draft whose text was changed by hand answers 409 before
+     anything changes, and the person chooses, as with Draft it again. */
+  function buildRepairRun(courseId, draftId, body, record, ask) {
+    const url = buildBase(courseId) + '/drafts/' + encodeURIComponent(draftId) + '/repair';
+    const title = 'Fixing “' + buildClamp(record.title || '', 40) + '”';
+    setStatus('fixing what the checks found…');
+    api(url, { body: ask || {} }).then(started => {
+      runJob(title, () => Promise.resolve(started), res => {
+        S.buildArea.state = null;
+        S.buildArea.repaired = { id: draftId, res: res || {} };
+        const said = (res && res.said) || 'Done. Nothing was sent to Canvas.';
+        setStatus(firstLine(said), 'ok');
+        announce(said);
+        if (body.isConnected) buildReview(courseId, draftId, body, { quiet: true, focus: 'bdRepairH' });
+      }, { autoClose: true });
+    }).catch(err => {
+      if (err.status === 409 && err.body) return buildRepairAsk(courseId, draftId, body, record, err.body);
+      setStatus('could not fix it: ' + firstLine(err.message), 'err');
+    });
+  }
+
+  function buildRepairAsk(courseId, draftId, body, record, info) {
+    const safe = info.safe || [];
+    const dialog = openModal(`
+      <h3>Your own changes</h3>
+      <p>You have changed the text of “${esc(record.title || '')}” by hand.</p>
+      ${safe.length ? `<p>These can be fixed without touching a word of yours:</p>
+        <ul class="bdProblems">${safe.map(s => `<li>${esc(s)}</li>`).join('')}</ul>`
+        : '<p>Nothing on it can be fixed without Claude.</p>'}
+      <p class="muted">The rest needs Claude to rework how the page is put together. Claude is told to change
+        no words, and its fix is thrown away if a single word a reader sees changes. Nothing is sent to Canvas
+        either way.</p>
+      <div class="foot">
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-fix="cancel">Cancel</button>
+        ${safe.length ? '<button class="btn primary" type="button" data-fix="safe" autofocus>Fix only those</button>' : ''}
+        <button class="btn ai" type="button" data-fix="claude"${safe.length ? '' : ' autofocus'}>Let Claude fix the rest too</button>
+      </div>`, { cls: 'narrow', label: 'Your own changes' });
+    dialog.querySelectorAll('[data-fix]').forEach(btn => {
+      btn.onclick = () => {
+        const pick = btn.dataset.fix;
+        closeModal();
+        if (pick === 'safe') buildRepairRun(courseId, draftId, body, record, { mode: 'safe' });
+        else if (pick === 'claude') buildRepairRun(courseId, draftId, body, record, { let_claude: true });
+        else setStatus('nothing was changed', 'ok');
+      };
+    });
+  }
+
+  /* An alt text written into the HTML: quotes, angle brackets, ampersands and
+     anything outside plain ASCII as entities, so the checks stay happy. */
+  function altEscape(text) {
+    let out = '';
+    for (const ch of String(text)) {
+      const cp = ch.codePointAt(0);
+      if (ch === '&') out += '&amp;';
+      else if (ch === '"') out += '&quot;';
+      else if (ch === '<') out += '&lt;';
+      else if (ch === '>') out += '&gt;';
+      else if (cp > 126 || cp < 32) out += '&#' + cp + ';';
+      else out += ch;
+    }
+    return out;
+  }
+  /* Set the description of the picture at `index`, counted the way the
+     checks count pictures (every <img> in order). */
+  function setAlt(html, index, text) {
+    let i = -1;
+    return String(html).replace(/<img\b([^>]*)>/gi, (tag, attrs) => {
+      i += 1;
+      if (i !== index) return tag;
+      const val = altEscape(text);
+      const rx = /(\s)alt\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i;
+      if (rx.test(attrs)) return '<img' + attrs.replace(rx, (m, sp) => sp + 'alt="' + val + '"') + '>';
+      return '<img alt="' + val + '"' + attrs + '>';
+    });
+  }
+
+  async function buildPictures(courseId, draftId, body, host, preview, ctx) {
+    if (!host) return;
+    let pics;
+    try {
+      pics = (await api(buildBase(courseId) + '/drafts/' + encodeURIComponent(draftId) + '/pictures')).pictures || [];
+    } catch (err) {
+      if (host.isConnected) host.innerHTML = `<p class="muted">The pictures could not be listed: ${esc(firstLine(err.message))}</p>`;
+      return;
+    }
+    if (!host.isConnected) return;
+    const bad = pics.filter(p => p.problem);
+    if (!bad.length) { host.innerHTML = ''; return; }
+    // The pictures as the preview shows them (already made safe by the server).
+    const tpl = document.createElement('template');
+    tpl.innerHTML = (preview && preview.html) || '';
+    const shown = Array.from(tpl.content.querySelectorAll('img'));
+    const canShow = shown.length === pics.length;
+    host.innerHTML = `<fieldset class="bdPicsBox">
+        <legend>Say what each picture shows</legend>
+        <p class="muted">A short description for a student who cannot see it: what the picture shows and why it
+          is there, in at most 110 letters. Not the file name. If it only decorates the page, tick the box instead.</p>
+        ${bad.map(p => {
+          const n = p.index + 1;
+          return `<div class="bdPic" data-pic="${p.index}">
+            <div class="bdPicShow" id="bdPicShow${n}">${canShow ? '' : '<span class="muted">This picture cannot be shown here. See How it will read below.</span>'}</div>
+            <div class="bdPicFields">
+              <label class="bdField"><span>Picture ${n}: what does it show?</span>
+                <input type="text" maxlength="110" data-picalt="${p.index}" aria-describedby="bdPicNote${n}"
+                  value="${esc(p.problem === 'long' ? (p.alt || '') : '')}"></label>
+              <span class="bdHint" id="bdPicNote${n}">${esc(p.words)}${p.problem === 'filename' && p.alt
+                ? ' (' + esc(p.alt) + ')' : ''}</span>
+              <label class="tick"><input type="checkbox" data-picdeco="${p.index}">
+                It is only decoration: it shows nothing a student needs</label>
+            </div></div>`;
+        }).join('')}
+        <div class="bdActs">
+          <button class="btn primary" type="button" id="bdPicSave">Save the descriptions and re-check</button>
+          <span class="hint" id="bdPicHint">Saved on this computer only; nothing is sent to Canvas.</span>
+        </div>
+      </fieldset>`;
+    if (canShow) {
+      bad.forEach(p => {
+        const img = shown[p.index];
+        const box = host.querySelector('#bdPicShow' + (p.index + 1));
+        if (!img || !box || !img.getAttribute('src')) {
+          if (box) box.innerHTML = '<span class="muted">This picture cannot be shown here.</span>';
+          return;
+        }
+        const src = img.getAttribute('src');
+        const copy = document.createElement('img');
+        copy.alt = '';
+        copy.loading = 'lazy';
+        // A picture kept somewhere else on the web is not loaded into this page.
+        // An empty square tells the designer nothing, so say so and give the way to see it.
+        copy.onerror = () => {
+          if (!box.isConnected) return;
+          let name = String(src).split(/[?#]/)[0].split('/').pop() || 'the picture';
+          try { name = decodeURIComponent(name); } catch (e) { /* keep it as written */ }
+          box.innerHTML = '<span class="muted">This picture cannot be shown here.</span> '
+            + (/^https?:\/\//i.test(src)
+              ? `<a href="${esc(src)}" target="_blank" rel="noopener">Open ${esc(name)} (opens in a new tab)</a>`
+              : `<span class="muted">${esc(name)}</span>`);
+        };
+        copy.src = src;
+        box.appendChild(copy);
+      });
+    }
+    host.querySelectorAll('[data-picdeco]').forEach(box => {
+      box.addEventListener('change', () => {
+        const input = host.querySelector('[data-picalt="' + box.dataset.picdeco + '"]');
+        if (input) input.disabled = box.checked;
+      });
+    });
+    host.querySelector('#bdPicSave').onclick = () => {
+      let html = ctx.area.value;
+      let count = 0;
+      for (const p of bad) {
+        const input = host.querySelector('[data-picalt="' + p.index + '"]');
+        const deco = host.querySelector('[data-picdeco="' + p.index + '"]');
+        const text = input ? input.value.trim() : '';
+        if (deco && deco.checked) { html = setAlt(html, p.index, ''); count += 1; continue; }
+        if (!text) continue;
+        if (/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(text)) {
+          setStatus('picture ' + (p.index + 1) + ': say what it shows, not its file name', 'err');
+          input.focus();
+          return;
+        }
+        html = setAlt(html, p.index, text);
+        count += 1;
+      }
+      if (!count) {
+        setStatus('type what a picture shows first, or tick that it is only decoration', 'err');
+        const first = host.querySelector('[data-picalt]');
+        if (first) first.focus();
+        return;
+      }
+      const btn = host.querySelector('#bdPicSave');
+      btn.disabled = true;
+      api(buildBase(courseId) + '/drafts', { body: { id: draftId, html } }).then(res => {
+        S.buildArea.state = null;
+        const ok = res && res.draft && res.draft.findings && res.draft.findings.ok;
+        const said = (count === 1 ? 'The description is saved' : count + ' descriptions are saved')
+          + ' and the checks ran again. ' + (ok ? 'Every check passes now.' : 'Some checks still need a fix.')
+          + ' Nothing was sent to Canvas.';
+        S.buildArea.repaired = { id: draftId, res: { said, passes: !!ok, fixed: [], todo: [] } };
+        setStatus(firstLine(said), 'ok');
+        announce(said);
+        if (body.isConnected) buildReview(courseId, draftId, body, { quiet: true, focus: 'bdRepairH' });
+      }).catch(err => {
+        btn.disabled = false;
+        setStatus('could not save the descriptions: ' + firstLine(err.message), 'err');
+      });
+    };
   }
 
   /* ------------------------------------------------------ question editor */

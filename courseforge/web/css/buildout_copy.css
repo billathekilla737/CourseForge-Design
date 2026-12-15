@@ -1,0 +1,20 @@
+/* buildout_copy.css: "The instructor's other sections" box on the last step.
+   Colour tokens from style.css only. */
+.bcBox .bcSecs { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .75rem; margin: .75rem 0; }
+.bcBox .bcSecs legend { padding: 0 .25rem; font-weight: 600; color: var(--ink); }
+.bcBox .bcList { list-style: none; margin: 0; padding: 0; }
+.bcBox .bcRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem;
+  padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.bcBox .bcRow:last-child { border-bottom: 0; }
+.bcBox .bcMeta, .bcBox .bcText { color: var(--muted); }
+.bcBox .bcWhere { display: inline-flex; flex-wrap: wrap; gap: .4rem; align-items: baseline; }
+.bcBox .bcLinks { margin-left: auto; display: inline-flex; gap: .5rem; align-items: baseline; }
+.bcBox .bcReplace { flex-basis: 100%; margin-left: 1.6rem; }
+.bcBox .bcAdd { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; margin: .75rem 0; }
+.bcBox .bcAdd label { flex-basis: 100%; font-weight: 600; color: var(--ink); }
+.bcBox .bcLink { flex: 1 1 22rem; min-width: 12rem; padding: .35rem .5rem; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--muted); border-radius: 4px; }
+.bcBox .bcLink:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+.bcBox .bcH { margin: .75rem 0 .25rem; font-size: 1rem; color: var(--ink); }
+.bcBox .bcWhy { display: block; color: var(--muted); }
+.bcBox .bcResult:empty { display: none; }

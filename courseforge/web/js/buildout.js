@@ -21,9 +21,28 @@
   window.Studio = window.Studio || {};
   Studio.buildTabs = Studio.buildTabs || [];
   S.buildout = S.buildout || {};
+  /* Plug-in points for the build-out's feature scripts, which load after this
+     one (docs/BUILDOUT-EXTENSIONS.md). Each entry is fn(cid, st, el, tools):
+     it paints into its own box `el` on that step. tools.repaint(state?) draws
+     the step again, with a fresh state if one is given. */
+  Studio.buildout = Studio.buildout || {};
+  Studio.buildout.writeExtras = Studio.buildout.writeExtras || [];     // on the Write step
+  Studio.buildout.canvasExtras = Studio.buildout.canvasExtras || [];   // on the Put it in Canvas step
 
   const base = cid => '/build/' + encodeURIComponent(cid) + '/course';
   const n1 = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  /* The shape of the term: a course by weeks or by units. In a course by units
+     plan.units holds them, each piece's `week` is its unit's number, and every
+     word on screen says Unit. */
+  const byUnits = st => !!(st && st.plan && st.plan.by === 'units' && (st.plan.units || []).length);
+  const slotWord = st => (byUnits(st) ? 'Unit' : 'Week');
+  /* The term a date falls in, the way the college calendar names it. */
+  const termOf = iso => {
+    const m = /^(\d{4})-(\d{2})/.exec(String(iso || ''));
+    if (!m) return '';
+    const mo = +m[2];
+    return (mo >= 8 ? 'Fall ' : mo <= 4 ? 'Spring ' : 'Summer ') + m[1];
+  };
   const STEPS = [
     { id: 'setup', label: 'Set up' },
     { id: 'outline', label: 'Outline' },
@@ -136,6 +155,19 @@
     };
     const missing = [['title', 'the title'], ['code', 'the course code'], ['instructor', 'who teaches it']]
       .filter(([k]) => !pick(k)).map(([, word]) => word);
+    // The shape of the term. A format from the college calendar is pre-picked for
+    // a new plan (how it meets, and the start nearest Canvas's), and gives the dates.
+    const formats = st.formats || [];
+    const fmtId = plan.weeks ? (info.format_id || '') : (st.format_suggested || '');
+    const fmtNow = formats.find(f => f.id === fmtId) || null;
+    const startVal = (!plan.weeks && fmtNow && !S.buildout.preferCanvas) ? fmtNow.start : pick('start');
+    const endVal = plan.weeks ? info.end : ((fmtNow && startVal === fmtNow.start) ? fmtNow.end : '');
+    S.buildout.by = byUnits(st) ? 'units' : (plan.by || 'weeks');
+    const units = (plan.units || []).filter(u => u.kind === 'unit');
+    const unitCount = units.length || 6;
+    const given = plan.unit_weeks_given || [];
+    const unitWords = st.level_units || {};
+    const lvText = (l, u) => (u && unitWords[l.id]) ? unitWords[l.id] : l;
     body.innerHTML = `
       ${plan.weeks ? stepsRow(st, 'setup') : ''}
       <form class="bdForm boForm" id="boForm" novalidate>
@@ -147,12 +179,12 @@
           <legend>How far to go today</legend>
           <div class="boLevelRow" role="radiogroup" aria-label="How far to go today">${(st.levels || []).map(l => `
             <button type="button" class="bdLook boLevel" role="radio" data-level="${esc(l.id)}"
-              aria-checked="${l.id === level}"><b>${esc(l.label)}</b>
-              <span class="bdHint">${esc(l.blurb)}</span></button>`).join('')}</div>
+              aria-checked="${l.id === level}"><b>${esc(lvText(l, S.buildout.by === 'units').label)}</b>
+              <span class="bdHint">${esc(lvText(l, S.buildout.by === 'units').blurb)}</span></button>`).join('')}</div>
         </fieldset>
-        <label class="bdField boBuilt" id="boBuiltWrap" hidden><span>How many weeks to build fully</span>
+        <label class="bdField boBuilt" id="boBuiltWrap" hidden><span id="boBuiltLabel">How many weeks to build fully</span>
           <input id="boBuilt" type="number" min="1" max="30" step="1" value="${v((plan.options || {}).built_weeks > 0 && (plan.options || {}).built_weeks !== st.all_weeks ? (plan.options || {}).built_weeks : 3)}">
-          <span class="bdHint">Counted from week 1. The other weeks get their overview page.</span></label>
+          <span class="bdHint" id="boBuiltHint">Counted from week 1. The other weeks get their overview page.</span></label>
 
         <section class="boCanvas" aria-labelledby="boCanvasH">
           <h3 id="boCanvasH" class="gwH">This course in Canvas</h3>
@@ -190,20 +222,56 @@
             <span class="bdHint">Canvas does not give this app anyone's email. Left empty, the syllabus has a marked blank.</span></label>
         </div>
 
+        <label class="bdField boTermPick" id="boTermWrap" hidden><span>Which term is this course in?</span>
+          <select id="boTerm"></select>
+          <span class="bdHint" id="boTermHint"></span></label>
         <div class="boDates">
           <label class="bdField"><span>First day of class</span>
-            <input id="boStart" type="date" required value="${v(pick('start'))}">
-            ${said.start && !info.start ? `<span class="bdHint">From ${esc(said.start)}. Check it: that can be the day the course opens, not the first class.</span>` : ''}</label>
+            <input id="boStart" type="date" required value="${v(startVal)}">
+            ${said.start && !info.start ? `<span class="bdHint">Canvas says ${esc(shortDay(pick('start')) || pick('start'))} (from ${esc(said.start)}). Check it: that can be the day the course opens, not the first class.</span>` : ''}</label>
           <label class="bdField"><span>Last day of the term <span class="boOpt">(optional)</span></span>
-            <input id="boEnd" type="date" value="${plan.weeks ? v(info.end) : ''}">
+            <input id="boEnd" type="date" value="${v(endVal)}">
             <span class="bdHint">Left empty, the college calendar's last day is used.</span></label>
-          <label class="bdField"><span>Or a number of weeks</span>
-            <input id="boWeeks" type="number" min="1" max="30" step="1" placeholder="for example 8">
-            <span class="bdHint">For an 8-week or 4-week term: the weeks with class in them. A week off in the
-              middle is added on top, so check the last day shown once the term is laid out, or give the last day instead.</span></label>
+          <div class="boWeeksBox">
+            <label class="bdField"><span>Or a number of weeks</span>
+              <input id="boWeeks" type="number" min="1" max="30" step="1" placeholder="for example 8"></label>
+            <fieldset class="boCount"><legend>The number counts</legend>
+              <label class="tick"><input type="radio" name="boCount" value="class"${plan.weeks_count === 'calendar' ? '' : ' checked'}> weeks with class in them</label>
+              <label class="tick"><input type="radio" name="boCount" value="calendar"${plan.weeks_count === 'calendar' ? ' checked' : ''}> weeks on the calendar, counting a week off</label>
+            </fieldset>
+            <span class="bdHint">A face-to-face 8-week term counts weeks with class: a week off in the middle is
+              added on top. An online 8-week term counts weeks on the calendar, the week off included. Check the
+              last day shown once the term is laid out.</span>
+          </div>
         </div>
         <p class="bdHint boCal">The weeks, and the days with no class, come from the college's academic
           calendar. You see them before anything is written.</p>
+
+        <fieldset class="bdField boShape">
+          <legend>How the course is organised</legend>
+          <div class="boLevelRow" role="radiogroup" aria-label="How the course is organised">
+            <button type="button" class="bdLook boOrg" role="radio" data-by="weeks" aria-checked="${S.buildout.by !== 'units'}">
+              <b>By weeks</b><span class="bdHint">A module for each week of the term.</span></button>
+            <button type="button" class="bdLook boOrg" role="radio" data-by="units" aria-checked="${S.buildout.by === 'units'}">
+              <b>By units</b><span class="bdHint">A module for each unit or chapter, two or three weeks long. A week
+                with no class inside a unit is noted on it.</span></button>
+          </div>
+        </fieldset>
+        <div class="boUnits" id="boUnitsWrap"${S.buildout.by === 'units' ? '' : ' hidden'}>
+          <label class="bdField boUnitCount"><span>How many units</span>
+            <input id="boUnits" type="number" min="1" max="30" step="1" value="${esc(String(unitCount))}"></label>
+          <fieldset class="boUnitWeeks"><legend>Weeks with class in each unit <span class="boOpt">(optional)</span></legend>
+            <div class="boUnitRow" id="boUnitWeeks"></div>
+            <span class="bdHint">Left empty, the weeks are spread evenly and any extra go to the later units. A unit
+              left empty takes its share of what the others leave. Finals week, when the term has one, gets a
+              Finals module of its own with the final exam. A week off between two units keeps its own module.</span>
+          </fieldset>
+          <label class="tick"><input type="checkbox" id="boLessonEach"${(plan.options || {}).lesson_each_week ? ' checked' : ''}>
+            A lesson page for each week of the unit</label>
+          <span class="bdHint">Switching between weeks and units keeps what is written: the other layout's pieces
+            leave the plan but stay on the Drafts list, and come back if you switch again. Write the syllabus
+            again afterwards so its schedule matches.</span>
+        </div>
 
         <label class="bdField"><span>Course description and outcomes <span class="boOpt">(optional)</span></span>
           <textarea id="boDesc" rows="4" placeholder="The catalogue description, and what students should be able to do by the end.">${v(pick('description'))}</textarea>
@@ -211,7 +279,7 @@
         <label class="bdField"><span>Textbook and materials <span class="boOpt">(optional)</span></span>
           <input id="boBook" type="text" autocomplete="off" value="${v(info.textbook)}"></label>
         <label class="bdField"><span>Topics, if the instructor already knows them <span class="boOpt">(optional)</span></span>
-          <textarea id="boTopics" rows="4" placeholder="One line for each week, in order. Leave it empty and Claude can propose them in the next step."></textarea></label>
+          <textarea id="boTopics" rows="4" placeholder="One line for each ${S.buildout.by === 'units' ? 'unit' : 'week'}, in order. Leave it empty and Claude can propose them in the next step."></textarea></label>
         <label class="bdField boLookField"><span>Look</span>
           <select id="boLook">${(st.looks || []).map(l =>
             `<option value="${esc(l)}"${(plan.look || 'hybrid') === l ? ' selected' : ''}>${esc(l[0].toUpperCase() + l.slice(1))}</option>`).join('')}</select>
@@ -243,6 +311,86 @@
         body.querySelectorAll('.boLevel:not(.boMode)').forEach(b => b.setAttribute('aria-checked', String(b === btn)));
         showBuilt();
       };
+    });
+
+    // Weeks or units: the words on the form follow the choice.
+    const sayShape = () => {
+      const u = S.buildout.by === 'units';
+      $('#boUnitsWrap').hidden = !u;
+      $('#boBuiltLabel').textContent = u ? 'How many units to build fully' : 'How many weeks to build fully';
+      $('#boBuiltHint').textContent = u ? 'Counted from unit 1. The other units get their overview page.'
+        : 'Counted from week 1. The other weeks get their overview page.';
+      $('#boTopics').placeholder = 'One line for each ' + (u ? 'unit' : 'week')
+        + ', in order. Leave it empty and Claude can propose them in the next step.';
+      body.querySelectorAll('.boLevel:not(.boMode)').forEach(b => {
+        const l = (st.levels || []).find(x => x.id === b.dataset.level);
+        if (!l) return;
+        const t = lvText(l, u);
+        b.querySelector('b').textContent = t.label;
+        b.querySelector('.bdHint').textContent = t.blurb;
+      });
+    };
+    body.querySelectorAll('.boOrg').forEach(btn => {
+      btn.onclick = () => {
+        S.buildout.by = btn.dataset.by;
+        body.querySelectorAll('.boOrg').forEach(b => b.setAttribute('aria-checked', String(b === btn)));
+        sayShape();
+      };
+    });
+    // One box per unit for its weeks with class; empty means an even share.
+    const paintUnitWeeks = () => {
+      const host = $('#boUnitWeeks');
+      const typed = [...host.querySelectorAll('[data-unitw]')].map(i => i.value);
+      const n = Math.max(1, Math.min(30, parseInt($('#boUnits').value, 10) || 1));
+      host.innerHTML = Array.from({ length: n }, (_, i) => {
+        const keep = typed[i] != null ? typed[i] : (given[i] != null ? String(given[i]) : '');
+        const now = units[i] && units.length === n ? String((units[i].weeks || []).length) : 'even';
+        return `<label class="boUnitW"><span>Unit ${i + 1}</span>
+          <input type="number" min="1" max="30" step="1" data-unitw="${i}" value="${esc(keep)}"
+            placeholder="${esc(now)}" aria-label="Weeks with class in unit ${i + 1}"></label>`;
+      }).join('');
+    };
+    paintUnitWeeks();
+    $('#boUnits').addEventListener('input', paintUnitWeeks);
+    sayShape();
+
+    // Which term the course is in: picking one fills the first and last day.
+    // Typing other dates over them is fine; the pick then lets go.
+    const termPick = $('#boTerm');
+    const termHint = $('#boTermHint');
+    const paintTerms = keep => {
+      const term = termOf($('#boStart').value);
+      const list = formats.filter(f => !term || f.term === term);
+      $('#boTermWrap').hidden = !list.length;
+      if (!list.length) { termPick.innerHTML = ''; return; }
+      const groups = [...new Set(list.map(f => f.term))];
+      termPick.innerHTML = '<option value="">None of these: I will type the dates</option>' + groups.map(g =>
+        `<optgroup label="${esc(g)}">${list.filter(f => f.term === g).map(f =>
+          `<option value="${esc(f.id)}"${f.id === keep ? ' selected' : ''}>${esc(f.label)}: ${esc(shortDay(f.start))} to ${esc(shortDay(f.end))}</option>`).join('')}</optgroup>`).join('');
+    };
+    const sayTerm = why => {
+      const f = formats.find(x => x.id === termPick.value);
+      termHint.textContent = f ? 'Classes ' + shortDay(f.start) + ' to ' + shortDay(f.end) + ', from the college calendar on this computer.'
+        + (why ? ' ' + why : '') : 'Type the first and last day below, or a number of weeks.';
+    };
+    paintTerms(fmtNow ? fmtNow.id : '');
+    sayTerm(!plan.weeks && fmtNow ? 'Picked from how the course meets and its start date in Canvas: check it with the instructor.' : '');
+    termPick.onchange = () => {
+      const f = formats.find(x => x.id === termPick.value);
+      if (f) { $('#boStart').value = f.start; $('#boEnd').value = f.end; $('#boWeeks').value = ''; }
+      sayTerm('');
+    };
+    $('#boStart').addEventListener('change', () => {
+      const f = formats.find(x => x.id === termPick.value);
+      paintTerms(f && f.start === $('#boStart').value ? f.id : '');
+      sayTerm('');
+    });
+    $('#boEnd').addEventListener('change', () => {
+      const f = formats.find(x => x.id === termPick.value);
+      if (f && f.end !== $('#boEnd').value) { termPick.value = ''; sayTerm(''); }
+    });
+    $('#boWeeks').addEventListener('input', () => {
+      if ($('#boWeeks').value && termPick.value) { termPick.value = ''; sayTerm(''); }
     });
     paintTemplate(cid, st);
     if (plan.weeks) wireSteps(cid, body, st);
@@ -303,7 +451,15 @@
         description: $('#boDesc').value, textbook: $('#boBook').value,
         topics: $('#boTopics').value, look: $('#boLook').value,
         mode: S.buildout.mode || 'new',
+        format_id: ($('#boTermWrap').hidden ? '' : termPick.value) || '',
+        weeks_count: (body.querySelector('input[name="boCount"]:checked') || {}).value || 'class',
+        by: S.buildout.by || 'weeks',
+        lesson_each_week: $('#boLessonEach').checked,
       };
+      if (form.by === 'units') {
+        form.units = $('#boUnits').value || null;
+        form.unit_weeks = [...body.querySelectorAll('[data-unitw]')].map(i => (i.value === '' ? null : +i.value));
+      }
       if (lvl === 'starter' && $('#boBuilt').value) form.options = { built_weeks: +$('#boBuilt').value };
       $('#boGo').disabled = true;
       api(base(cid) + '/start', { body: form })
@@ -417,10 +573,14 @@
     const plan = st.plan;
     const lvl = (st.levels || []).find(l => l.id === plan.level) || {};
     const teach = plan.weeks.filter(w => w.kind !== 'break').length;
+    const unitsNow = byUnits(st) ? plan.units.filter(u => u.kind === 'unit').length : 0;
+    const unitFinals = byUnits(st) && plan.units.some(u => u.kind === 'finals');
+    const lvlLabel = (byUnits(st) && (st.level_units || {})[plan.level]) ? st.level_units[plan.level].label : (lvl.label || plan.level);
     body.innerHTML = `${stepsRow(st, step)}
-      <p class="boSummary"><b>${esc(lvl.label || plan.level)}</b> · ${esc(plan.info.code || '')} ${esc(plan.info.title || '')}
-        · ${esc(plan.info.term || '')} · <span class="boSpan">${esc(shortDay(plan.info.start))} to ${esc(shortDay(plan.info.end))}</span>
-        · ${esc(n1(teach, 'week'))}${plan.weeks.length > teach
+      <p class="boSummary"><b>${esc(lvlLabel)}</b> · ${esc(plan.info.code || '')} ${esc(plan.info.title || '')}
+        · ${esc(plan.info.term || '')}${plan.info.format_label ? ', ' + esc(plan.info.format_label) : ''} · <span class="boSpan">${esc(shortDay(plan.info.start))} to ${esc(shortDay(plan.info.end))}</span>
+        · ${unitsNow ? esc(n1(unitsNow, 'unit')) + ' over ' + esc(n1(teach, 'week')) + (unitFinals ? ', finals week included' : '')
+          : esc(n1(teach, 'week'))}${plan.weeks.length > teach
           ? ' and ' + esc(n1(plan.weeks.length - teach, 'week')) + ' with no class' : ''}
         · ${esc(n1((st.items || []).length, 'piece'))} planned</p>
       <div id="boStep"></div>`;
@@ -441,6 +601,8 @@
     const material = plan.material || [];
     const outline = plan.outline || null;
     const missing = st.missing_topics || [];
+    const W = slotWord(st), w1 = W.toLowerCase();
+    const rows = st.outline_rows || plan.weeks;
     host.innerHTML = `
       <section aria-labelledby="boMatH" class="boPanel">
         <h3 id="boMatH" class="gwH">What the instructor brought</h3>
@@ -469,7 +631,7 @@
 
       ${existingPanel(st)}
       <section aria-labelledby="boOutH" class="boPanel">
-        <h3 id="boOutH" class="gwH">The outline: a topic for each week</h3>
+        <h3 id="boOutH" class="gwH">The outline: a topic for each ${esc(w1)}</h3>
         <fieldset class="boWide"><legend>For the whole course</legend>
           ${[['syllabus', 'Syllabus'], ['start_page', 'Start Here page'], ['syllabus_quiz', 'Syllabus quiz']].map(([k, label]) => `
             <label class="tick"><input type="checkbox" data-wide="${k}" ${(plan.options || {})[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}
@@ -484,10 +646,10 @@
         </fieldset>
         ${plan.calendar_note ? `<p class="muted">${esc(plan.calendar_note)}</p>` : ''}
         ${st.needs_outline
-          ? `<p class="muted">Each week's pages are written about its topic and what students should be able
+          ? `<p class="muted">Each ${esc(w1)}'s pages are written about its topic and what students should be able
                to do. Type them as the instructor talks, or let Claude propose them from the material and
                then correct them together. A topic you typed is never replaced.</p>`
-          : `<p class="muted">A skeleton has no weekly pages, so it needs no topics. Add them if the
+          : `<p class="muted">A skeleton has no ${byUnits(st) ? 'unit' : 'weekly'} pages, so it needs no topics. Add them if the
                instructor knows them: a topic is added to the module's name.</p>`}
         ${outline && outline.notes ? `<div class="callout"><b>Claude's note on the outline:</b> ${esc(outline.notes)}</div>` : ''}
         <div class="bdActs">
@@ -496,29 +658,32 @@
             : 'With no material, it works from the course title and description.'} Nothing is sent to Canvas.</span>
         </div>
         <div class="gwTableWrap"><table class="gwTable boOutline">
-          <caption class="srOnly">Every week of the term, its topic, what students should be able to do, and which pieces it gets</caption>
-          <thead><tr><th scope="col">Week</th><th scope="col">Topic</th>
+          <caption class="srOnly">Every ${esc(w1)} of the term, its topic, what students should be able to do, and which pieces it gets</caption>
+          <thead><tr><th scope="col">${esc(W)}</th><th scope="col">Topic</th>
             <th scope="col">Students can… <span class="boOpt">(one a line)</span></th>
-            <th scope="col">Pieces this week gets</th></tr></thead>
-          <tbody>${plan.weeks.map((w, i) => w.kind === 'break' ? `
+            <th scope="col">Pieces this ${esc(w1)} gets</th></tr></thead>
+          <tbody>${rows.map((w, i) => {
+            const name = w.kind === 'finals' ? 'Finals week' : W + ' ' + w.n;
+            const nm = w.kind === 'finals' ? 'finals week' : w1 + ' ' + w.n;
+            return w.kind === 'break' ? `
             <tr class="boBreak"><th scope="row">${esc(w.label)}</th>
-              <td colspan="3">${esc(w.name || 'Campus break')}: no class. It gets an empty module of its own so students see the gap.</td></tr>` : `
+              <td colspan="3">${esc(w.name || 'Campus break')}: no class${byUnits(st) ? ', between two units' : ''}. It gets an empty module of its own so students see the gap.</td></tr>` : `
             <tr data-week="${w.n}">
-              <th scope="row">${w.kind === 'finals' ? 'Finals week' : 'Week ' + w.n}
-                <span class="boDatesCell">${esc(w.label)}</span>
+              <th scope="row">${esc(name)}
+                <span class="boDatesCell">${esc(w.label)}${w.kind === 'unit' ? ' · ' + esc(n1((w.weeks || []).length, 'week')) : ''}</span>
                 ${w.note ? `<span class="boNote">${esc(w.note)}</span>` : ''}
                 ${weekModule(st, w, i)}</th>
-              <td><label class="srOnly" for="boT${i}">Topic for week ${w.n}</label>
+              <td><label class="srOnly" for="boT${i}">Topic for ${esc(nm)}</label>
                 <input id="boT${i}" class="boTopic" type="text" autocomplete="off" value="${esc(w.topic || '')}"
                   ${missing.includes(w.n) ? 'aria-invalid="true"' : ''}>
                 ${w.topic_source === 'claude' ? '<span class="boBy">proposed by Claude</span>' : ''}
                 ${missing.includes(w.n) ? '<span class="boNeed">Needs a topic, or untick its pieces.</span>' : ''}</td>
-              <td><label class="srOnly" for="boO${i}">What students can do after week ${w.n}</label>
+              <td><label class="srOnly" for="boO${i}">What students can do after ${esc(nm)}</label>
                 <textarea id="boO${i}" class="boObjs" rows="3">${esc((w.objectives || []).join('\n'))}</textarea></td>
-              <td><fieldset class="boPieces"><legend class="srOnly">Pieces for week ${w.n}</legend>${PIECES.map(p => `
+              <td><fieldset class="boPieces"><legend class="srOnly">Pieces for ${esc(nm)}</legend>${PIECES.map(p => `
                 <label class="tick"><input type="checkbox" data-piece="${p.id}"
                   ${pieceOn(st, w, p.id) ? 'checked' : ''}> ${esc(p.label)}</label>`).join('')}</fieldset></td>
-            </tr>`).join('')}</tbody></table></div>
+            </tr>`; }).join('')}</tbody></table></div>
         <div class="bdActs">
           <span class="hint" id="boSaved" role="status">Changes are saved as you make them, on this computer.</span>
           <span class="spacer"></span>
@@ -625,7 +790,7 @@
     onLeaveSave(saveNow, () => !!timer);
 
     $('#boPropose').onclick = () => {
-      (timer ? saveNow() : Promise.resolve()).then(() => runJob('Planning the weeks with Claude',
+      (timer ? saveNow() : Promise.resolve()).then(() => runJob('Planning the ' + w1 + 's with Claude',
         () => api(base(cid) + '/outline', { body: {} }),
         res => { setStatus('the outline is proposed: read it through together', 'ok'); repaint(cid, body, res.state, 'outline'); },
         { autoClose: true })).catch(err => setStatus(firstLine(err.message), 'err'));
@@ -653,7 +818,9 @@
       <h3 id="boExH" class="gwH">Already in the course</h3>
       <p class="muted">Read on ${esc(fmtDate(ex.at) || '')}: ${esc(ex.sentence)}.
         ${st.mode === 'build_on'
-          ? 'Each module the instructor made is laid on a week below, by the number in its name or by its order; change any of them in the Week column. Their work stays, and Claude writes to fit beside it.'
+          ? (byUnits(st)
+            ? 'Each module the instructor made is laid on a unit below: "Unit 3", "Module 3" or "Chapter 3" on unit 3, and one that names weeks on the unit holding them, or by its order; change any of them in the Unit column. Their work stays, and Claude writes to fit beside it.'
+            : 'Each module the instructor made is laid on a week below, by the number in its name or by its order; change any of them in the Week column. Their work stays, and Claude writes to fit beside it.')
           : 'Starting fresh: this is kept on this computer for Claude to draw from. It is cleared out of the course at the last step, after the backup.'}</p>
       ${st.mode === 'build_on' && left.length ? `<p class="muted">Not on any week, so left exactly as ${left.length === 1 ? 'it is' : 'they are'}:
         ${esc(left.map(m => m.name).join(', '))}.</p>` : ''}
@@ -678,13 +845,32 @@
     const has = (w.existing && w.existing.has) || null;
     const bits = has ? [['page', 'page'], ['assignment', 'assignment'], ['discussion', 'discussion'], ['quiz', 'quiz', 'quizzes']]
       .filter(([k]) => has[k]).map(([k, one, many]) => n1(has[k], one, many)) : [];
-    return `<label class="srOnly" for="boM${i}">The module week ${w.n} uses</label>
+    return `<label class="srOnly" for="boM${i}">The module ${w.kind === 'finals' ? 'finals week' : esc(slotWord(st).toLowerCase()) + ' ' + w.n} uses</label>
       <select id="boM${i}" class="boModule"><option value="new"${cur === 'new' ? ' selected' : ''}>a new module</option>${mods.map(m =>
         `<option value="${esc(m.id)}"${String(m.id) === cur ? ' selected' : ''}>${esc(m.name || 'Untitled module')}</option>`).join('')}</select>
       ${has ? `<span class="boNote">Already there: ${esc(bits.join(', ') || 'nothing yet')}. Only what it lacks is ticked.</span>` : ''}`;
   }
 
-  /* A week's ticks: its own if the designer set them, else what the level gives. */
+  /* Paint each feature script's box on a step. One that throws is named and
+     the rest still paint. */
+  function paintExtras(hostId, list, cid, body, st, step) {
+    const host = $('#' + hostId);
+    if (!host) return;
+    host.innerHTML = '';
+    const tools = {
+      repaint: fresh => (fresh ? Promise.resolve(fresh) : api(base(cid)))
+        .then(next => { if (alive(cid, body)) paint(cid, body, next, step); }),
+    };
+    (list || []).forEach(fn => {
+      const el = document.createElement('div');
+      el.className = 'boExtra';
+      host.appendChild(el);
+      try { fn(cid, st, el, tools); }
+      catch (err) { el.innerHTML = `<div class="callout bad">This part could not be shown: ${esc(firstLine(err.message))}</div>`; }
+    });
+  }
+
+  /* A week's (or unit's) ticks: its own if the designer set them, else what the level gives. */
   function pieceOn(st, w, piece) {
     if (w.pieces) return !!w.pieces[piece];
     return (st.items || []).some(it => it.week === w.n && it.role === piece);
@@ -712,8 +898,8 @@
           saved on this computer as a draft you can open, read and change. Nothing is sent to Canvas here.
           To leave out the syllabus, the Start Here page or the syllabus quiz, or to change what each piece is
           worth, use <b>For the whole course</b> on the Outline step.</p>
-        ${missing.length ? `<div class="callout bad">${missing.length === 1 ? 'Week ' + esc(missing[0]) + ' has'
-          : 'Weeks ' + esc(missing.join(', ')) + ' have'} pieces planned but no topic. Go back to
+        ${missing.length ? `<div class="callout bad">${missing.length === 1 ? esc(slotWord(st)) + ' ' + esc(missing[0]) + ' has'
+          : esc(slotWord(st)) + 's ' + esc(missing.join(', ')) + ' have'} pieces planned but no topic. Go back to
           <b>Outline</b> and give ${missing.length === 1 ? 'it' : 'them'} a topic, or untick the pieces.</div>` : ''}
         ${noMaterial && anyLesson ? `<div class="callout">No material was added, so the lesson pages are written
           from what is generally taught about each topic, with marked blanks where the instructor's own
@@ -735,6 +921,7 @@
           c.planned ? n1(c.planned, 'piece') + ' not written yet' : '',
         ].filter(Boolean).map(esc).join(' · ')}</p>
       </section>
+      <div id="boWriteExtras"></div>
       <div class="gwTableWrap"><table class="gwTable boItems">
         <caption class="srOnly">Every module of the course and the pieces in it</caption>
         <thead><tr><th scope="col">Module and piece</th><th scope="col">What</th>
@@ -744,6 +931,7 @@
             ${m.items.length ? '' : '<span class="muted"> · empty for now</span>'}</th></tr>
           ${m.items.map(k => itemRow(cid, byKey[k])).join('')}`).join('')}</tbody></table></div>`;
 
+    paintExtras('boWriteExtras', Studio.buildout.writeExtras, cid, body, st, 'write');
     const refresh = res => repaint(cid, body, (res && res.state) || st, 'write');
     const run = (title, payload) => runJob(title, () => api(base(cid) + '/write', { body: payload }),
       res => {
@@ -824,9 +1012,11 @@
             : esc(n1(ready, 'piece')) + ' ready to go. The check reads the course and changes nothing.'}</span>
         </div>
       </section>
-      <div id="boPlan"></div>`;
+      <div id="boPlan"></div>
+      <div id="boCanvasExtras"></div>`;
     const opts = apply => ({ apply, publish: $('#boPublish').checked, replace_syllabus: $('#boSyl').checked });
     wireBackup(cid, body, st);
+    paintExtras('boCanvasExtras', Studio.buildout.canvasExtras, cid, body, st, 'canvas');
     const plan = $('#boPlan');
     const showPlan = (p, result) => {
       if (!p) return;
@@ -945,8 +1135,8 @@
           ${(result.mismatches || []).length ? `<br><b>Worth a look:</b> ${esc(result.mismatches.slice(0, 4).join('; '))}` : ''}
           <br>Next: give the work its due dates under <a href="#/c/${esc(cid)}/tools">Tools</a>, and when the
           instructor is happy with a module, publish it in Canvas.
-          <br>Teaching other sections of this course? Open each one and use <b>Tools &gt; Import</b> with this
-          course as the source, so it is built once and copied.</div>`
+          <br>Teaching other sections of this course? Use <b>The instructor's other sections</b> below to copy
+          this build to them and put it in.</div>`
         : `<div class="callout"><b>${p.nothing && !mods.length ? 'Nothing to do.' : 'This is what would happen.'}</b> ${esc(p.sentence || '')}</div>`}
       ${mods.length ? `<h3 class="gwH">${result ? 'Modules' : 'Modules that would be created or renamed'} (${mods.length})</h3>
         <ul class="applyList">${mods.map(m => `<li class="${result ? 'done' : 'planned'}"><b>${esc(m.name)}</b>
@@ -972,5 +1162,5 @@
   if (!Studio.buildTabs.some(t => t.id === 'course')) {
     Studio.buildTabs.push({ id: 'course', label: 'Build a whole course', open });
   }
-  Studio.buildout = { open };
+  Studio.buildout.open = open;
 })();

@@ -305,6 +305,116 @@ class NothingWritesToCanvas(SafetyBase):
             self.assertNotIn(call, src, call)
 
 
+class BuildOut(SafetyBase):
+    """Build a whole course: its written pieces are waiting, its sends can be undone here."""
+
+    def setUp(self):
+        super().setUp()
+        from courseforge.content import buildout
+        from courseforge.content.paths import BuildDir
+        self.bo = buildout
+        self.build = BuildDir(self.cd, "101")
+
+    def lay_out(self, sent=()):
+        """A plan with three course-wide pieces written; `sent` of them in Canvas."""
+        plan = {"weeks": [], "options": {"syllabus": True, "start_page": True, "syllabus_quiz": True},
+                "points": {}, "items": {}, "sent": {}}
+        for key in ("syllabus", "start-here", "syllabus-quiz"):
+            d = {"id": "d" + key.replace("-", ""), "title": key, "html": f"<p>{key}</p>",
+                 "findings": {"ok": True}, "buildout": {"key": key}}
+            self.build.save_draft(d)
+            plan["items"][key] = {"draft_id": d["id"]}
+            if key in sent:
+                plan["sent"][key] = {"at": "2026-12-01T00:00:00+00:00", "hash": self.bo.content_hash(d)}
+        self.bo.save(self.build, plan)
+
+    def edit(self, key, html):
+        d = self.build.draft("d" + key.replace("-", ""))
+        d["html"] = html
+        self.build.save_draft(d)
+
+    def test_written_pieces_are_waiting_and_sign_off_covers_them_until_one_changes(self):
+        self.lay_out(sent=("syllabus",))
+        st = safety.signoff_state(self.app, "101")
+        self.assertEqual([w["text"] for w in st["waiting"]], ["2 pieces of the course build"])
+        self.assertFalse(st["covered"])
+        core.start_session(self.app, "101", "Sam")
+        safety.sign(self.app, "101", "Sam", True)
+        self.assertTrue(safety.signoff_state(self.app, "101")["covered"])
+        # The syllabus changed after it went in: a third piece, not covered.
+        self.edit("syllabus", "<p>A new syllabus</p>")
+        st = safety.signoff_state(self.app, "101")
+        self.assertEqual(st["waiting"][0]["text"], "3 pieces of the course build (1 changed since it went in)")
+        self.assertFalse(st["covered"])
+        safety.sign(self.app, "101", "Sam", True)
+        # The same number, but one edited since the sign-off: not covered either.
+        self.edit("start-here", "<p>Welcome, edited after the sign-off</p>")
+        st = safety.signoff_state(self.app, "101")
+        self.assertEqual(st["waiting_total"], 3)
+        self.assertFalse(st["covered"])
+        self.assertEqual([w["id"] for w in st["not_covered"]], ["buildout"])
+
+    def test_nothing_in_the_build_means_nothing_waiting_and_no_card_line(self):
+        self.assertEqual(safety._buildout(self.app, "101"), [])
+        self.assertEqual(safety.buildout_card_extra(self.app, "101"), {})
+        self.lay_out(sent=("syllabus", "start-here", "syllabus-quiz"))
+        self.assertEqual(safety._buildout(self.app, "101"), [])
+        self.assertEqual(safety.buildout_card_extra(self.app, "101"), {})
+
+    def test_the_report_card_says_a_build_out_is_under_way(self):
+        self.lay_out(sent=("syllabus",))
+        got = safety.buildout_card_extra(self.app, "101")
+        self.assertEqual(got["first"], [{"text": "2 pieces of the course build are written and not in Canvas yet",
+                                         "href": "#/c/101/build/course/canvas"}])
+        self.assertIn(safety.buildout_card_extra, core.CARD_EXTRAS)
+
+    def sends(self, rows):
+        self.bo.folder(self.build).mkdir(parents=True, exist_ok=True)
+        self.build.write_json(self.bo.sends_path(self.build), rows)
+
+    def test_the_undo_list_offers_taking_a_build_out_back(self):
+        core.start_session(self.app, "101", "Sam")
+        week = {"key": "w01", "id": 7, "name": "Week 1", "action": "created", "added_ids": []}
+        self.sends([{"id": "s1", "at": "2026-12-14T10:00:00+00:00", "items": [], "modules": [week],
+                     "syllabus": {"replaced": False, "backup": ""}},
+                    {"id": "s2", "at": "2026-12-14T11:00:00+00:00", "items": [],
+                     "modules": [dict(week, action="renamed", was="Week 1")],
+                     "syllabus": {"replaced": False, "backup": ""}}])
+        for sid in ("s1", "s2"):
+            ledger.record(self.cd, "build", f"Built out the course ({sid})", kind="buildout",
+                          undo={"route": "/build/101/course/unsend", "body": {"send": sid, "apply": True}})
+        ledger.record(self.cd, "build", "Built out the course (no record)", kind="buildout",
+                      undo={"route": "/build/101/course/unsend", "body": {"send": "gone", "apply": True}})
+        rows = {r["sentence"]: r for r in safety.undo_list(self.app, "101")["rows"]}
+        newest = rows["Built out the course (s2)"]
+        self.assertTrue(newest["can_undo"])
+        self.assertEqual(newest["route"], "/build/101/course/unsend")
+        self.assertEqual(newest["body"], {"send": "s2", "apply": True})
+        older = rows["Built out the course (s1)"]
+        self.assertFalse(older["can_undo"])
+        self.assertIn("Take the later one back first", older["why_not"])
+        self.assertFalse(rows["Built out the course (no record)"]["can_undo"])
+        self.assertIn("no record", rows["Built out the course (no record)"]["why_not"])
+        # Taken back (here or on the build-out page): s2 shows as undone, s1 is offered.
+        data = self.build.read_json(self.bo.sends_path(self.build))
+        data[1]["undone_at"] = "2026-12-14T12:00:00+00:00"
+        self.sends(data)
+        rows = {r["sentence"]: r for r in safety.undo_list(self.app, "101")["rows"]}
+        self.assertTrue(rows["Built out the course (s2)"]["undone"])
+        self.assertTrue(rows["Built out the course (s1)"]["can_undo"])
+        # The take-back itself is named as an undo, not as a change with no way back.
+        ledger.record(self.cd, "build", "Took the build-out of December 14 back out of the course: deleted 1 module.",
+                      kind="buildout.unsend")
+        row = safety.undo_list(self.app, "101")["rows"][0]
+        self.assertTrue(row["is_undo"])
+
+    def test_the_page_says_what_a_take_back_left_in_canvas(self):
+        js = (REPO / "courseforge" / "web" / "js" / "visit_safety.js").read_text(encoding="utf-8")
+        self.assertIn("function troubleText(result)", js)
+        self.assertIn("left in Canvas on purpose", js)
+        self.assertIn("result.undone === true", js)
+
+
 class TheScreenIsWiredIn(unittest.TestCase):
     def setUp(self):
         web = REPO / "courseforge" / "web"

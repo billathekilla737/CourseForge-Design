@@ -300,7 +300,8 @@ function recheckClaude(asked) {
   if (asked) setStatus('checking Claude…');
   api('/claude-check').then(info => {
     S.health.claude = info;
-    if (asked) setStatus(info.logged_in ? 'Claude is signed in' : 'Claude is still not ready', info.logged_in ? 'ok' : 'err');
+    if (asked) setStatus(info.limited ? 'Claude is signed in, but its usage limit is still reached'
+      : info.logged_in ? 'Claude is signed in' : 'Claude is still not ready', info.logged_in && !info.limited ? 'ok' : 'err');
   }).catch(err => {
     // Leave an answer behind, or the banner would ask again for ever.
     S.health.claude = { logged_in: false, cli: 'unknown', detail: 'the check itself failed: ' + firstLine(err.message) };
@@ -362,6 +363,17 @@ function renderBanners() {
         + 'claude.com/claude-code</a> and sign in. ';
     banner('err', fix + '<button class="btn sm" type="button" id="bnClaudeAgain">Check again</button>' +
       (c.cli && c.detail ? ' <span style="opacity:.75">(' + esc(c.detail).slice(0, 160) + ')</span>' : ''));
+    const again = $('#bnClaudeAgain');
+    if (again) again.onclick = () => recheckClaude(true);
+  } else if (c.limited) {
+    // Signed in, but the allowance has run out. Waiting fixes it; signing in
+    // again does not, so this must not say "not signed in".
+    // One span, so the sentence reads as one line of text (the banner is a flex row).
+    banner('warn', '<span><b>Claude\'s usage limit has been reached for now</b>'
+      + (c.resets ? ' (it resets ' + esc(c.resets) + ')' : '')
+      + '. Nothing is wrong with the sign-in. Build, the Assistant and the fixers that write with Claude '
+      + 'will not run until it resets; everything that does not need Claude still works.</span> '
+      + '<button class="btn sm" type="button" id="bnClaudeAgain">Check again</button>');
     const again = $('#bnClaudeAgain');
     if (again) again.onclick = () => recheckClaude(true);
   } else if (c.logged_in == null) {
@@ -1029,6 +1041,12 @@ function finishJob(J, info) {
   if (info.state === 'error') {
     J.error = info.error || 'failed';
     J.needsLogin = !!info.needs_login;
+    // A job that ran into the usage limit tells the header, so the banner
+    // says so without waiting for the next check.
+    if (info.usage_limit && S.health) {
+      S.health.claude = Object.assign({}, S.health.claude, { logged_in: true, limited: true, resets: info.resets || '' });
+      renderBanners();
+    }
     J.msg = J.error;
     announce(J.title + ': failed. ' + firstLine(J.error));
     // A failure with no dialog on screen must not disappear: the chip goes red

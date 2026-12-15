@@ -270,9 +270,30 @@ def week_number(name: str) -> int | None:
     return int(hit.group(2)) if hit else None
 
 
+def unit_number(plan: dict, name: str) -> int | None:
+    """In a course by units, the unit a module's name points at: "Unit 3",
+    "Module 3", "Chapter 3" are unit 3 (their own number wins); a name that
+    only names a week ("Weeks 4-6", "Week 5") is the unit holding that week,
+    or finals when it is finals week. "Week 0" / "Unit 0" is 0, the front door."""
+    for hit in NUMBERED.finditer(name or ""):
+        if hit.group(1).lower() not in ("week", "wk"):
+            return int(hit.group(2))
+    hit = WEEK_REF.search(name or "")
+    if not hit:
+        return None
+    week = int(hit.group(1))
+    if week == 0:
+        return 0
+    for s in buildout.slots(plan):
+        if week in (s.get("weeks") or []):
+            return s["n"]
+    return None
+
+
 def map_modules(plan: dict, record: dict) -> dict:
-    """Which existing module is which week. Returns {"weeks": {n: module},
-    "start": module | None, "left": [modules not placed]}.
+    """Which existing module is which week (or unit). Returns {"weeks": {n:
+    module}, "start": module | None, "left": [modules not placed]}; in a
+    course by units n is the unit's number (see unit_number).
 
     - A numbered module goes on its number: "Week 3", "Module 3", "Unit 3", and
       "Unit 2 (Weeks 4-6)" on week 4.
@@ -283,30 +304,36 @@ def map_modules(plan: dict, record: dict) -> dict:
       week 1, and is left for the designer to place.
     - Anything that does not fit is left exactly as it is.
     """
-    teach = buildout.teaching_weeks(plan)
+    teach = buildout.slots(plan)
+    units = buildout.by_units(plan)
     mods = [m for m in record.get("modules") or [] if not m.get("ours")]
     by_week: dict[int, dict] = {}
     start = None
     left = []
-    numbers = {str(m["id"]): week_number(m["name"]) for m in mods}
+    numbers = {str(m["id"]): (unit_number(plan, m["name"]) if units else week_number(m["name"])) for m in mods}
     use_numbers = sum(1 for n in numbers.values() if n is not None) >= max(1, len(mods) // 2)
     finals_n = next((w["n"] for w in teach if w.get("kind") == "finals"), None)
+    # "Unit 7" in a six-unit course is not finals; a week reference to finals week is.
+    top = sum(1 for w in teach if w.get("kind") == "unit") if units else len(teach)
     plain = []
     for m in mods:
         n = numbers[str(m["id"])]
-        if start is None and (n == 0 or (n is None and INTRO.search(m["name"]))):
+        if units and n is not None and n == finals_n and finals_n not in by_week and WEEK_REF.search(m["name"]) \
+                and not any(h.group(1).lower() not in ("week", "wk") for h in NUMBERED.finditer(m["name"])):
+            by_week[finals_n] = m
+        elif start is None and (n == 0 or (n is None and INTRO.search(m["name"]))):
             start = m
         elif n is None and finals_n and FINALS.search(m["name"]) and finals_n not in by_week:
             by_week[finals_n] = m
         elif use_numbers:
-            if n and 1 <= n <= len(teach) and n not in by_week:
+            if n and 1 <= n <= top and n not in by_week:
                 by_week[n] = m
             else:
                 left.append(m)
         else:
             plain.append(m)
     if len(plain) >= BY_ORDER_NEEDS:
-        free = [w["n"] for w in teach if w["n"] not in by_week]
+        free = [w["n"] for w in teach if w["n"] not in by_week and (not units or w.get("kind") == "unit")]
         for m, n in zip(plain, free):
             by_week[n] = m
         left += plain[len(free):]
@@ -347,8 +374,10 @@ def apply_to_plan(plan: dict, record: dict) -> None:
     modules on the weeks; starting fresh leaves the weeks clear and keeps the
     old work only as something to draw from."""
     mode = plan.get("mode") or "new"
-    for w in buildout.teaching_weeks(plan):
-        if mode != "build_on":
+    # The layout not in use (weeks, or units) holds no module: only one of them goes to Canvas.
+    in_use = buildout.slots(plan)
+    for w in buildout.teaching_weeks(plan) + [u for u in plan.get("units") or [] if isinstance(u, dict)]:
+        if mode != "build_on" or not any(w is s for s in in_use):
             w.pop("existing", None)
     plan.pop("start_existing", None)
     if mode == "build_on":
@@ -356,8 +385,8 @@ def apply_to_plan(plan: dict, record: dict) -> None:
         chosen = plan.get("module_map") or {}             # the designer's own choices win
         by_id = {str(m["id"]): m for m in record.get("modules") or [] if not m.get("ours")}
         used = set()
-        for w in buildout.teaching_weeks(plan):
-            pick = chosen.get(str(w["n"]))
+        for w in in_use:
+            pick = chosen.get(buildout.map_key(plan, w["n"]))
             if pick == "new":
                 module = None
             elif pick and str(pick) in by_id:
@@ -414,12 +443,14 @@ def summary(app, cid, plan: dict | None = None) -> dict | None:
         return None
     placed = {}
     if plan:
-        for w in buildout.teaching_weeks(plan):
+        for w in buildout.slots(plan):
             if w.get("existing"):
                 placed[str(w["existing"]["id"])] = w["n"]
     start_id = str(((plan or {}).get("start_existing") or {}).get("id") or "")
     files = record.get("files") or []
+    # "week" on each module is the week, or in a course by units the unit, it is laid on.
     return {"at": record.get("at"), "counts": record.get("counts") or {},
+            "by": "units" if plan and buildout.by_units(plan) else "weeks",
             "sentence": summary_sentence(record), "syllabus": record.get("syllabus_words", 0) > 20,
             "submitted": record.get("submitted") or 0, "notes": record.get("notes") or [],
             "modules": [{"id": m["id"], "name": m["name"], "items": len(m.get("items") or []),
@@ -536,7 +567,7 @@ def clear(app, cid, gate, log=None, client=None) -> dict:
         plan = buildout.load(build)
         if plan:
             plan["cleared_at"] = buildout.now_iso()
-            for w in buildout.teaching_weeks(plan):
+            for w in buildout.teaching_weeks(plan) + [u for u in plan.get("units") or [] if isinstance(u, dict)]:
                 w.pop("existing", None)
             plan.pop("start_existing", None)
             buildout.save(build, plan)
@@ -552,5 +583,5 @@ def clear(app, cid, gate, log=None, client=None) -> dict:
             "sentence": sentence, "backup": p["backup"]}
 
 
-__all__ = ["ingest", "load", "summary", "texts", "map_modules", "apply_to_plan", "attach", "topic_from",
+__all__ = ["ingest", "load", "summary", "texts", "map_modules", "unit_number", "apply_to_plan", "attach", "topic_from",
            "latest_backup", "clear_plan", "clear", "item_key"]

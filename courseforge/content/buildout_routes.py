@@ -1,7 +1,9 @@
 """Routes for building a whole course, under /api/build/{cid}/course.
 
-    GET  course                 the plan, its pieces and what is known about the course
-    POST course/start           {start, end|weeks, level, title, ...}  make or remake the plan
+    GET  course                 the plan, its pieces and what is known about the course, the
+                                college calendar's term formats and format_suggested
+    POST course/start           {start, end|weeks, weeks_count, format_id, by, units,
+                                 unit_weeks, lesson_each_week, level, title, ...}  make or remake the plan
     POST course/plan            {weeks: [...], points, look}           the designer's outline edits
     POST course/material        {name, data: base64 | text}            add something the instructor brought
     POST course/material/remove {id}
@@ -48,6 +50,15 @@ def _plain(fn):
 @route("GET", PREFIX, AREA)
 def get_state(req):
     cid = req.params["cid"]
+    from . import sync as build_sync
+    try:
+        if not buildout.load(_build(req.app, cid)):
+            # Nothing here yet: it may be waiting in the designer's Canvas files
+            # from another PC. Opening Drafts would fetch it; so does this.
+            build_sync.hydrate(req.app, cid)
+        build_sync.watch(req.app, cid)        # and what is done here goes back the other way
+    except Exception:  # noqa: BLE001 -- the copy to another PC is never worth failing a page for
+        pass
     out = buildout.status(req.app, cid)
     if out.get("plan") is None or req.flag("canvas"):
         # Nothing laid out yet (or the designer asked again): read the course
@@ -66,6 +77,11 @@ def get_state(req):
             from ..routing import error_text
             out["canvas"] = {"found": [], "said": {}, "shell": None, "teachers": [],
                              "error": error_text(exc)}
+    # The term the form pre-picks: from how the course meets and its start date.
+    # A plan that already names its format keeps it (plan.info.format_id).
+    known = out.get("known") or {}
+    out["format_suggested"] = buildout.suggest_format(out.get("formats") or [], known.get("start"),
+                                                      known.get("format") or "")
     return out
 
 
@@ -179,10 +195,13 @@ def send(req):
         except ValueError as exc:
             raise Refused(str(exc)) from None
         if out.get("applied"):
+            # The way back takes out exactly what this send put in (content/unsend.py).
             ledger.record(app.course_dir(cid), AREA, out["sentence"],
                           url=course_url(app.cfg.base_url, cid, "/modules"),
                           count=out["result"]["count"] + out["result"]["modules_created"],
-                          kind="buildout")
+                          kind="buildout",
+                          undo={"route": f"/build/{cid}/course/unsend",
+                                "body": {"send": out["send_id"], "apply": True}})
         out["state"] = buildout.status(app, cid)
         return out
     return req.job("build.course.send", job)

@@ -102,6 +102,29 @@
 .bdPick{display:flex;flex-direction:column;gap:6px}
 .bdPick input[hidden]{display:none}
 
+/* ---------------- fix what the checks found ---------------- */
+.bdRepair{margin:0 0 16px;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--danger);
+  border-radius:var(--radius);background:var(--panel);max-width:900px;display:flex;flex-direction:column;gap:8px}
+.bdRepair .gwH{margin:0}
+.bdRepair > p{margin:0;max-width:72ch}
+.bdRepairSaid:empty{display:none}
+.bdRepairSaid{font-size:13px;color:var(--ink);border-top:1px solid var(--line);padding-top:8px}
+.bdRepairSaid p{margin:6px 0 2px}
+.bdRepairList{margin:0;padding-left:20px;line-height:1.55}
+.bdRepairNot{padding:6px 10px;border-left:3px solid var(--warn);background:var(--warn-soft)}
+.bdRepairNext{font-weight:600}
+.bdPicsBox{border:1px solid var(--line);border-radius:var(--radius);margin:4px 0 0;padding:10px 12px;
+  display:flex;flex-direction:column;gap:12px}
+.bdPicsBox legend{font-weight:650;font-size:13.5px;color:var(--ink);padding:0 4px}
+.bdPicsBox > p{margin:0;max-width:72ch}
+.bdPic{display:grid;grid-template-columns:minmax(120px,220px) 1fr;gap:12px;align-items:start}
+@media (max-width:700px){.bdPic{grid-template-columns:1fr}}
+.bdPicShow{border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);padding:6px;
+  min-height:60px;display:flex;align-items:center;justify-content:center;font-size:12px}
+.bdPicShow img{max-width:100%;max-height:160px;display:block}
+.bdPicFields{display:flex;flex-direction:column;gap:6px}
+.bdPicFields .tick{font-size:13px;color:var(--ink)}
+
 /* ---------------- course plan file and rubrics ---------------- */
 .bdFileEmpty{max-width:680px;text-align:left}
 .bdFileEmpty p{max-width:64ch}

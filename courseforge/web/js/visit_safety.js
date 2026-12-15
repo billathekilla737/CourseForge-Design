@@ -54,6 +54,23 @@
   }
 
   /* -------------------------------------------------------------- sign-off */
+  /* An undo can put work back on the waiting list (a build taken out of
+     Canvas is written and waiting again), so the list is read again. What is
+     half typed in the approval form is kept. */
+  async function reloadSign(cid, body) {
+    const typed = {};
+    body.querySelectorAll('#suSign input, #suSign textarea').forEach(el => {
+      if (el.id) typed[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+    await loadSign(cid, body);
+    if (!live(cid, body)) return;
+    Object.keys(typed).forEach(id => {
+      const el = body.querySelector('#suSign #' + id);
+      if (!el) return;
+      if (el.type === 'checkbox') el.checked = typed[id]; else el.value = typed[id];
+    });
+  }
+
   async function loadSign(cid, body) {
     const host = body.querySelector('#suSign');
     let st;
@@ -220,9 +237,13 @@
         m.walking = false;
         const said = got.ok ? (got.nothing ? 'There was nothing left to put back; it is marked as undone.' : 'Undone: ' + clip(row.sentence, 80))
           : got.cancelled ? 'Nothing was changed.'
-            : 'The undo did not finish: ' + got.error + ' It is not marked as undone.';
+            : got.partial ? 'Undone as far as it safely could be: ' + got.error
+              : 'The undo did not finish: ' + got.error + ' It is not marked as undone.';
         setStatus(said, got.ok || got.cancelled ? 'ok' : 'err');
-        if (live(cid, body)) loadUndo(cid, body, said);
+        if (live(cid, body)) {
+          loadUndo(cid, body, said);
+          if (got.ok || got.partial) reloadSign(cid, body);
+        }
       };
     });
     const all = host.querySelector('#suAll');
@@ -254,7 +275,8 @@
         end = (done ? 'Stopped after undoing ' + n1(done, 'change') + ' of ' + list.length + '. '
           : 'Stopped before anything was undone. ')
           + (got.cancelled ? 'You cancelled "' + clip(row.sentence, 70) + '"'
-            : 'Undoing "' + clip(row.sentence, 70) + '" did not finish (' + got.error + ')')
+            : got.partial ? 'Undoing "' + clip(row.sentence, 70) + '" left some of it in Canvas (' + got.error + ')'
+              : 'Undoing "' + clip(row.sentence, 70) + '" did not finish (' + got.error + ')')
           + (older ? ', so it and ' + n1(older, 'older change') + ' were left as they are.'
             : ', so it was left as it is.');
         break;
@@ -265,7 +287,33 @@
     if (!end) end = 'Undid all ' + n1(done, 'change') + ' that could be undone here.';
     setStatus(end, done === list.length ? 'ok' : 'err');
     if (typeof announce === 'function') announce(end);
-    if (live(cid, body)) loadUndo(cid, body, end);
+    if (live(cid, body)) {
+      loadUndo(cid, body, end);
+      if (done) reloadSign(cid, body);
+    }
+  }
+
+  /* What an undo that did not fully go through says. Taking a build-out back
+     out names what it left in Canvas and why (left), and what failed
+     (failures); other undo routes are summed up by the job window. */
+  function troubleText(result) {
+    const r = result || {};
+    const left = Array.isArray(r.left) ? r.left : [];
+    const failed = Array.isArray(r.failures) ? r.failures : [];
+    if (!left.length && !failed.length) return 'part of it did not go through; the job window says what';
+    const name = x => '"' + clip(x.title || 'untitled', 50) + '"';
+    const bits = [];
+    if (failed.length) {
+      bits.push(n1(failed.length, 'thing') + ' could not be undone (' + failed.slice(0, 3)
+        .map(x => name(x) + ': ' + clip(x.reason || 'Canvas refused', 80)).join('; ')
+        + (failed.length > 3 ? '; and more' : '') + ')');
+    }
+    if (left.length) {
+      bits.push(n1(left.length, 'thing') + ' left in Canvas on purpose (' + left.slice(0, 3)
+        .map(x => name(x) + ': ' + clip(x.reason || '', 80)).join('; ')
+        + (left.length > 3 ? '; and more' : '') + ')');
+    }
+    return bits.join(', and ') + '.';
   }
 
   /* One undo through that entry's own route, behind its own confirmation.
@@ -304,7 +352,9 @@
         async result => {
           const trouble = typeof resultHasTrouble === 'function' && resultHasTrouble(result);
           if (trouble) {
-            finish({ ok: false, error: 'part of it did not go through; the job window says what' });
+            // A build-out taken back with some of it left on purpose is done as far as
+            // it safely can be (result.undone): say so, and still stop a walk here.
+            finish({ ok: false, error: troubleText(result), partial: !!(result && result.undone === true) });
             return;
           }
           const nothing = !!(result && Array.isArray(result.restored) && !result.restored.length);

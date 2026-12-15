@@ -129,7 +129,9 @@ For the hour an instructor spends with a designer on one course. **Visit** is
 the first tab in every course, and none of it writes to Canvas.
 
 1. **Get courses ready** (home page, under Across courses, or the button on a
-   course's report card). Ahead of the visit it reads the pages, downloads and
+   course's report card). Search for the visiting instructor's courses by
+   name, course code or a pasted Canvas link and add them to the list; your
+   own courses are folded away underneath. Ahead of the visit it reads the pages, downloads and
    checks the PowerPoint, Word and PDF files (converting old `.ppt` and `.doc`,
    and by default repairing copies of the PDFs here), and checks the syllabus
    for the required statements. Tick tomorrow's courses and start it before you
@@ -312,13 +314,20 @@ Either way it is the same course in Canvas. A new one is never made.
   nothing is created twice.
 - *Claude is not available.* The modules can still go in without any written
   piece, so the instructor leaves with the term's frame.
+- *Claude's usage limit is reached.* The banner says so, and when it resets
+  if Claude said; it is not a sign-in problem. Writing stops at the piece it
+  was on, what is written stays, and **Write** carries on after the reset.
 - *An old .doc or .ppt.* It is converted on this computer when Word,
   PowerPoint or LibreOffice is installed; otherwise the message says to save
   it as .docx or .pptx.
 - *A published course.* The confirmation says what students will see at once
   (renamed modules; new items only if you ticked Publish).
-- *Other sections of the same course.* Build one, then in each other section
-  use **Tools > Import** with the built course as the source.
+- *Other sections of the same course.* Build one, then use **The
+  instructor's other sections** on the last step (below).
+- *A piece fails its checks.* **Fix them** on the Write step, or **Fix what
+  the checks found** on the piece itself (below).
+- *It went into the wrong course, or the instructor changes their mind.*
+  **Visit > Sign-off and undo** takes that send back out (below).
 - *A number of weeks.* It counts weeks with class in them; a week off in the
   middle is added on top. The line under the steps shows the first and last
   day, so check it against the college's calendar for a short term.
@@ -332,6 +341,52 @@ this computer (`syllabus-template.html` in the data folder, never in the
 program): its sections and college-wide statements are then copied word for
 word, and everything about that course and its instructor is replaced with the
 new course's details or a marked blank.
+
+**The term and how weeks are counted.** For a term the college calendar
+lists (`knowledge/academic-calendar.md`), **Which term is this course in?**
+offers each format with its dates (full term, 13-week, the 8-week and 4-week
+sessions, face-to-face and online) and pre-picks the one that fits the course's
+Canvas dates. Picking one fills the first and last day. For any other term,
+type the dates. A typed number of weeks counts either weeks with class (a week
+off is added on top) or weeks on the calendar (a week off is one of them).
+
+**By weeks or by units.** *By units* makes one module for each unit instead of
+each week: say how many units and, if they differ, how many weeks each runs.
+Dates still come from the calendar, a week off inside a unit is noted on it,
+and finals week keeps its own module. Each unit gets an overview, a lesson page
+(or one for each week of the unit), an assignment, a discussion and a quiz.
+Switching between weeks and units keeps what was typed for each.
+
+**Fixing a piece that fails its checks.** No HTML editing is needed. What code
+can fix exactly is fixed first (a second page title, line breaks Canvas
+removes, colours that are not the school's, text too faint to read, missing
+table headers). Claude is asked only for what is left, told to change no
+words, and its answer is thrown away if any word a reader sees changed or the
+piece got worse. A picture with no description is never guessed: the designer
+types what it shows, or ticks that it is decoration. A piece edited by hand
+asks before Claude touches it. Nothing is sent to Canvas.
+
+**The instructor's other sections.** On the last step, the other sections of
+the same course and term are listed (paste a link to add one). **Copy this
+build** puts the plan, material and written pieces into each ticked section's
+own build on this computer; each keeps its own section number, instructor,
+syllabus and Start Here page. **Put it in the ticked sections** shows what
+would happen in every section and asks once for all of them. A section whose
+course changed since that question is skipped, not guessed at.
+
+**Taking a build back out.** **Visit > Sign-off and undo** lists each send
+with **Undo this**. It deletes only what that send created that is still
+unpublished, has nothing handed in, and has not been changed in Canvas since;
+it deletes a module only when nothing else is in it, gives a renamed module
+its old name back, and puts the old syllabus back only when Canvas still holds
+the one it wrote. Everything else is left and named with the reason. The
+written pieces stay on this computer, ready to go in again.
+
+**On another computer.** The plan, the outline, what was read from the course
+and the record of what was sent travel with the drafts in the designer's
+Canvas files, so the build can be carried on from another PC signed in as the
+same person. Material too large to carry is named on the Drafts tab; add those
+files again there.
 
 Afterwards: set due dates under **Tools > Due dates**, and publish each module
 in Canvas when the instructor is happy with it. The plan lives in

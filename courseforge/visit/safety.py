@@ -23,6 +23,8 @@ from pathlib import Path
 from .. import audit, ledger
 from ..a11y import push as a11y_push
 from ..a11y.workdir import KIND_LABEL, load_manifest, load_push_result, workdir as a11y_workdir
+from ..content import buildout, unsend as unsendmod
+from ..content.paths import BuildDir
 from ..docs import gateway
 from ..routing import HTTPError, route
 from . import core
@@ -100,6 +102,55 @@ def _restyled(app, cid) -> list[dict]:
     return out
 
 
+def _build_pieces(app, cid) -> dict:
+    """The build-out's written pieces, from the plan and the drafts on this
+    computer: {"new": [(key, hash)], "changed": [(key, hash)], "unsent": n}.
+    "new" and "changed" pass their checks and could go to Canvas now;
+    "unsent" counts every written piece that has never gone, checked or not."""
+    out = {"new": [], "changed": [], "unsent": 0}
+    build = BuildDir(app.course_dir(cid), cid)
+    plan = buildout.load(build)
+    if not plan:
+        return out
+    drafts = {d.get("id"): d for d in build.drafts()}
+    sent = plan.get("sent") or {}
+    for it in buildout.planned_items(plan):
+        rec = (plan.get("items") or {}).get(it["key"]) or {}
+        d = drafts.get(rec.get("draft_id") or "")
+        if not d:
+            continue
+        h = buildout.content_hash(d)
+        was = (sent.get(it["key"]) or {}).get("hash")
+        if not was:
+            out["unsent"] += 1
+        ok = bool((d.get("findings") or {}).get("ok"))
+        if ok and not was:
+            out["new"].append((it["key"], h))
+        elif ok and was != h:
+            out["changed"].append((it["key"], h))
+    return out
+
+
+def _buildout(app, cid) -> list[dict]:
+    """Pieces of "Build a whole course" written and not in Canvas yet, and
+    pieces changed since they went. Each key carries the piece's content, so
+    a piece edited after the instructor signed off is not covered by it."""
+    try:
+        got = _build_pieces(app, cid)
+    except Exception:  # noqa: BLE001 -- an unreadable plan must not hide the rest
+        return []
+    rows = got["new"] + got["changed"]
+    if not rows:
+        return []
+    n = len(rows)
+    text = _words(n, ("piece of the course build", "pieces of the course build"))
+    if got["changed"] and got["new"]:
+        text += f" ({len(got['changed'])} changed since {'it' if len(got['changed']) == 1 else 'they'} went in)"
+    elif got["changed"]:
+        text += " changed since " + ("it" if n == 1 else "they") + " went in"
+    return [{"id": "buildout", "text": text, "count": n, "keys": sorted(f"{k}@{h}" for k, h in rows)}]
+
+
 def waiting(app, cid) -> list[dict]:
     """What is prepared on this computer and not in Canvas yet, in plain words.
     From local files only; nothing is read from Canvas."""
@@ -111,7 +162,7 @@ def waiting(app, cid) -> list[dict]:
         pair = FILE_WORDS.get(sec.get("id"), (f"fixed file ({sec.get('label')})",
                                                f"fixed files ({sec.get('label')})"))
         out.append({"id": str(sec.get("id")), "text": _words(n, pair), "count": n, "keys": []})
-    return out + _restyled(app, cid)
+    return out + _restyled(app, cid) + _buildout(app, cid)
 
 
 # ----------------------------------------------------------------- sign-off
@@ -265,8 +316,26 @@ def _routes(cid) -> dict[str, re.Pattern]:
         "dates": re.compile(rf"^/tools/{c}/dates/apply$"),
         "nav": re.compile(rf"^/tools/{c}/nav$"),
         # Starting a course fresh is undone by importing the backup made first.
+        # (Build a whole course's own sends are below.)
         "import": re.compile(rf"^/tools/{c}/import$"),
+        # A build-out is taken back out by the send it recorded (content/unsend.py).
+        "unsend": re.compile(rf"^/build/{c}/course/unsend$"),
     }
+
+
+def _unsend_state(app, cid, body: dict) -> tuple[str, str | None]:
+    """(why this build-out cannot be taken back here, or ""; when it was
+    already taken back, or None). From this computer's record only."""
+    send_id = str((body or {}).get("send") or "")
+    if not send_id:
+        return "CourseForge did not note which build-out this was, so it cannot take it back from here.", None
+    try:
+        entry, refusal = unsendmod.which(BuildDir(app.course_dir(cid), cid), send_id)
+    except Exception:  # noqa: BLE001
+        return "The record of what this build-out put in the course could not be read.", None
+    if entry and entry.get("undone_at"):
+        return "", str(entry["undone_at"])
+    return refusal, None
 
 
 def _which(route_: str, cid) -> str | None:
@@ -302,7 +371,8 @@ def undo_list(app, cid, since: str | None = "session") -> dict:
         if not route_:
             k = str(r.get("kind") or "")
             said = str(r.get("sentence") or "").lower()
-            if k.endswith(("restore", "rollback")) or said.startswith(("put ", "rolled back")):
+            if k.endswith(("restore", "rollback", "unsend")) or \
+                    said.startswith(("put ", "rolled back", "took the build-out")):
                 why = "This was itself an undo of an earlier change."
                 is_undo = True
             else:
@@ -314,6 +384,12 @@ def undo_list(app, cid, since: str | None = "session") -> dict:
                    "restyle can be put back.")
         undone_elsewhere = (kind == "html" and r["_key"] == newest_html and not mark
                             and str(last_push.get("restored_at") or "") >= str(r.get("at") or "￿"))
+        elsewhere_at = last_push.get("restored_at") if undone_elsewhere else None
+        if kind == "unsend" and not why:
+            # Taken back already (here or on the build-out page), or built on by a later one.
+            why, back_at = _unsend_state(app, cid, (undo or {}).get("body") or {})
+            if back_at and not mark:
+                undone_elsewhere, elsewhere_at = True, back_at
         body = dict((undo or {}).get("body") or {})
         # The pages' Restore answers with a preview unless asked to apply;
         # every other undo route ignores the word or already carries it.
@@ -326,7 +402,7 @@ def undo_list(app, cid, since: str | None = "session") -> dict:
             "why_not": why,
             "is_undo": is_undo,
             "undone": bool(mark) or undone_elsewhere,
-            "undone_at": (mark or {}).get("at") or (last_push.get("restored_at") if undone_elsewhere else None),
+            "undone_at": (mark or {}).get("at") or (elsewhere_at if undone_elsewhere else None),
             "undone_here": bool(mark),
             "route": route_ if kind and not why else "",
             "body": body if kind and not why else {},
@@ -398,7 +474,23 @@ def summary_extra(app, cid, summary) -> dict | None:
     return {"title": "Approval", "lines": lines} if lines else None
 
 
+def buildout_card_extra(app, cid) -> dict:
+    """A "start here" line when "Build a whole course" has pieces written and
+    not in Canvas yet. Reads this computer only."""
+    try:
+        n = _build_pieces(app, cid)["unsent"]
+    except Exception:  # noqa: BLE001
+        return {}
+    if not n:
+        return {}
+    text = (f"{_words(n, ('piece of the course build', 'pieces of the course build'))} "
+            f"{'is' if n == 1 else 'are'} written and not in Canvas yet")
+    return {"first": [{"text": text, "href": f"#/c/{cid}/build/course/canvas"}],
+            "buildout": {"unsent": n}}
+
+
 core.CARD_EXTRAS.append(card_extra)
+core.CARD_EXTRAS.append(buildout_card_extra)
 core.SUMMARY_EXTRAS.append(summary_extra)
 
 

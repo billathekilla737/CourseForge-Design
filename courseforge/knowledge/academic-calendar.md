@@ -93,7 +93,21 @@ same format `Compute-DueDates.ps1 -Breaks` accepts. Re-check and extend yearly.
 {
   "Fall 2026": {
     "finalsEnd": "2026-12-11",
-    "breaks": ["2026-09-07", "2026-10-12..2026-10-13", "2026-11-23..2026-11-27"]
+    "breaks": ["2026-09-07", "2026-10-12..2026-10-13", "2026-11-23..2026-11-27"],
+    "formats": [
+      {"id": "f2f-full", "label": "Full term, face-to-face", "start": "2026-08-20", "end": "2026-12-11", "online": false},
+      {"id": "f2f-8wk-1", "label": "1st 8-week, face-to-face", "start": "2026-08-20", "end": "2026-10-09", "online": false},
+      {"id": "f2f-13wk", "label": "13-week, face-to-face", "start": "2026-09-08", "end": "2026-12-11", "online": false},
+      {"id": "f2f-8wk-2", "label": "2nd 8-week, face-to-face", "start": "2026-10-14", "end": "2026-12-11", "online": false},
+      {"id": "online-aug-15wk", "label": "August 15-week, online", "start": "2026-08-24", "end": "2026-12-03", "online": true},
+      {"id": "online-aug-8wk", "label": "August 8-week, online", "start": "2026-08-24", "end": "2026-10-15", "online": true},
+      {"id": "online-aug-4wk", "label": "August 4-week, online", "start": "2026-08-24", "end": "2026-09-17", "online": true},
+      {"id": "online-sep-13wk", "label": "September 13-week, online", "start": "2026-09-08", "end": "2026-12-11", "online": true},
+      {"id": "online-sep-4wk", "label": "September 4-week, online", "start": "2026-09-21", "end": "2026-10-15", "online": true},
+      {"id": "online-oct-8wk", "label": "October 8-week, online", "start": "2026-10-19", "end": "2026-12-10", "online": true},
+      {"id": "online-oct-4wk", "label": "October 4-week, online", "start": "2026-10-19", "end": "2026-11-12", "online": true},
+      {"id": "online-nov-4wk", "label": "November 4-week, online", "start": "2026-11-16", "end": "2026-12-10", "online": true}
+    ]
   },
   "Spring 2027": {
     "finalsEnd": "2027-05-07",
@@ -108,6 +122,17 @@ same format `Compute-DueDates.ps1 -Breaks` accepts. Re-check and extend yearly.
 
 If a term is NOT present in this block, `Get-TermCalendar.ps1` returns nothing and
 the caller must fall back to asking the instructor for finals + breaks.
+
+`formats` (optional, per term) lists the term's formats with their first and last
+day of class, so "Build a whole course" can offer "Which term is this course in?"
+instead of a typed date. They are copied from the dates above and nothing else:
+face-to-face starts from "Fall 2026 anchor dates", the 1st 8-week end from its
+finals (Oct 9), the full-term end from full-term finals (Dec 11); online rows from
+the eLearning table, where the end is the "classes end" date, not the later
+grades-due date. The 2nd 8-week and 13-week face-to-face rows end on the full-term
+finals end (Dec 11), since this file gives them no finals of their own: re-check
+both against the college calendar. A term with no `formats` (Spring 2027 and
+Summer 2027 for now) offers none, and the dates are typed.
 
 ## DEFAULT due rule
 `Compute-DueDates.ps1` lays the instructional weeks onto consecutive calendar weeks

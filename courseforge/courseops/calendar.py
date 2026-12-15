@@ -107,6 +107,51 @@ def lookup(start, path: Path | str | None = None) -> dict | None:
     }
 
 
+def formats(term_or_start=None, path: Path | str | None = None) -> list[dict]:
+    """The formats a term is offered in (full term, 2nd 8-week, October
+    8-week online...), each {'id', 'label', 'start', 'end', 'online', 'term'},
+    from the optional 'formats' list of a term's entry. `term_or_start` is a
+    term name ('Fall 2026') or a date in it; None lists every term's. A term
+    with no formats in the table gives []: nothing is made up for it."""
+    try:
+        table = read_table(path)
+    except (OSError, ValueError):
+        return []
+    if term_or_start is None:
+        terms = list(table.keys())
+    else:
+        text = str(term_or_start).strip()
+        try:
+            terms = [text if text in table else term_name(text)] if text else []
+        except ValueError:                      # neither a term in the table nor a date
+            terms = []
+    out = []
+    for term in terms:
+        entry = table.get(term) or {}
+        for row in entry.get("formats") or []:
+            if not isinstance(row, dict):
+                continue
+            try:
+                start, end = parse_day(row.get("start")), parse_day(row.get("end"))
+            except ValueError:
+                continue
+            if end < start:
+                continue
+            out.append({"id": str(row.get("id") or f"{term}-{start}"), "term": term,
+                        "label": str(row.get("label") or row.get("id") or ""),
+                        "start": start.isoformat(), "end": end.isoformat(),
+                        "online": bool(row.get("online"))})
+    return out
+
+
+def format_by_id(format_id, path: Path | str | None = None) -> dict | None:
+    """One format, looked up by its id across every term."""
+    want = str(format_id or "").strip()
+    if not want:
+        return None
+    return next((f for f in formats(None, path) if f["id"] == want), None)
+
+
 def known_terms(path: Path | str | None = None) -> list[str]:
     try:
         return sorted(read_table(path).keys())

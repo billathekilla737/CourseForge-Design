@@ -167,7 +167,7 @@ class JobSink:
 MAX_BODY_BYTES = 16 * 1024 * 1024
 # Exceptions whose message is already a sentence for the person.
 PLAIN_ERRORS = ("Refused", "PushRefused", "HTTPError", "NotOnThisRoster",
-                "ConfirmStale")
+                "ConfirmStale", "UsageLimit")
 # Finished jobs are kept so a page that closed the dialog can still read the
 # result, but not forever: each one holds its plan or draft in memory.
 JOB_KEEP_SECONDS = 60 * 60
@@ -270,6 +270,12 @@ class Jobs:
                     self._jobs[job_id].update(state="error", error=str(exc),
                                               needs_login=True, items={},
                                               updated=time.time())
+            except llm.UsageLimit as exc:
+                # Not a failure of the set-up: the page says to wait, not to sign in.
+                with self._lock:
+                    self._jobs[job_id].update(state="error", error=str(exc),
+                                              usage_limit=True, resets=exc.resets,
+                                              items={}, updated=time.time())
             except confirm.ConfirmRequired as exc:
                 # Not a failure: the job reached Canvas's doorstep and stopped
                 # to ask. The token has to survive out of the worker thread, or

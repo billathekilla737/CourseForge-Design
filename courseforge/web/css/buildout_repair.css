@@ -1,0 +1,13 @@
+/* buildout_repair.css: the "Pieces that need a fix" box on the Write step.
+   Colour tokens from style.css only. */
+.brPanel{border-left:4px solid var(--danger)}
+.brPanel > p{margin:0 0 8px;max-width:76ch;color:var(--ink)}
+.brNeed{margin:0 0 8px;padding-left:20px;line-height:1.6}
+.brResult{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:13px;color:var(--ink)}
+.brResult > p{margin:0 0 8px}
+.brPieces{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:8px}
+.brPiece{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:8px 10px;
+  display:flex;flex-direction:column;gap:4px;line-height:1.5}
+.brPiece > a{font-weight:650}
+.brState{font-size:12px;color:var(--muted)}
+.brPanel a:focus-visible,.brPanel .btn:focus-visible{outline:2px solid var(--zone);outline-offset:2px}

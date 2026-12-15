@@ -25,8 +25,13 @@ class FeaturesAreWiredIn(unittest.TestCase):
     def test_every_feature_registers_and_in_the_order_the_card_shows(self):
         # Approval and overdue follow-ups come before the nice-to-knows: the
         # report card keeps only the first eight "start here" lines.
-        self.assertEqual([f.__module__.rsplit(".", 1)[1] for f in core.CARD_EXTRAS],
-                         ["safety", "board", "checks", "sections"])
+        def order(hooks):                       # each module once, in the order its first hook runs
+            names = [f.__module__.rsplit(".", 1)[1] for f in hooks]
+            return [n for i, n in enumerate(names) if n not in names[:i]]
+        self.assertEqual(order(core.CARD_EXTRAS), ["safety", "board", "checks", "sections"])
+        # Every hook of a module sits together, so the order above is the order on the card.
+        names = [f.__module__.rsplit(".", 1)[1] for f in core.CARD_EXTRAS]
+        self.assertEqual(names, sorted(names, key=order(core.CARD_EXTRAS).index))
         self.assertEqual([f.__module__.rsplit(".", 1)[1] for f in core.SUMMARY_EXTRAS],
                          ["safety", "board", "checks"])
 
@@ -147,6 +152,33 @@ class WhatTheBrowserShowed(unittest.TestCase):
 
     def test_the_time_hint_follows_the_pdf_tick(self):
         self.assertIn("$('#prepPdfs').onchange = paintGo;", src("courseforge/web/js/visit.js"))
+
+
+class GettingCoursesReady(unittest.TestCase):
+    """The designer is not the one who teaches. The list used to be the
+    designer's own courses, which are almost never the ones to get ready."""
+
+    def setUp(self):
+        js = src("courseforge/web/js/visit.js")
+        self.prep = js[js.index("async function openPrep()"):js.index("registerArea({ id: 'visit'")]
+
+    def test_it_starts_with_a_search_for_the_instructors_courses(self):
+        self.assertIn('id="prepSearchForm" role="search"', self.prep)
+        self.assertIn("Find the instructor\'s courses", self.prep.replace('"', "'").replace("instructor's", "instructor\'s"))
+        self.assertIn("api('/course-search?q=' + encodeURIComponent(q))", self.prep)
+        self.assertIn("paste the course's Canvas link", self.prep)
+
+    def test_a_found_course_goes_on_the_list_ticked_and_stays_there(self):
+        self.assertIn("api('/course-search/open', { body: row })", self.prep)       # kept for next time
+        self.assertIn("picked.add(String(row.id));", self.prep)
+        self.assertIn("all.filter(c => c.found || order.includes(String(c.id)))", self.prep)
+        self.assertIn("result.direct && (result.courses || []).length === 1", self.prep)   # a pasted link
+
+    def test_the_designers_own_courses_are_folded_away_not_the_list(self):
+        self.assertIn('<details class="vsPrepMine"', self.prep)
+        self.assertIn("Your own courses in", self.prep)
+        self.assertIn("The list is empty", self.prep)
+        self.assertNotIn("No courses in this term.", self.prep)
 
 
 if __name__ == "__main__":

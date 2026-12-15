@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Callable
 
 from . import claude_cli
-from .claude_cli import ClaudeError, ClaudeResult, NotLoggedIn  # noqa: F401  (re-exported)
+from .claude_cli import ClaudeError, ClaudeResult, NotLoggedIn, UsageLimit  # noqa: F401  (re-exported)
 
 _cfg = None
 

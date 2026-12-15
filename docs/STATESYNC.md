@@ -17,7 +17,7 @@ This is separate from:
 | `accommodations.json` | Standing accommodation roster |
 | `students-<uid>.json` | Instructor notes on that student (slashes flatten to dashes) |
 | `assistant-<cid>.json` | That course's Assistant transcript, mode and model |
-| `build-<cid>.json` | Unpublished Build drafts, plus the saved manifest, rubrics and `state.json` |
+| `build-<cid>.json` | Unpublished Build drafts, plus the saved manifest, rubrics and `state.json`; and the course build (its plan, the record of what was sent, what was read from the course, and the material's text up to 1.5 MB; anything left out is named on the Drafts tab) |
 | `nicknames.json` | Instructor nicknames, keyed by Canvas user id. Display only |
 | `attendance-<cid>.json` | Attendance marks for that course, keyed by Canvas user id. No names |
 
