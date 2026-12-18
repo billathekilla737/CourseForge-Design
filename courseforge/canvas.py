@@ -254,6 +254,15 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
         return self.get(f"/courses/{course_id}", attempts=1, timeout=8,
                         include=["permissions", "concluded", "term"])
 
+    def course_rights(self, course_id, names) -> dict:
+        """Yes or no, per right named, for THIS account in the course. Canvas
+        works the answer out from every role the account holds, a sub-account
+        admin role included, which the course's own `permissions` field (two
+        discussion rights) does not show. About the caller only."""
+        got = self.get(f"/courses/{course_id}/permissions", attempts=1, timeout=8,
+                       permissions=list(names))
+        return got if isinstance(got, dict) else {}
+
     def account_courses(self, account_id, search: str, by: str = "course",
                         limit: int = 25, ends_after: str | None = None) -> list[dict]:
         """Courses in an account whose name, code or (by="teacher") teacher

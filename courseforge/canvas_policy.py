@@ -72,6 +72,14 @@ _ALLOW_ROOT = re.compile(
 # /groups/5/users, /group_categories/...) still meet _DENY below.
 _QUIZ_GROUP = re.compile(r"^(/api/v1)?/courses/\d+/quizzes/\d+/groups(/\d+)?/?$")
 
+# What this account may do in one course: GET /courses/<n>/permissions with a
+# list of right names. The answer is a yes or no per right, about the caller
+# only; nobody in the course is named or counted. Matched on the whole path,
+# GET only, and the only query allowed is the list of right names, each a
+# plain word, so nothing can be slipped in beside it.
+_OWN_RIGHTS = re.compile(r"^(/api/v1)?/courses/\d+/permissions/?$")
+_RIGHT_NAME = re.compile(r"^[a-z][a-z_]{2,48}$")
+
 # Query parameters that pull people into an otherwise harmless listing:
 # ?include[]=students on a section, ?include[]=assessments on a rubric.
 _QUERY_DENY = re.compile(
@@ -111,6 +119,12 @@ def check_scope(scope: str, method: str, url: str) -> None:
         _refuse(method, path, "reaches beyond the instructor's own files and profile")
     if _QUIZ_GROUP.match(path) and not parsed.query and method.upper() in ("GET", "POST"):
         return
+    if _OWN_RIGHTS.match(path):
+        names = query.get("permissions[]") or []
+        if (method.upper() == "GET" and set(query) == {"permissions[]"} and names
+                and all(_RIGHT_NAME.match(n) for n in names)):
+            return
+        _refuse(method, path, "asks about rights in a way this tool does not use")
     if _DENY.search(path):
         _refuse(method, path, "reads or writes student data")
     if path.rstrip("/") in ("/api/v1", "/api/graphql") or path.endswith("/api/graphql"):

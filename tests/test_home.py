@@ -47,6 +47,14 @@ class FakeClient:
         return {"id": int(cid), "name": "A course", "concluded": False,
                 "permissions": {"create_discussion_topic": True, "create_announcement": True}}
 
+    def course_rights(self, cid, names):
+        """Yes or no per right named, for this account. No to all unless a test says otherwise."""
+        self.calls.append(("course_rights", str(cid), tuple(names)))
+        got = getattr(self, "rights", {}).get(str(cid))
+        if isinstance(got, Exception):
+            raise got
+        return {n: bool((got or {}).get(n)) for n in names}
+
     def account_courses(self, account_id, search, by="course", limit=25, ends_after=None):
         self.calls.append(("account_courses", account_id, search, by))
         self.ends_after.append(ends_after)
@@ -322,10 +330,53 @@ class CanIChangeThisCourse(Base):
             "create_discussion_topic": False, "create_announcement": False}}
         got = hub.course_access(self.app, 202)
         self.assertEqual((got["can_edit"], got["kind"]), (False, "view_only"))
-        self.assertIn("may not add to it", got["sentence"])
+        self.assertIn("none of the rights to change", got["sentence"])
         self.assertIn("warning only", got["sentence"])               # nothing is blocked by it
         self.assertIn("another campus", got["sentence"])
         self.assertIn("prepare fixes on this computer", got["sentence"])        # what still works
+        self.assertIn("pages, files, assignments and quizzes", got["detail"])   # what was asked about
+
+    def test_a_sub_account_admin_who_is_not_in_the_course_is_not_called_view_only(self):
+        """The designers' own case: rights come from an admin role on a
+        sub-account. The course's two discussion rights read no; the content
+        rights, asked by name, read yes. That is a yes."""
+        self.app.client.access["752303"] = {"id": 752303, "concluded": False, "permissions": {
+            "create_discussion_topic": False, "create_announcement": False}}
+        self.app.client.rights = {"752303": {n: True for n in hub.RIGHT_NAMES}}
+        got = hub.course_access(self.app, 752303)
+        self.assertEqual((got["can_edit"], got["kind"], got["sentence"], got["detail"]), (True, "ok", "", ""))
+        self.assertEqual(got["rights"], {"pages": True, "files": True, "assignments": True, "content": True})
+        asked = next(c for c in self.app.client.calls if c[0] == "course_rights")
+        self.assertEqual(asked[2], hub.RIGHT_NAMES)
+
+    def test_one_yes_in_a_group_is_a_yes_whichever_name_canvas_knows(self):
+        # An older Canvas answers the old names; a newer one the split ones; some send "true" as text.
+        self.app.client.access["301"] = {"id": 301, "permissions": {
+            "create_discussion_topic": False, "create_announcement": False}}
+        self.app.client.rights = {"301": {"manage_wiki": True, "manage_files": True,
+                                          "manage_assignments": True, "manage_content": True}}
+        self.assertEqual(hub.course_access(self.app, 301)["rights"],
+                         {"pages": True, "files": True, "assignments": True, "content": True})
+        self.assertTrue(hub._yes("true") and hub._yes(True))
+        self.assertFalse(hub._yes("false") or hub._yes(None) or hub._yes(0))
+
+    def test_some_rights_and_not_others_is_no_warning_and_says_which_are_missing(self):
+        self.app.client.access["302"] = {"id": 302, "permissions": {}}
+        self.app.client.rights = {"302": {"manage_wiki_update": True, "manage_assignments_edit": True}}
+        got = hub.course_access(self.app, 302)
+        self.assertTrue(got["can_edit"])                              # no strip: the work can go ahead
+        self.assertEqual(got["sentence"], "")
+        self.assertIn("files and modules and other course content", got["detail"])
+
+    def test_when_canvas_will_not_answer_about_rights_the_two_discussion_rights_never_mean_no(self):
+        from courseforge.canvas import CanvasError
+        self.app.client.access["303"] = {"id": 303, "permissions": {
+            "create_discussion_topic": False, "create_announcement": False}}
+        self.app.client.rights = {"303": CanvasError(404, "/api/v1/courses/303/permissions", "not found")}
+        got = hub.course_access(self.app, 303)
+        self.assertEqual((got["can_edit"], got["kind"], got["sentence"]), (None, "unknown", ""))
+        self.app.client.rights = {}                                   # and it was not remembered
+        self.assertEqual(hub.course_access(self.app, 303)["kind"], "view_only")
 
     def test_a_course_that_has_ended(self):
         self.app.client.access["203"] = {"id": 203, "concluded": True, "permissions": {
@@ -346,7 +397,8 @@ class CanIChangeThisCourse(Base):
         self.app.client.access["206"] = TimeoutError("timed out")
         got = hub.course_access(self.app, 206)
         self.assertEqual((got["can_edit"], got["sentence"]), (None, ""))
-        self.app.client.access["207"] = {"id": 207}                              # Canvas did not say
+        self.app.client.access["207"] = {"id": 207}                              # Canvas did not say,
+        self.app.client.rights = {"207": TimeoutError("timed out")}              # either way it was asked
         self.assertIsNone(hub.course_access(self.app, 207)["can_edit"])
         from courseforge.canvas import CanvasError
         self.app.client.access["208"] = CanvasError(403, "/x", "403 Forbidden (Rate Limit Exceeded)")
@@ -374,6 +426,33 @@ class CanIChangeThisCourse(Base):
         at = src.index("def course_access")
         self.assertIn('include=["permissions", "concluded", "term"]', src[at:at + 700])
         self.assertIn("attempts=1, timeout=8", src[at:at + 700])      # asked once, briefly: it must not hold a page up
+        at = src.index("def course_rights")
+        self.assertIn('f"/courses/{course_id}/permissions", attempts=1, timeout=8', src[at:at + 700])
+
+    def test_the_rights_question_is_the_only_thing_that_path_may_be_used_for(self):
+        """One narrow door: this account's own rights in one course, by name.
+        Anything else on or beside that path stays refused."""
+        from courseforge import canvas_policy as policy
+        from courseforge.canvas import _encode
+        ask = "/api/v1/courses/752303/permissions?" + _encode({"permissions": list(hub.RIGHT_NAMES)})
+        policy.check_scope("content", "GET", ask)                               # exactly what the client sends
+        policy.check_scope("content", "GET", "/api/v1/courses/1/permissions?permissions[]=manage_wiki")
+        refused = [
+            ("GET", "/api/v1/courses/1/permissions"),                           # no names: not this question
+            ("POST", ask), ("PUT", ask), ("DELETE", ask),                       # asking only, never changing
+            ("GET", ask + "&include[]=students"),                               # people slipped in beside it
+            ("GET", ask + "&as_user_id=5"),                                     # or somebody else's rights
+            ("GET", "/api/v1/courses/1/permissions?permissions[]=../users"),    # a name is a plain word
+            ("GET", "/api/v1/courses/1/permissions?permissions[]=Manage Wiki"),
+            ("GET", "/api/v1/accounts/1/permissions?permissions[]=manage_wiki"),  # a course, nothing wider
+            ("GET", "/api/v1/courses/1/permissions/users?permissions[]=manage_wiki"),
+            ("GET", "/api/v1/courses/1/users/5/permissions?permissions[]=manage_wiki"),
+            ("GET", "/api/v1/courses/1/enrollments"),                           # the deny list is untouched
+            ("GET", "/api/v1/courses/1/users"),
+        ]
+        for method, url in refused:
+            with self.assertRaises(policy.PolicyDenied, msg="%s %s" % (method, url)):
+                policy.check_scope("content", method, url)
 
     def test_adding_a_course_from_search_says_so_at_once(self):
         self.app.client.access["777"] = {"id": 777, "permissions": {

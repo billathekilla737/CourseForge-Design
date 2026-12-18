@@ -400,14 +400,42 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
 ACCESS_TTL_S = 600
 _ACCESS: dict = {}
 
-# Worded as what Canvas reported, not as a certainty: it reports two rights
-# (adding a discussion, adding an announcement), and a role could have those
-# switched off and still edit pages. Nothing is blocked by this warning.
-VIEW_ONLY = ("Canvas says your account can look at this course but may not add to it, so Apply, Upload "
-             "and Put it in Canvas will probably be refused here. This usually means the course belongs to "
-             "another campus. You can still check it and prepare fixes on this computer; to send them, "
-             "ask that campus's designer, or have your account added to the course. This is a warning "
-             "only: nothing here is blocked.")
+# The rights this tool uses, asked of Canvas by name. A designer is usually an
+# admin of a sub-account and not a teacher in the course, so the answer has to
+# come from Canvas working out every role the account holds; the course's own
+# `permissions` field only reports two discussion rights and read "view only"
+# for exactly those designers. Each kind of work lists the newer name(s) and
+# the older one; a Canvas that does not know a name answers no for it, so one
+# yes in a group is a yes.
+RIGHT_GROUPS = (
+    ("pages", "pages", ("manage_wiki_update", "manage_wiki_create", "manage_wiki")),
+    ("files", "files", ("manage_files_edit", "manage_files_add", "manage_files")),
+    ("assignments", "assignments and quizzes",
+     ("manage_assignments_edit", "manage_assignments_add", "manage_assignments")),
+    ("content", "modules and other course content",
+     ("manage_course_content_edit", "manage_course_content_add", "manage_content")),
+)
+RIGHT_NAMES = tuple(n for _g, _w, names in RIGHT_GROUPS for n in names)
+
+
+def _yes(value) -> bool:
+    return value is True or str(value).strip().lower() == "true"
+
+
+def _and_words(words: list[str]) -> str:
+    words = [w for w in words if w]
+    if len(words) < 2:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
+
+
+# Worded as what Canvas reported, not as a certainty. Nothing is blocked by it.
+VIEW_ONLY = ("Canvas says your account can look at this course but has none of the rights to change "
+             "its pages, files, assignments or modules, so Apply, Upload and Put it in Canvas will "
+             "probably be refused here. This usually means the course belongs to another campus or "
+             "sub-account. You can still check it and prepare fixes on this computer; to send them, "
+             "ask that campus's designer, or have your account added. This is a warning only: nothing "
+             "here is blocked.")
 ENDED = ("This course has ended in Canvas and your account cannot change it now. You can still check it "
          "and prepare fixes on this computer, but nothing can be sent until the course is reopened.")
 CLOSED = ("Your Canvas account cannot open this course. Check that it is the right course and that your "
@@ -435,22 +463,38 @@ def course_access(app, cid, fresh: bool = False) -> dict:
             out["detail"] = str(exc).splitlines()[0][:200]
             return out                                  # not known: not remembered either
     else:
+        # Asked by name first: the content rights of this account in this
+        # course, whichever role they come from.
+        rights = None
+        try:
+            got = app.client.course_rights(cid, RIGHT_NAMES)
+            if isinstance(got, dict) and got:
+                rights = {n: _yes(got.get(n)) for n in RIGHT_NAMES}
+        except Exception as exc:  # noqa: BLE001 -- an older Canvas, or it did not answer
+            out["detail"] = str(exc).splitlines()[0][:200]
+        have = [g for g, _w, names in RIGHT_GROUPS if rights and any(rights[n] for n in names)]
         perms = c.get("permissions") if isinstance(c, dict) else None
-        if isinstance(perms, dict) and perms:
-            # The two rights Canvas reports for a course. An account that may add
-            # neither a discussion nor an announcement is looking, not editing.
-            can = any(bool(perms.get(k)) for k in ("create_discussion_topic", "create_announcement"))
-            ended = bool(c.get("concluded")) or c.get("workflow_state") == "completed"
-            if can:
-                out.update(can_edit=True, kind="ok")
-            elif ended:
-                out.update(can_edit=False, kind="ended", sentence=ENDED,
-                           detail="Canvas reports the course as concluded.")
-            else:
-                out.update(can_edit=False, kind="view_only", sentence=VIEW_ONLY,
-                           detail="Canvas reports no right to add content for this account.")
+        # The course's own two rights still count as a yes (a teacher has them),
+        # never as a no: an admin role can lack both and edit everything.
+        proxy = isinstance(perms, dict) and any(
+            bool(perms.get(k)) for k in ("create_discussion_topic", "create_announcement"))
+        ended = isinstance(c, dict) and (bool(c.get("concluded")) or c.get("workflow_state") == "completed")
+        if rights is not None:
+            out["rights"] = {g: (g in have) for g, _w, _n in RIGHT_GROUPS}
+        if have or proxy:
+            lacks = [w for g, w, _n in RIGHT_GROUPS if rights is not None and g not in have]
+            out.update(can_edit=True, kind="ok", detail=(
+                "Canvas did not report the right to change " + _and_words(lacks) + " for this account."
+                if lacks and have else ""))
+        elif rights is None:
+            return out                                  # Canvas would not say: nothing is claimed
+        elif ended:
+            out.update(can_edit=False, kind="ended", sentence=ENDED,
+                       detail="Canvas reports the course as concluded.")
         else:
-            return out                                  # Canvas did not say
+            out.update(can_edit=False, kind="view_only", sentence=VIEW_ONLY,
+                       detail="Canvas answered no for every content right asked about: "
+                              + _and_words([w for _g, w, _n in RIGHT_GROUPS]) + ".")
     _ACCESS[key] = (time.monotonic(), out)
     return out
 
