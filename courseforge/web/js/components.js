@@ -431,7 +431,10 @@
 
   const byName = (a, b) => String(gwTitle(a)).localeCompare(String(gwTitle(b)), undefined,
     { numeric: true, sensitivity: 'base' });
-  const gwSeverity = it => (it.problem && typeof it.problem.severity === 'number' ? it.problem.severity : -1);
+  // What is left to do, when the row says (a fixed file sorts as nothing left).
+  const gwSeverity = it => (!it.problem ? -1
+    : typeof it.problem.severity_now === 'number' ? it.problem.severity_now
+    : typeof it.problem.severity === 'number' ? it.problem.severity : -1);
   const when = it => { const t = Date.parse(it.modified || it.updated_at || ''); return isNaN(t) ? -Infinity : t; };
   const sizeOf = it => (typeof it.size === 'number' ? it.size : -1);
   const GW_SORTS = [

@@ -123,6 +123,26 @@ def office_problem(report: dict | None) -> dict | None:
             "severity": sev, "count": sum(counts.values())}
 
 
+def problem_now(problem: dict | None, fixed: str = "", now: str = "") -> dict | None:
+    """The Problem cell says what the ORIGINAL had wrong. This adds where the
+    file stands now, so a file that has been fixed stops reading as if nobody
+    had touched it:
+
+        fixed  "canvas" (the fixed copy is in Canvas), "here" (fixed on this
+               computer, not uploaded) or "" (something is still to do)
+        now    one sentence about the copy on this computer
+        severity_now  what Worst first sorts by: 0 once it is fixed
+
+    A new dict every time; the problem passed in is never changed."""
+    if not problem:
+        return problem
+    out = dict(problem)
+    out["fixed"] = fixed if problem.get("severity") else ""
+    out["now"] = now if problem.get("severity") else ""
+    out["severity_now"] = 0 if out["fixed"] else int(problem.get("severity") or 0)
+    return out
+
+
 LEGACY_PROBLEM = {"label": "Old format", "severity": 3, "count": 1,
                   "why": "A .ppt or .doc file. Fetch & scan converts it to .pptx or .docx on this "
                          "computer; Upload then puts the new copy in Canvas in place of the old one"}
@@ -733,6 +753,30 @@ class Item:
         return out
 
     def _problem(self):
+        """What the original had wrong, and where the file stands now."""
+        found = self._problem_found()
+        if not found or not found.get("severity") or self.kind.report_only:
+            return problem_now(found)
+        state = self.state()
+        checked = bool(self.verify and self.verify.get("fixes_sha") == self.fixes_sha)
+        left = (self.verify or {}).get("remaining_hard") if checked else None
+        still = ("" if not left else " %d accessibility problem%s still in it."
+                 % (left, " is" if left == 1 else "s are"))
+        if state in ("pushed", "replaced"):
+            return problem_now(found, "" if left else "canvas", "The fixed copy is in Canvas." + still)
+        if state == "verified":
+            if left:
+                return problem_now(found, "", "The fixed copy passed its safety check." + still)
+            return problem_now(found, "here", "Fixed in the copy on this computer. Upload puts it in Canvas.")
+        if state == "failed":
+            return problem_now(found, "", "The fixed copy did not pass its check, so it is not uploaded. "
+                                          "Open the file's row in Review to see why.")
+        if state == "fixes ready":
+            return problem_now(found, "", "Fixes are saved on this computer and not checked yet. "
+                                          "Apply checks them.")
+        return problem_now(found)
+
+    def _problem_found(self):
         # A .ppt or .doc is known to be a problem from its name alone, before
         # anything is downloaded; everything else needs the scan.
         if self.legacy and self.kind.adapter.problem({"unsupported": True}) is not None:

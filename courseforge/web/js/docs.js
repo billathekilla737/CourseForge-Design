@@ -204,8 +204,16 @@
   function docsProblem(it) {
     const p = it.problem;
     if (!p) return '<span class="muted">not scanned yet</span>';
+    // The finding is about the original. Once the file is fixed the cell says
+    // so first, and keeps what was wrong under it as history.
+    if (p.fixed) {
+      return pill(p.fixed === 'canvas' ? 'Fixed in Canvas' : 'Fixed here', 'v-pass')
+        + (p.now ? `<span class="muted docsWhy">${esc(p.now)}</span>` : '')
+        + `<span class="muted docsWhy">The original had: ${esc(p.why || p.label)}</span>`;
+    }
     return pill(p.label, DOCS_PROBLEM_PILL[p.severity] || 'v-unknown')
-      + (p.why ? `<span class="muted docsWhy">${esc(p.why)}</span>` : '');
+      + (p.why ? `<span class="muted docsWhy">${esc(p.why)}</span>` : '')
+      + (p.now ? `<span class="docsWhy docsNow">${esc(p.now)}</span>` : '');
   }
 
   /* The list table. The component's default columns read `kind`/`type`, which

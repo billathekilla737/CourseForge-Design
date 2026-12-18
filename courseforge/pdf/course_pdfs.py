@@ -2155,12 +2155,35 @@ def state(app, cid) -> dict:
         # The fix records the class it found; before a fix, the backup did.
         tri = read_json(sub / TRIAGE, None) or {}
         cls = (res or {}).get("class_before") or tri.get("cls")
+        # The Problem cell is about the original. Where the file stands now is
+        # said beside it, so a fixed file stops reading as untouched.
+        from ..docs.gateway import problem_now
+        found = problem_of(cls)
+        left_pics = waiting + no_pic
+        pics = ("" if not left_pics else " %d picture%s in it still %s no description."
+                % (left_pics, "" if left_pics == 1 else "s", "has" if left_pics == 1 else "have"))
+        checked_ok = bool(((res or {}).get("verify") or {}).get("ok"))
+        # "Fixed" is only said of a file nothing else is waiting on: no picture
+        # without a description, not one set aside for a person to look at,
+        # and not one the PDF/UA check has failed.
+        person = lane in ("queued", "refused", "review")
+        failed_rules = (comp.get(str(m["id"])) or {}).get("verdict") == "fail"
+        more = (pics + (" A person still needs to look at it." if person else "")
+                + (" It does not pass the PDF/UA check yet." if failed_rules else ""))
+        if file_state == "uploaded" and fixed.is_file():
+            found = problem_now(found, "" if more else "canvas", "The fixed copy is in Canvas." + more)
+        elif file_state == "fixed, not uploaded" and checked_ok:
+            found = problem_now(found, "" if more else "here",
+                                ("Tagged on this computer, not uploaded yet." + more) if more else
+                                "Fixed in the copy on this computer. Upload puts it in Canvas.")
+        else:
+            found = problem_now(found)
         rows.append({
             "id": str(m["id"]), "name": m["display_name"], "folder": m.get("folder") or "",
             "folder_id": m.get("folder_id"), "size": m.get("size"),
             "fixed_size": fixed.stat().st_size if fixed.is_file() else None,
             "pages": (res or {}).get("pages") or tri.get("pages"),
-            "problem": problem_of(cls),
+            "problem": found,
             "lane": lane, "state": file_state,
             "status": (res or {}).get("status"),
             "class_before": (res or {}).get("class_before"),

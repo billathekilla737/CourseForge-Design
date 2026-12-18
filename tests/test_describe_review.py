@@ -1096,6 +1096,129 @@ class OfficePromise(unittest.TestCase):
         self._run("docx", make_doc, "Week 1 notes.docx", doc_alts)
 
 
+class TheProblemColumnFollowsTheWork(unittest.TestCase):
+    """The Problem cell is about the original. It must also say where the file
+    stands now: a deck whose pictures were all reviewed, checked and uploaded
+    used to go on reading 'Missing alt text' as if nobody had touched it."""
+
+    def test_a_deck_from_untouched_to_fixed_here_to_fixed_in_canvas(self):
+        tmp = Path(tempfile.mkdtemp(prefix="cf-problem-now-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        canvas = FakeCanvas(tmp)
+        canvas.add(301, "Cells lecture.pptx", make_deck)
+        app = FakeApp(tmp / "data", canvas)
+        kind = gateway.KINDS["pptx"]
+        gateway.fetch(app, "101", kind)
+        row = lambda: next(r for r in gateway.state(app, "101", kind)["items"] if r["id"] == "301")  # noqa: E731
+        p = row()["problem"]
+        self.assertEqual((p["label"], p["fixed"], p["now"]), ("Missing alt text", "", ""))
+        self.assertEqual(p["severity_now"], p["severity"])
+        it = next(iter(gateway.items(app, "101", kind, ["301"])))
+        for im in it.report["images"]:
+            if im.get("needs_alt"):
+                review.office_decide(app, "101", kind, "301", im["key"], "edit", "What the picture shows")
+        p = row()["problem"]
+        self.assertEqual(p["fixed"], "")                              # saved, not checked: not called fixed
+        self.assertIn("not checked yet", p["now"])
+        self.assertEqual(p["severity_now"], 3)
+        gateway.push(app, "101", kind, apply=False)                   # the check
+        r = row()
+        self.assertEqual(r["state"], "verified")
+        p = r["problem"]
+        self.assertEqual((p["fixed"], p["severity_now"]), ("here", 0))   # no longer one to open first
+        self.assertIn("Upload puts it in Canvas", p["now"])
+        self.assertEqual((p["label"], p["severity"]), ("Missing alt text", 3))   # what the original had is kept
+        gateway.push(app, "101", kind, apply=True, gate=lambda *a: None)
+        r = row()
+        self.assertEqual(r["state"], "pushed")
+        self.assertEqual((r["problem"]["fixed"], r["problem"]["now"]), ("canvas", "The fixed copy is in Canvas."))
+        # Changed after the upload: it is not called fixed in Canvas any more.
+        key = next(im["key"] for im in it.report["images"] if im.get("needs_alt"))
+        review.office_decide(app, "101", kind, "301", key, "edit", "Different words")
+        self.assertEqual(row()["problem"]["fixed"], "")
+
+    def test_nothing_is_added_to_a_clean_file_or_changed_in_the_shared_dict(self):
+        clean = {"label": "No problems found", "why": "", "severity": 0, "count": 0}
+        out = gateway.problem_now(clean, "canvas", "x")
+        self.assertEqual((out["fixed"], out["now"], out["severity_now"]), ("", "", 0))
+        before = dict(gateway.LEGACY_PROBLEM)
+        out = gateway.problem_now(gateway.LEGACY_PROBLEM, "here", "Fixed in the copy on this computer.")
+        self.assertEqual(gateway.LEGACY_PROBLEM, before)             # a constant is never written to
+        self.assertEqual(out["severity_now"], 0)
+        self.assertIsNone(gateway.problem_now(None))
+
+    def test_the_pages_say_fixed_first_and_sort_by_what_is_left(self):
+        web = Path(__file__).resolve().parent.parent / "courseforge" / "web" / "js"
+        docs_js = (web / "docs.js").read_text(encoding="utf-8")
+        pdf_js = (web / "pdf.js").read_text(encoding="utf-8")
+        comp_js = (web / "components.js").read_text(encoding="utf-8")
+        for js in (docs_js, pdf_js):
+            self.assertIn("'Fixed in Canvas' : 'Fixed here'", js)
+            self.assertIn("esc(p.now)", js)
+        self.assertIn("The original had: ", docs_js)
+        self.assertIn("The original was: ", pdf_js)
+        self.assertIn("severity_now", comp_js)
+        self.assertIn("severity_now", pdf_js)
+
+
+class ThePdfListKeepsWhatWasReviewed(FakePdfBase):
+    """Reviewed pictures stay in the review list after their words are written
+    into the PDF, so '3 of 3 reviewed' never slides back to '0 of 0'."""
+    PH = course_pdfs.engine.PLACEHOLDER_ALT
+
+    def test_the_list_and_the_count_hold_through_apply_and_the_upload_check(self):
+        self.use({"100": [("h1", self.PH), ("h2", self.PH)], "200": [("h3", self.PH)]})
+        course_pdfs.merge_alt(self.wd, {}, source="claude")
+        self.run_describe()
+        course_pdfs.review_decide(self.app, "101", "h1", "accept")
+        course_pdfs.review_decide(self.app, "101", "h2", "decoration")
+        course_pdfs.review_decide(self.app, "101", "h3", "edit", "A map of the campus")
+        course_pdfs.apply_and_verify(self.app, "101")
+        course_pdfs.plan(self.app, "101")
+        rv = course_pdfs.review_state(self.app, "101")
+        self.assertEqual(sorted(i["id"] for i in rv["items"]), ["h1", "h2", "h3"])
+        self.assertEqual((rv["counts"]["total"], rv["counts"]["reviewed"]), (3, 3))
+        self.assertTrue(all(i["in_file"] and i["file"] and i["where"] and i["picture"] for i in rv["items"]))
+
+    def test_the_file_row_says_fixed_here_then_fixed_in_canvas(self):
+        self.use({"100": [("h1", self.PH), ("h2", self.PH)], "200": [("h3", self.PH)]})
+        for d in ("100", "200"):
+            course_pdfs.write_json(self.wd / d / "result.json", {
+                "status": "ok", "class_before": "untagged", "verify": {"ok": True}})
+        rows = {r["id"]: r for r in course_pdfs.state(self.app, "101")["files"]}
+        p = rows["100"]["problem"]
+        self.assertEqual(p["fixed"], "")                              # two pictures still on the placeholder
+        self.assertIn("2 pictures in it still have no description", p["now"])
+        self.assertEqual(p["severity_now"], p["severity"])
+        course_pdfs.merge_alt(self.wd, {}, source="claude")
+        for h in ("h1", "h2", "h3"):
+            course_pdfs.review_decide(self.app, "101", h, "edit", "Words a person wrote for " + h)
+        course_pdfs.apply_and_verify(self.app, "101")
+        rows = {r["id"]: r for r in course_pdfs.state(self.app, "101")["files"]}
+        p = rows["100"]["problem"]
+        self.assertEqual((p["fixed"], p["severity_now"]), ("here", 0))
+        self.assertTrue(p["label"])                                   # what the original was is kept
+        self.uploaded("100")
+        rows = {r["id"]: r for r in course_pdfs.state(self.app, "101")["files"]}
+        self.assertEqual(rows["100"]["problem"]["fixed"], "canvas")
+        self.assertEqual(rows["200"]["problem"]["fixed"], "here")
+
+    def test_a_pdf_set_aside_for_a_person_or_failing_pdf_ua_is_not_called_fixed(self):
+        self.use({"100": [("h1", "Words"), ("h2", "Words")], "200": [("h3", "Words")]})
+        course_pdfs.write_json(self.wd / "100" / "result.json", {
+            "status": "review", "class_before": "untagged", "verify": {"ok": True}})
+        course_pdfs.write_json(self.wd / "200" / "result.json", {
+            "status": "ok", "class_before": "untagged", "verify": {"ok": True}})
+        course_pdfs.write_json(self.wd / "validation.json", {
+            "per_file": [{"dir": "200", "verdict": "fail", "rules": [{"rule": "7.1"}]}]})
+        rows = {r["id"]: r for r in course_pdfs.state(self.app, "101")["files"]}
+        self.assertEqual(rows["100"]["problem"]["fixed"], "")
+        self.assertIn("A person still needs to look at it.", rows["100"]["problem"]["now"])
+        self.assertEqual(rows["200"]["compliance"]["verdict"], "fail")
+        self.assertEqual(rows["200"]["problem"]["fixed"], "")
+        self.assertIn("PDF/UA", rows["200"]["problem"]["now"])
+
+
 class TheScreensAreWired(unittest.TestCase):
     def test_routes_exist(self):
         from courseforge.docs import routes  # noqa: F401

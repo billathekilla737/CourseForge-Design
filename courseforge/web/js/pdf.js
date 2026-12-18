@@ -68,7 +68,9 @@
 
   /* Worst first is the default because it is the question PDF triage used to
      answer on a tab of its own: of these forty, which do I fix first? */
-  const sev = r => (r.problem ? r.problem.severity : -1);
+  // A fixed file is no longer one to open first: it sorts by what is left.
+  const sev = r => (!r.problem ? -1
+    : typeof r.problem.severity_now === 'number' ? r.problem.severity_now : r.problem.severity);
   const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
   const SORTS = [
     { id: 'worst', label: 'Worst first', cmp: (a, b) => (sev(b) - sev(a)) || ((b.pages || 0) - (a.pages || 0)) || byName(a, b) },
@@ -541,8 +543,17 @@
 
   function problemCell(p) {
     if (!p) return '<span class="muted">not backed up</span>';
+    // The finding is about the original. Once the file is fixed the cell says
+    // so first, and keeps what was wrong under it as history.
+    if (p.fixed) {
+      return pillOf(p.fixed === 'canvas' ? 'Fixed in Canvas' : 'Fixed here', 'v-pass')
+        + (p.now ? '<span class="muted pdfWhy">' + esc(p.now) + '</span>' : '')
+        + '<span class="muted pdfWhy">The original was: ' + esc(p.label)
+        + (p.why ? '. ' + esc(p.why) : '') + '</span>';
+    }
     return pillOf(p.label, PROBLEM_PILL[p.severity] || 'v-unknown')
-      + (p.why ? '<span class="muted pdfWhy">' + esc(p.why) + '</span>' : '');
+      + (p.why ? '<span class="muted pdfWhy">' + esc(p.why) + '</span>' : '')
+      + (p.now ? '<span class="pdfWhy pdfNow">' + esc(p.now) + '</span>' : '');
   }
 
   /* -------------------------------------------------------- the queue panel */
