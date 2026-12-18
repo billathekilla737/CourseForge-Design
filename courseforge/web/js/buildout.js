@@ -401,24 +401,31 @@
         + (why ? ' ' + why : '') : 'Type the first and last day below, or a number of weeks.';
     };
     paintTerms(fmtNow ? fmtNow.id : '');
+    // The term pick is "automatic" while it is the suggestion made from how the
+    // course meets; picking a term or typing a date makes it the designer's.
+    S.buildout.termAuto = !plan.weeks && !!fmtNow && !S.buildout.preferCanvas;
     sayTerm(!plan.weeks && fmtNow ? 'Picked from how the course meets and its start date in Canvas: check it with the instructor.' : '');
     termPick.onchange = () => {
+      S.buildout.termAuto = false;
       const f = formats.find(x => x.id === termPick.value);
       if (f) { $('#boStart').value = f.start; $('#boEnd').value = f.end; $('#boWeeks').value = ''; }
       sayTerm('');
     };
     $('#boStart').addEventListener('change', () => {
+      S.buildout.termAuto = false;
       const f = formats.find(x => x.id === termPick.value);
       paintTerms(f && f.start === $('#boStart').value ? f.id : '');
       sayTerm('');
     });
     $('#boEnd').addEventListener('change', () => {
+      S.buildout.termAuto = false;
       const f = formats.find(x => x.id === termPick.value);
       if (f && f.end !== $('#boEnd').value) { termPick.value = ''; sayTerm(''); }
       // A last day typed now is the one meant: a number of weeks would quietly replace it.
       if ($('#boEnd').value) $('#boWeeks').value = '';
     });
     $('#boWeeks').addEventListener('input', () => {
+      S.buildout.termAuto = false;
       if ($('#boWeeks').value && termPick.value) { termPick.value = ''; sayTerm(''); }
       // The number of weeks sets the last day, so the old last day is cleared, not silently overruled.
       if ($('#boWeeks').value) $('#boEnd').value = '';
@@ -487,7 +494,25 @@
       }
       const w = sayBreaks();
       if (w) announce(w);
+      repickTerm(f);
     });
+    // "How it meets" decides which term is suggested: an automatic pick follows
+    // it; one the designer chose or typed is kept, and the form says so.
+    function repickTerm(f) {
+      const byHow = st.format_suggested_by;
+      if (!byHow || $('#boTermWrap').hidden) return;
+      const want = formats.find(x => x.id === (byHow[f] || ''));
+      if (!want || want.id === termPick.value) return;
+      if (S.buildout.termAuto) {
+        $('#boStart').value = want.start; $('#boEnd').value = want.end; $('#boWeeks').value = '';
+        paintTerms(want.id);
+        sayTerm('Picked again from how the course meets: check it with the instructor.');
+        announce('The term is now ' + want.label + ', ' + shortDay(want.start) + ' to ' + shortDay(want.end) + '.');
+      } else {
+        termHint.textContent = 'These dates were kept, because they were picked or typed here. The usual term for '
+          + (f ? f.toLowerCase() : 'this') + ' courses is ' + want.label + '.';
+      }
+    }
     sayBreaks();
 
     const reread = $('#boReread');

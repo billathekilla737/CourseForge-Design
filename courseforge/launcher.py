@@ -48,6 +48,8 @@ AUTO_UPDATE_CHECK_S = 20
 # server still listening and attached to it: the update was on disk and the
 # window showed the old version.
 PORT_RELEASE_S = 15
+# How long closing the window waits for an install under way to finish.
+INSTALL_WAIT_S = 300
 
 
 def port_in_use(port: int) -> bool:
@@ -97,6 +99,29 @@ def _quiet_run(args: list, timeout: int = 8) -> str:
     return out.stdout or ""
 
 
+# How many times "the other copy went away" may restart the launch before the
+# window stops and says so, rather than probing a flapping port for ever.
+MAX_PROBE_ROUNDS = 3
+
+
+def replace_decision(probed_pid, owner, port_free: bool, owner_is_python: bool):
+    """What "Close the old copy" may do: ("start", None), ("kill", pid) or
+    ("refuse", None).
+
+    Start when the port is already free (the old window was quit). Stop only
+    the process that holds the port now, only if it is Python, and only if it
+    is the same process found when the old copy was identified: a pid that
+    has since been reused by something else is never stopped.
+    """
+    if port_free:
+        return "start", None
+    if not owner or owner == os.getpid() or not owner_is_python:
+        return "refuse", None
+    if probed_pid and probed_pid != owner:
+        return "refuse", None
+    return "kill", owner
+
+
 def port_owner(port: int) -> int | None:
     if os.name != "nt":
         return None
@@ -135,6 +160,7 @@ class Launcher:
         self._launch_note: dict = {}
         self._port_wait_until = 0.0
         self._old_copy: dict = {}
+        self._probe_rounds = 0
 
         self.root = tk.Tk()
         self.root.title("CourseForge Design")
@@ -476,22 +502,45 @@ class Launcher:
         try:
             info = update.probe_running(self.cfg.port)
             disk = update.identify().get("short", "")
-            verdict = update.compare_running(info, disk)
+            verdict = update.compare_running(info, disk,
+                                             port_free=not port_in_use(self.cfg.port))
             verdict["disk"] = disk
+            if verdict["state"] == "older":
+                # Which process holds the port now; it must still be the one
+                # holding it at the moment anything is stopped.
+                verdict["pid"] = port_owner(self.cfg.port)
         except Exception:  # noqa: BLE001
-            verdict = {"state": "same", "running": "", "pid": None}
+            verdict = {"state": "unknown", "running": "", "pid": None}
         self.events.put(("running", "", verdict))
 
     def _on_running(self, verdict: dict) -> None:
         self._old_copy = verdict
-        if verdict.get("state") == "none":
-            # It went away while we looked: start our own after all.
-            self._launched = False
-            self._first_run()
-            return
-        if verdict.get("state") == "same":
+        state = verdict.get("state")
+        if state == "none":
+            # It went away while we looked: start our own after all. Bounded,
+            # so a port that keeps flapping cannot spin this window for ever.
+            self._probe_rounds += 1
+            if self._probe_rounds <= MAX_PROBE_ROUNDS:
+                self._launched = False
+                self._first_run()
+                return
+            state = "unknown"
+        if state == "same":
             self.canvas_lbl.config(text="Another copy of CourseForge Design is already running.\n"
                                         "This window will just open it.", fg=WARN)
+            return
+        if state in ("unknown", "foreign"):
+            # Not positively CourseForge Design, so never stopped from here.
+            self._set_state(BAD, f"Port {self.cfg.port} is taken")
+            self.open_btn.config(state="disabled")
+            self.canvas_lbl.config(
+                text=(f"Something on port {self.cfg.port} is not answering."
+                      if state == "unknown" else
+                      f"Another program is using port {self.cfg.port}."), fg=BAD)
+            self.claude_lbl.config(
+                text="If CourseForge Design was open before, restart the computer. "
+                     'Otherwise change "port" in config.json, then open it again.',
+                fg=MUTED)
             return
         rev = verdict.get("running") or "an unknown version"
         self._set_state(BAD, "An older copy is running")
@@ -509,6 +558,17 @@ class Launcher:
 
     def replace_old_copy(self) -> None:
         """Stop the old background copy (a Python process only), then start."""
+        if port_in_use(self.cfg.port):
+            busy = self._old_copy.get("busy")
+            work = (f"It is in the middle of {busy} job{'s' if busy != 1 else ''}; "
+                    "stopping it ends them." if busy else
+                    "Anything it was in the middle of stops."
+                    if busy is None else "It is not running anything.")
+            if not messagebox.askokcancel(
+                    "Close the old copy?",
+                    f"This stops the older CourseForge Design running in the "
+                    f"background. {work}\n\nClose it and start this one?"):
+                return
         self.replace_btn.config(state="disabled")
         self._set_state(WARN, "Closing the old copy…")
         threading.Thread(target=self._replace_worker, daemon=True,
@@ -516,11 +576,19 @@ class Launcher:
 
     def _replace_worker(self) -> None:
         port = self.cfg.port
-        pid = self._old_copy.get("pid") or port_owner(port)
-        if not pid or pid == os.getpid() or not is_python_process(pid):
+        free = not port_in_use(port)
+        owner = None if free else port_owner(port)
+        what, pid = replace_decision(self._old_copy.get("pid"), owner, free,
+                                     is_python_process(owner) if owner else False)
+        if what == "start":
+            # Already gone (Quit was pressed in the old window): just start.
+            self.events.put(("replaced", "", {"ok": True, "message": ""}))
+            return
+        if what == "refuse":
             self.events.put(("replaced", "", {
-                "ok": False, "message": "The old copy could not be found to close. Restart "
-                                        "the computer, then open CourseForge Design again."}))
+                "ok": False, "message": "The old copy could not be identified safely, so "
+                                        "nothing was stopped. Restart the computer, then "
+                                        "open CourseForge Design again."}))
             return
         try:
             os.kill(int(pid), signal.SIGTERM)
@@ -545,6 +613,7 @@ class Launcher:
         self.replace_btn.pack_forget()
         self.canvas_lbl.config(text="Canvas   checking…", fg=MUTED)
         self.claude_lbl.config(text="Claude   checking…", fg=MUTED)
+        self._probe_rounds = 0
         self._launched = False
         self._first_run()
 
@@ -763,10 +832,11 @@ class Launcher:
     def on_close(self) -> None:
         if self.quitting:
             return
-        if self._applying and not messagebox.askokcancel(
+        installing = self._install_under_way()
+        if installing and not messagebox.askokcancel(
             "Update in progress",
-            "A new version is being installed. Quitting now can leave it half "
-            "installed.\n\nQuit anyway?",
+            "A new version is being installed. Closing now could leave it half "
+            "installed.\n\nClose as soon as it has finished?",
         ):
             return
         killed = 0
@@ -786,6 +856,11 @@ class Launcher:
         self.status.update_idletasks()
 
         def stop() -> None:
+            if installing:
+                # The install runs on a daemon thread that would die with this
+                # process mid-copy or mid-merge (half-old files, a stale
+                # index.lock). Let it finish first.
+                self._wait_for_install(INSTALL_WAIT_S)
             if self.server is not None:
                 try:
                     self.server.shutdown()
@@ -802,6 +877,20 @@ class Launcher:
             self.root.after(0, self.root.destroy)
 
         threading.Thread(target=stop, daemon=True).start()
+
+    def _install_under_way(self) -> bool:
+        """The launch-time install, the Update now dialog, or the page's Update."""
+        mon = self._monitor()
+        return bool(self._applying or update.applying()
+                    or (mon is not None and getattr(mon, "updating", False)))
+
+    def _wait_for_install(self, seconds: float) -> None:
+        deadline = time.monotonic() + seconds
+        mon = self._monitor()
+        if mon is not None and hasattr(mon, "wait_idle"):
+            mon.wait_idle(seconds)
+        while time.monotonic() < deadline and (self._applying or update.applying()):
+            time.sleep(0.1)
 
     def run(self) -> None:
         self.root.mainloop()

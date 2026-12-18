@@ -232,6 +232,10 @@ def a11y_issues(h):
     issues = []
     for tag in IMG.findall(h or ""):
         m = ALT.search(tag)
+        if not m and re.search(r"\salt(?=[\s/>])", tag, re.I):
+            continue    # <img alt>: a valueless alt is an empty one, decorative
+        if not m:
+            m = re.search(r"\balt\s*=\s*'([^']*)'", tag, re.I)
         if not m:
             issues.append("img missing alt")
         else:
@@ -512,6 +516,12 @@ def outline_buttons(h):
         text = hx.group(0) if hx and _passes(hx.group(0), "#ffffff", 4.5) else NAVY
         st = _BG_DECL.sub("", st)
         box_tag = _with_style(box_tag, st)
+        # "border: none" or "0" is no border: it must not block the outline
+        none = re.compile(r"(?<![-\w])border(?:-width|-style)?\s*:\s*(?:none|hidden|0[a-z%]*)\s*(?:!important)?\s*(?:;|$)",
+                          re.I)
+        if none.search(st):
+            st = none.sub("", st)
+            box_tag = _with_style(box_tag, st)
         if not re.search(r"(?<![-\w])border(?:-width|-style)?\s*:", st, re.I):
             box_tag = _set_decl(box_tag, "border", "2px solid " + edge)
         edits[box_i] = box_tag
@@ -534,6 +544,37 @@ def outline_buttons(h):
     for j in sorted(edits, key=lambda k: -els[k][1]):
         h = h[:els[j][1]] + edits[j] + h[els[j][2]:]
     return h
+
+
+def relift(orig, new, wrapped=False):
+    """Text a look made hard to read is given a colour that reads.
+
+    A look that strips a fill (clean) or adds one (hybrid, rich) can leave
+    words in a colour chosen for the old background: white links on a page
+    that is now white, dark text on a new navy hero. Each character is
+    measured before and after; where it now falls below 4.5:1 and reads
+    worse than it did, the element that sets its colour takes navy on a light
+    background or white on a dark one. verify_item makes the same check."""
+    from . import contrast, fixes_only
+    for _ in range(4):
+        owners = {}
+        for _r, s0, e0, bg in contrast.regressions(orig, new, wrapped):
+            if s0 is not None and bg:
+                owners[(s0, e0)] = bg
+        if not owners:
+            break
+        for (s0, e0), bg in sorted(owners.items(), key=lambda kv: -kv[0][0]):
+            light = contrast.luminance(bg) > 0.18
+            col = next((c for c in ([NAVY, "#000000"] if light else [C["on_navy_text"], "#ffffff"])
+                        if contrast.ratio(c, bg) >= 4.5), None)
+            if not col:
+                continue
+            tag = new[s0:e0]
+            st = re.sub(r"(?:^|;)\s*color\s*:[^;]*", "", fixes_only.style_of(tag), flags=re.I)
+            st = st.strip().strip(";")
+            tag = fixes_only.with_style(tag, (st + "; " if st else "") + "color: " + col)
+            new = new[:s0] + tag + new[e0:]
+    return new
 
 
 def transform_components(h, look):
@@ -769,6 +810,7 @@ def transform(workdir, look="clean", log=None, skip_tests=None):
             added = 0 if look == "clean" else 1
             it["transform_note"] = "wrapped"
             n_wrapped += 1
+        new = relift(body, new, wrapped=not templated)
         it["fills_added"] = added
         fills_total += added
         out_name = os.path.basename(str(it["file"]))
@@ -871,6 +913,9 @@ def verify_item(orig, new, transform_note, look):
         if re.search(r'color:\s*#(061e3f|2c3a4d|4b5563)', inside, re.I):
             issues.append("dark-on-navy text")
             break
+    from . import contrast
+    if contrast.regressions(orig, new, wrapped=transform_note != "styled"):
+        issues.append("text made harder to read")
     after = a11y_issues(new)
     heading_fixed = ("no semantic heading" not in " ".join(a11y_issues(orig))) or \
                     ("no semantic heading" not in " ".join(after))

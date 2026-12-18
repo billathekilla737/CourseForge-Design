@@ -70,12 +70,56 @@ DROP_VOID = {"link", "meta", "base", "input", "param", "track", "area", "col",
 EMBED = {"iframe", "video", "audio", "source"}
 
 SAFE_SCHEME = re.compile(r"^(?:https?:|mailto:|tel:|/|#|\./|\.\./)", re.I)
-# url() inside a style attribute can fetch a remote asset; strip those and any
-# expression()/behaviour hacks rather than trying to parse CSS.
-# Positioning that lifts an element out of the page is dropped as well: in a
-# preview it could lay a course page's link over the app's own buttons.
-BAD_CSS = re.compile(r"(?:url\s*\(|expression\s*\(|@import|behaviou?r\s*:|"
-                     r"position\s*:\s*(?:fixed|sticky|absolute))", re.I)
+
+# Inline styles are kept one declaration at a time, from an allow-list of the
+# properties a course page uses to look like itself. Everything else is
+# dropped on its own, so one bad declaration no longer costs a page its
+# colours. Positioning, transforms, z-index, offsets, negative margins and
+# viewport units are never kept: in a preview they could lay a course page's
+# link over the app's own buttons. url(), image-set() and expression() fetch
+# or run something and are never kept either. Comments and CSS escapes are
+# undone first, so "position:/**/fixed" and "\66ixed" are seen for what they are.
+STYLE_PROPS = {
+    "color", "background", "background-color",
+    "font", "font-family", "font-size", "font-weight", "font-style", "font-variant",
+    "text-align", "text-decoration", "text-decoration-line", "text-decoration-color",
+    "text-decoration-style", "text-transform", "text-indent", "letter-spacing",
+    "word-spacing", "white-space", "line-height", "vertical-align", "word-break",
+    "overflow-wrap",
+    "border", "border-top", "border-right", "border-bottom", "border-left",
+    "border-width", "border-style", "border-color", "border-radius",
+    "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+    "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+    "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+    "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius",
+    "border-bottom-right-radius", "border-collapse", "border-spacing",
+    "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "display", "width", "max-width", "min-width", "height", "max-height", "min-height",
+    "list-style", "list-style-type", "list-style-position",
+    "gap", "row-gap", "column-gap", "flex-wrap", "flex-direction", "justify-content",
+    "align-items", "align-content", "flex", "flex-grow", "flex-shrink", "flex-basis",
+    "grid-template-columns", "grid-template-rows", "float", "clear",
+    "table-layout", "caption-side", "empty-cells",
+    "overflow", "overflow-x", "overflow-y",       # the tool's own wide-table wrapper scrolls sideways
+}
+OVERFLOW_OK = {"auto", "hidden", "visible", "scroll", "clip"}
+# Lengths here must be non-negative and are capped, in px-equivalents.
+SIZE_CAP = {"width": 1600, "max-width": 1600, "min-width": 1600, "height": 2400,
+            "max-height": 2400, "min-height": 2400, "padding": 200, "margin": 200,
+            "gap": 200, "row-gap": 200, "column-gap": 200, "font-size": 96,
+            "border-radius": 999, "text-indent": 200, "letter-spacing": 40,
+            "line-height": 200, "flex-basis": 1600}
+DISPLAY_OK = {"block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid",
+              "table", "table-row", "table-cell", "table-caption", "table-row-group",
+              "table-header-group", "table-footer-group", "list-item", "none", "contents"}
+BAD_VALUE = re.compile(r"url\s*\(|image-set|image\s*\(|expression|javascript:|@import|"
+                       r"behaviou?r|-moz-binding|\b(?:\d*\.?\d+)\s*(?:vw|vh|vmin|vmax|svh|lvh|dvh)\b|"
+                       r"\bcalc\s*\(|\bvar\s*\(|\benv\s*\(|attr\s*\(|[<>\\]", re.I)
+FUNCS_OK = re.compile(r"^(?:rgba?|hsla?|repeat|minmax)$", re.I)
+LENGTH = re.compile(r"^(-?)(\d*\.?\d+)(px|em|rem|%|pt|ch|ex)?$", re.I)
+UNIT_PX = {None: 1, "px": 1, "pt": 1.34, "em": 16, "rem": 16, "ch": 8, "ex": 8, "%": None}
+IMAGE_IN = re.compile(r"url\s*\(|gradient\s*\(|image-set|image\s*\(", re.I)
 
 
 def _safe_url(value: str, base: str) -> str | None:
@@ -87,10 +131,72 @@ def _safe_url(value: str, base: str) -> str | None:
     return value
 
 
-def _safe_style(value: str) -> str | None:
-    if not value or BAD_CSS.search(value):
-        return None
-    return value if len(value) <= 400 else None
+def css_decode(value: str) -> str:
+    """Comments removed and CSS escapes (\\66, \\72 , \\r) resolved."""
+    value = re.sub(r"/\*.*?\*/", "", value or "", flags=re.S)
+    value = re.sub(r"/\*.*$", "", value, flags=re.S)
+
+    def esc(m):
+        if m.group(1):
+            try:
+                return chr(int(m.group(1), 16))
+            except (ValueError, OverflowError):
+                return ""
+        return m.group(2)
+    return re.sub(r"\\(?:([0-9a-fA-F]{1,6})\s?|(.))", esc, value, flags=re.S)
+
+
+def _lengths_ok(prop: str, value: str) -> bool:
+    cap_key = next((k for k in SIZE_CAP if prop == k or prop.startswith(k + "-")), None)
+    cap = SIZE_CAP.get(cap_key)
+    for tok in re.findall(r"[^\s,/]+", value):
+        m = LENGTH.match(tok)
+        if not m:
+            continue                    # a keyword or a colour: judged elsewhere
+        if m.group(1) and float(m.group(2)) != 0:
+            return False                # nothing negative
+        if cap is not None:
+            unit = (m.group(3) or "").lower() or None
+            if unit == "%":
+                if float(m.group(2)) > 100:
+                    return False
+            elif float(m.group(2)) * UNIT_PX.get(unit, 1) > cap:
+                return False
+    return True
+
+
+def _safe_style(value: str):
+    """(kept style or None, True when a background picture was dropped)."""
+    value = css_decode((value or "")[:4000])
+    kept, had_image = [], False
+    for part in re.split(r";(?![^(]*\))", value):
+        if ":" not in part:
+            continue
+        prop, val = part.split(":", 1)
+        prop, val = prop.strip().lower(), val.strip()
+        if not prop or not val or prop not in STYLE_PROPS:
+            continue
+        if prop in ("background", "background-color") and IMAGE_IN.search(val):
+            had_image = True
+            from .a11y.contrast import parse_color
+            col = next((c for c in (parse_color(t) for t in
+                                    re.findall(r"[a-z-]+\([^)]*\)|[^\s]+", val.lower())) if c), None)
+            if col:
+                kept.append("background-color:" + col)
+            continue
+        if BAD_VALUE.search(val):
+            continue
+        if any(not FUNCS_OK.match(f) for f in re.findall(r"([a-zA-Z-]+)\s*\(", val)):
+            continue
+        if prop == "display" and val.lower().replace("!important", "").strip() not in DISPLAY_OK:
+            continue
+        if prop.startswith("overflow") and not set(
+                val.lower().replace("!important", "").split()) <= OVERFLOW_OK:
+            continue
+        if not _lengths_ok(prop, val):
+            continue
+        kept.append("%s:%s" % (prop, val))
+    return ("; ".join(kept) or None), had_image
 
 
 class _Cleaner(HTMLParser):
@@ -133,7 +239,11 @@ class _Cleaner(HTMLParser):
                 if not value:
                     continue
             elif name == "style":
-                value = _safe_style(value or "")
+                value, had_image = _safe_style(value or "")
+                if had_image:
+                    # the picture is gone from the preview; say so, so nothing
+                    # measures text against a background that is not there
+                    kept.append('data-cf-bg="image"')
                 if not value:
                     continue
             # An attribute written with no value (<img alt>) is an empty one, not the word "None".

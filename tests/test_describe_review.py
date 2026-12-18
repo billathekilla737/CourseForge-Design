@@ -625,55 +625,475 @@ class PdfDrafts(PdfBase):
         self.assertEqual(rows["h1"]["review_state"], "draft")
 
 
-class PdfMigration(PdfBase):
-    def _legacy(self):
-        course_pdfs.write_json(self.wd / "alt.json", {"old1": "Old Claude words", "old2": "A person's words"})
-        course_pdfs.write_json(self.wd / "alt-sources.json", {"old1": "claude", "old2": "human"})
+class FakePdfs:
+    """Fixed PDFs as lists of figure descriptions, so the engine's
+    file-touching steps (read alts, reset, collect, apply) can be watched
+    without real PDFs. Every figure belongs to one picture hash."""
 
-    def test_old_claude_words_become_drafts_and_come_out_of_files_not_uploaded(self):
-        self._legacy()
-        resets = []
+    def __init__(self, wd, layout, names):
+        self.wd = Path(wd)
+        self.names = names
+        self.files = {d: [[h, t] for h, t in figs] for d, figs in layout.items()}
+        self.fail = set()
+        for d in self.files:
+            self._write(d)
 
-        def reset(fixed, words):
-            resets.append((Path(fixed).parent.name, set(words)))
-            return (1, {"Old Claude words"})
-        with mock.patch.object(course_pdfs, "reset_figures", side_effect=reset), \
-                mock.patch.object(course_pdfs, "figure_alts", return_value=[]):
-            out = course_pdfs.migrate_review(self.app, "101")
+    def _write(self, d):
+        (self.wd / d / "fixed.pdf").write_text("%PDF-fake\n" + json.dumps(self.files[d]), encoding="utf-8")
+
+    def texts(self, d):
+        return [t for _h, t in self.files[d]]
+
+    def figure_alts(self, fixed):
+        return self.texts(Path(fixed).parent.name)
+
+    def reset_figures(self, fixed, words):
+        d = Path(fixed).parent.name
+        if d in self.fail:
+            raise RuntimeError("the file is locked")
+        n, hit = 0, set()
+        for fig in self.files[d]:
+            if fig[1] in words:
+                hit.add(fig[1])
+                fig[1] = course_pdfs.engine.PLACEHOLDER_ALT
+                n += 1
+        self._write(d)
+        return n, hit
+
+    def collect(self, wd, quiet=False):
+        todo = {}
+        for d, figs in self.files.items():
+            for n, (h, t) in enumerate(figs):
+                if t == course_pdfs.engine.PLACEHOLDER_ALT:
+                    e = todo.setdefault(h, {"png": str(self.wd / d / ("%s.png" % h)), "kind": "image",
+                                            "width": 40, "height": 40, "used_by": []})
+                    e["used_by"].append({"dir": str(self.wd / d), "file": self.names[d],
+                                         "ordinal": n, "page": n})
+        course_pdfs.write_json(self.wd / "alt-todo.json", todo)
+        return 0
+
+    def apply(self, wd, path):
+        alt = json.loads(Path(path).read_text(encoding="utf-8"))
+        for d, figs in self.files.items():
+            for fig in figs:
+                if fig[1] == course_pdfs.engine.PLACEHOLDER_ALT and fig[0] in alt:
+                    fig[1] = alt[fig[0]].strip() or course_pdfs.engine.DECORATIVE_ALT
+            self._write(d)
+        return 0
+
+    def patches(self):
+        return [mock.patch.object(course_pdfs, "figure_alts", side_effect=self.figure_alts),
+                mock.patch.object(course_pdfs, "reset_figures", side_effect=self.reset_figures),
+                mock.patch.object(course_pdfs.engine, "collect_alt_todo", side_effect=self.collect),
+                mock.patch.object(course_pdfs.engine, "apply_alt", side_effect=self.apply)]
+
+
+class FakePdfBase(PdfBase):
+    """PdfBase, with fixed PDFs whose figures can be read and written."""
+    names = {"100": "Week 1.pdf", "200": "Week 2.pdf"}
+
+    def use(self, layout):
+        self.pdfs = FakePdfs(self.wd, layout, self.names)
+        for p in self.pdfs.patches():
+            p.start()
+            self.addCleanup(p.stop)
+        self.pdfs.collect(self.wd)
+        return self.pdfs
+
+    def legacy(self, alt, sources):
+        course_pdfs.write_json(self.wd / "alt.json", alt)
+        course_pdfs.write_json(self.wd / "alt-sources.json", sources)
+
+    def uploaded(self, *dirs):
+        files = {d: {"size": (self.wd / d / "fixed.pdf").stat().st_size} for d in dirs}
+        course_pdfs.write_json(self.wd / "push.json", {"files": files})
+
+
+class PdfMigration(FakePdfBase):
+    PH = course_pdfs.engine.PLACEHOLDER_ALT
+
+    def test_old_claude_words_become_drafts_and_come_out_of_the_files(self):
+        self.legacy({"h1": "Old Claude words", "h2": "A person's words"},
+                    {"h1": "claude", "h2": "human"})
+        pdfs = self.use({"100": [("h1", "Old Claude words"), ("h2", "A person's words")],
+                         "200": [("h3", self.PH)]})
+        out = course_pdfs.migrate_review(self.app, "101")
         self.assertTrue(out["migrated"])
-        self.assertEqual({d for d, _w in resets}, {"100", "200"})
-        self.assertEqual(resets[0][1], {"Old Claude words"}, "a person's words were taken out")
+        self.assertEqual(pdfs.texts("100"), [self.PH, "A person's words"])
         src = course_pdfs.load_alt_sources(self.wd)
-        self.assertEqual((src["old1"], src["old2"]), ("claude", "human"))
+        self.assertEqual((src["h1"], src["h2"]), ("claude", "human"))
         rv = course_pdfs.load_review(self.wd)
         self.assertTrue(rv["stripped"])
-        self.assertEqual(rv["items"]["old1"]["state"], "draft")
-        with mock.patch.object(course_pdfs, "reset_figures") as again:
+        self.assertEqual(rv["items"]["h1"]["state"], "draft")
+        self.assertEqual(course_pdfs.held_files(self.wd), {})
+        with mock.patch.object(course_pdfs, "figure_alts") as again:
             course_pdfs.migrate_review(self.app, "101")
         again.assert_not_called()
 
-    def test_old_claude_words_only_in_an_uploaded_file_are_kept(self):
-        self._legacy()
-        for fid in ("100", "200"):
-            size = (self.wd / fid / "fixed.pdf").stat().st_size
-            push = course_pdfs.read_json(self.wd / "push.json", {}) or {"files": {}}
-            push["files"][fid] = {"size": size}
-            course_pdfs.write_json(self.wd / "push.json", push)
-        with mock.patch.object(course_pdfs, "reset_figures") as reset, \
-                mock.patch.object(course_pdfs, "figure_alts", return_value=["Old Claude words"]):
-            course_pdfs.migrate_review(self.app, "101")
-        reset.assert_not_called()
-        self.assertEqual(course_pdfs.load_alt_sources(self.wd)["old1"], "accepted")
-        self.assertIn("before review existed",
-                      course_pdfs.load_review(self.wd)["items"]["old1"]["note"])
+    def test_words_in_an_uploaded_file_and_another_come_out_of_both(self):
+        # A logo used in two files: one already uploaded, one not. Upload
+        # sends every ready file again, so both must lose the draft.
+        self.legacy({"h1": "College logo", "h3": "College logo"}, {"h1": "claude", "h3": "claude"})
+        pdfs = self.use({"100": [("h1", "College logo"), ("h2", self.PH)],
+                         "200": [("h3", "College logo")]})
+        self.uploaded("100")
+        p = course_pdfs.plan(self.app, "101")
+        self.assertEqual(pdfs.texts("100")[0], self.PH)
+        self.assertEqual(pdfs.texts("200"), [self.PH])
+        self.assertEqual(course_pdfs.load_alt_sources(self.wd)["h1"], "claude")
+        rows = {r["file_id"]: r for r in p["rows"]}
+        self.assertEqual(set(rows), {"100", "200"})
+        for r in p["rows"]:
+            self.assertNotIn("College logo", (self.wd / r["file_id"] / "fixed.pdf").read_text())
 
-    def test_a_file_the_clean_up_could_not_open_is_held_back_from_upload(self):
-        self._legacy()
-        with mock.patch.object(course_pdfs, "reset_figures", side_effect=RuntimeError("locked")), \
-                mock.patch.object(course_pdfs, "figure_alts", return_value=[]):
-            p = course_pdfs.plan(self.app, "101")
-        self.assertEqual(p["count"], 0)
-        self.assertTrue(all("nobody has reviewed" in r["why"] for r in p["held"]))
+    def test_old_claude_words_only_in_an_uploaded_file_are_kept(self):
+        self.legacy({"h1": "Old Claude words"}, {"h1": "claude"})
+        pdfs = self.use({"100": [("h1", "Old Claude words"), ("h2", self.PH)], "200": [("h3", self.PH)]})
+        self.uploaded("100")
+        course_pdfs.migrate_review(self.app, "101")
+        self.assertEqual(pdfs.texts("100")[0], "Old Claude words")
+        self.assertEqual(course_pdfs.load_alt_sources(self.wd)["h1"], "accepted")
+        self.assertIn("before review existed",
+                      course_pdfs.load_review(self.wd)["items"]["h1"]["note"])
+
+    def test_claudes_decoration_comes_out_even_when_a_person_also_marked_one(self):
+        dec = course_pdfs.engine.DECORATIVE_ALT
+        self.legacy({"h1": "", "h2": ""}, {"h1": "claude", "h2": "human"})
+        pdfs = self.use({"100": [("h1", dec), ("h2", dec)], "200": [("h3", self.PH)]})
+        course_pdfs.migrate_review(self.app, "101")
+        self.assertEqual(pdfs.texts("100"), [self.PH, dec], "Claude's decoration stayed, or the person's went")
+        self.assertEqual(course_pdfs.load_alt_sources(self.wd)["h1"], "claude")
+
+    def test_a_file_the_clean_up_could_not_open_is_held_back_and_named(self):
+        self.legacy({"h1": "Old Claude words"}, {"h1": "claude"})
+        pdfs = self.use({"100": [("h1", "Old Claude words"), ("h2", self.PH)], "200": [("h3", self.PH)]})
+        pdfs.fail.add("100")
+        p = course_pdfs.plan(self.app, "101")
+        self.assertEqual([r["file_id"] for r in p["rows"]], ["200"])
+        held = next(r for r in p["held"] if r["file_id"] == "100")
+        self.assertIn("nobody has accepted", held["why"])
+        self.assertIn("Week 1.pdf", p["sentence"])
+        # Once a person accepts those words, the file may go up.
+        course_pdfs.review_decide(self.app, "101", "h1", "accept")
+        pdfs.fail.discard("100")
+        p = course_pdfs.plan(self.app, "101")
+        self.assertIn("100", [r["file_id"] for r in p["rows"]])
+
+    def test_old_drafts_show_on_the_screens_before_any_describe_or_upload(self):
+        self.legacy({"h9": "Old Claude words"}, {})
+        self.use({"100": [("h1", self.PH), ("h2", self.PH)], "200": [("h3", self.PH)]})
+        rv = course_pdfs.review_state(self.app, "101")
+        self.assertEqual(rv["counts"]["drafts"], 1)
+        self.assertEqual(course_pdfs.state(self.app, "101")["counts"]["alt_drafts"], 1)
+        self.assertIn("1 draft to review", course_pdfs.hub_status(self.app, "101")["lines"][0])
+
+
+class PdfAfterWritten(FakePdfBase):
+    PH = course_pdfs.engine.PLACEHOLDER_ALT
+
+    def setUp(self):
+        super().setUp()
+        self.pdfs = self.use({"100": [("h1", self.PH), ("h2", self.PH)], "200": [("h3", self.PH)]})
+        course_pdfs.merge_alt(self.wd, {}, source="claude")
+        self.run_describe()
+
+    def test_changing_a_description_already_in_a_pdf_reaches_the_pdf(self):
+        course_pdfs.review_decide(self.app, "101", "h1", "accept")
+        course_pdfs.apply_and_verify(self.app, "101")
+        draft = self.pdfs.texts("100")[0]
+        self.assertTrue(draft.startswith("Claude PDF"))
+        r = course_pdfs.review_decide(self.app, "101", "h1", "edit", "Students planting trees")
+        self.assertFalse(r["item"]["in_file"], "the screen says the new words are in the file")
+        self.assertEqual(r["pending_write"], 1)
+        course_pdfs.plan(self.app, "101")
+        self.assertEqual(self.pdfs.texts("100")[0], "Students planting trees")
+        rv = course_pdfs.review_state(self.app, "101")
+        self.assertTrue(next(i for i in rv["items"] if i["id"] == "h1")["in_file"])
+        course_pdfs.review_decide(self.app, "101", "h1", "decoration")
+        course_pdfs.plan(self.app, "101")
+        self.assertEqual(self.pdfs.texts("100")[0], course_pdfs.engine.DECORATIVE_ALT)
+
+    def test_a_rejected_picture_skipped_later_is_never_redrafted(self):
+        course_pdfs.review_decide(self.app, "101", "h3", "report")
+        course_pdfs.review_decide(self.app, "101", "h3", "skip")
+        todo = course_pdfs.read_json(self.wd / "alt-todo.json", {})
+        self.assertNotIn("h3", course_pdfs.to_describe(self.wd, todo))
+        course_pdfs.merge_alt(self.wd, {"h3": "Again"}, source="claude")
+        self.assertNotIn("h3", course_pdfs.load_alt(self.wd))
+
+    def test_claudes_decoration_can_be_accepted(self):
+        course_pdfs.merge_alt(self.wd, {"h9": ""}, source="claude",
+                              info={"h9": {"file": "Week 1.pdf", "png": str(self.wd / "100" / "h1.png")}})
+        course_pdfs.review_decide(self.app, "101", "h9", "accept")
+        self.assertEqual(course_pdfs.load_alt_sources(self.wd)["h9"], "accepted")
+        self.assertEqual(course_pdfs.load_alt(self.wd)["h9"], "")
+
+
+class Recorder:
+    """A Canvas that keeps the bytes of every upload."""
+
+    def __init__(self):
+        self.sent = []
+
+    def course_files(self, cid):
+        return []
+
+    def course_folders(self, cid):
+        return []
+
+    def upload_course_file(self, cid, name, path, folder_id=None, content_type="", on_duplicate=""):
+        self.sent.append((name, Path(path).read_bytes()))
+        return {"id": 1}
+
+
+def unaccepted_words(wd):
+    """Every description Claude wrote that no person accepted, as it would
+    read in a PDF."""
+    alt, src = course_pdfs.load_alt(wd), course_pdfs.load_alt_sources(wd)
+    out = set()
+    for h, rec in course_pdfs.load_review(wd)["items"].items():
+        d = rec.get("draft")
+        if isinstance(d, str) and not (src.get(h) == "accepted" and alt.get(h) == d):
+            out.add(d.strip() or course_pdfs.engine.DECORATIVE_ALT)
+    accepted = {(t.strip() or course_pdfs.engine.DECORATIVE_ALT) for h, t in alt.items()
+                if src.get(h) in course_pdfs.FINAL_SOURCES}
+    return out - accepted
+
+
+class PdfPromise(FakePdfBase):
+    """The promise itself, for PDFs: whatever happens, the bytes uploaded
+    never hold a description Claude wrote that no person accepted."""
+    PH = course_pdfs.engine.PLACEHOLDER_ALT
+
+    def test_no_unaccepted_words_are_ever_uploaded(self):
+        from courseforge.visit import sections
+        self.legacy({"h1": "Old Claude caption", "h3": ""}, {"h1": "claude", "h3": "claude"})
+        pdfs = self.use({"100": [("h1", "Old Claude caption"), ("h2", self.PH)],
+                         "200": [("h3", course_pdfs.engine.DECORATIVE_ALT)]})
+        self.uploaded("100")
+        with mock.patch.object(course_pdfs, "DESCRIBE_ROUND", 1), \
+                mock.patch.object(course_pdfs, "DESCRIBE_BATCH", 1):
+            self.run_describe(log=Stopper(after=1))
+            self.run_describe(fake_claude("Second batch"))
+        course_pdfs.review_decide(self.app, "101", "h2", "accept")
+        course_pdfs.apply_and_verify(self.app, "101")
+        course_pdfs.review_decide(self.app, "101", "h2", "edit", "A rainfall chart")
+        course_pdfs.merge_alt(self.wd, {"h3": "The instructor's words"}, source="human")  # the Visit
+        course_pdfs.review_decide(self.app, "101", "h1", "report", text="Not that", note="wrong")
+        course_pdfs.save_alt(self.app, "101", {"h1": "A person in the grid"})
+        self.app.content = Recorder()
+        course_pdfs.push(self.app, "101", apply=True, gate=lambda *a: None)
+        self.assertTrue(self.app.content.sent, "nothing was uploaded, so nothing was tested")
+        bad = unaccepted_words(self.wd)
+        self.assertTrue(bad)
+        for name, data in self.app.content.sent:
+            text = data.decode("utf-8")
+            for w in bad:
+                self.assertNotIn(json.dumps(w), text, "%s went up carrying %r" % (name, w))
+
+        # Carried to another section: only what a person decided goes.
+        there = course_pdfs.workdir(self.app, "102")
+        todo = {h: {"used_by": [{"dir": str(there / "100"), "file": "Week 1.pdf", "page": 0}]}
+                for h in ("h1", "h2", "h3", "zz")}
+        course_pdfs.write_json(there / "alt-todo.json", todo)
+        course_pdfs.merge_alt(self.wd, {"zz": "A draft never accepted"}, source="claude")
+        sections._carry_pdfs(self.app, "101", "102", [{"here": "100", "there": "100"}])
+        src = course_pdfs.load_alt_sources(there)
+        self.assertNotIn("zz", src, "a draft was carried")
+        self.assertTrue(set(src.values()) <= {"human", "accepted"})
+
+
+# ------------------------------------------- fixes after the independent review
+
+def make_doc(path, colours=((30, 90, 160), (200, 40, 40), (20, 160, 60))):
+    import docx
+    from docx.shared import Inches
+    d = docx.Document()
+    d.add_heading("Week 1", level=1)
+    for i, rgb in enumerate(colours):
+        d.add_paragraph("Paragraph before picture %d." % (i + 1))
+        d.add_picture(io.BytesIO(_png(rgb)), width=Inches(1))
+        d.add_paragraph("Paragraph after picture %d." % (i + 1))
+    d.save(str(path))
+
+
+def doc_alts(path):
+    import docx
+    from docx.oxml.ns import qn
+    return [e.get("descr") or "" for e in docx.Document(str(path)).element.body.iter(qn("wp:docPr"))]
+
+
+class StaleGridAndFlags(OfficeBase):
+    def test_a_stale_grid_never_puts_a_draft_back_over_a_decision(self):
+        self.run_describe()
+        k1, k2, _k3 = self.keys()
+        page = dict(self.deck().fixes["alts"])            # the grid, loaded while drafts
+        review.office_decide(self.app, "101", self.kind, "301", k1, "edit", "Students at field day")
+        review.office_decide(self.app, "101", self.kind, "301", k2, "decoration")
+        gateway.save_fixes(self.app, "101", self.kind, "301", {"alts": page, "table_headers": False})
+        fx = self.deck().fixes
+        self.assertEqual((fx["alts"][k1], fx["sources"][k1]), ("Students at field day", "human"))
+        self.assertEqual((fx["alts"][k2], fx["sources"][k2]), ("", "human"))
+        self.assertFalse(any(v.startswith("Claude says") for v in review.applied(fx)["alts"].values()))
+
+    def test_accepting_from_a_request_must_be_said_explicitly(self):
+        self.run_describe()
+        k1 = self.keys()[0]
+        draft = review.draft_text(self.deck().fixes, k1)
+        gateway.save_fixes(self.app, "101", self.kind, "301", {"alts": {k1: draft}})
+        self.assertEqual(self.deck().fixes["sources"][k1], "model")
+        gateway.save_fixes(self.app, "101", self.kind, "301", {"alts": {k1: draft}, "accept_keys": [k1]})
+        self.assertEqual(self.deck().fixes["sources"][k1], "accepted")
+
+    def test_null_from_a_grid_gives_the_picture_back_its_draft(self):
+        self.run_describe()
+        k1 = self.keys()[0]
+        gateway.save_fixes(self.app, "101", self.kind, "301", {"alts": {k1: None}})
+        fx = self.deck().fixes
+        self.assertEqual(review.item_state(fx, k1), "draft")
+        review.office_decide(self.app, "101", self.kind, "301", k1, "accept")
+
+    def test_rejection_survives_skip_and_is_never_redrafted(self):
+        self.run_describe()
+        k1 = self.keys()[0]
+        review.office_decide(self.app, "101", self.kind, "301", k1, "report")
+        review.office_decide(self.app, "101", self.kind, "301", k1, "skip")
+        self.assertTrue(review.is_rejected(self.deck().fixes, k1))
+        out, n = review.merge_drafts(self.deck().fixes, {k1: "Again"})
+        self.assertEqual(n, 0)
+        self.assertNotIn(k1, [im["key"] for im in describe.alt_todo(self.deck().report, self.deck().fixes)])
+
+    def test_claudes_decoration_draft_is_said_and_can_be_accepted(self):
+        k1 = self.keys()[0]
+        with review.FIXES_LOCK:
+            it = self.deck()
+            fx, _ = review.merge_drafts(it.fixes, {k1: ""})
+            gateway.write_json(it.fixes_path, fx)
+        item = next(i for i in review.office_items(self.app, "101", self.kind) if i["key"] == k1)
+        self.assertTrue(item["has_draft"])
+        self.assertEqual(item["draft"], "")
+        review.office_decide(self.app, "101", self.kind, "301", k1, "accept")
+        self.assertEqual(review.item_state(self.deck().fixes, k1), "decoration")
+        js = (REPO / "courseforge" / "web" / "js" / "docs.js").read_text(encoding="utf-8")
+        self.assertIn("Claude says this is decoration", js)
+
+    def test_a_skip_with_no_draft_counts_as_no_description(self):
+        k1 = self.keys()[0]
+        review.office_decide(self.app, "101", self.kind, "301", k1, "skip")
+        c = review.office_review(self.app, "101", self.kind)["counts"]
+        self.assertEqual((c["drafts"], c["no_description"]), (0, 3))
+        row = self.deck().row()
+        self.assertEqual((row["alt_drafts"], row["alt_missing"]), (0, 3))
+
+    def test_the_across_courses_row_carries_pictures_with_no_description(self):
+        from courseforge.a11y import batch_files
+        self.run_describe()
+        review.office_decide(self.app, "101", self.kind, "301", self.keys()[0], "report")
+        with mock.patch.object(batch_files, "gateway", gateway):
+            row = batch_files._docs_row(self.app, "101", "pptx")
+        self.assertEqual((row["alt_drafts"], row["alt_missing"]), (2, 1))
+
+    def test_the_command_line_apply_leaves_drafts_out(self):
+        from courseforge.docs import pptx as P
+        self.run_describe()
+        it = self.deck()
+        out = self.tmp / "cli.pptx"
+        P.apply_fixes(str(it.source), str(it.work), str(out))
+        self.assertFalse(any(a.startswith("Claude says") for a in pic_alts(out).values()))
+
+    def test_a_migration_stopped_halfway_still_reads_uploaded(self):
+        it = self.deck()
+        k1 = self.keys()[0]
+        old = {"alts": {k1: "Old Claude words"}, "sources": {k1: "model"}, "table_headers": True}
+        gateway.write_json(it.fixes_path, old)
+        gateway.write_json(it.dir / "push.json", {"at": "x", "fixes_sha": gateway.sha_of(old), "size": 1})
+        real = gateway.write_json
+
+        def crash(path, data):
+            if Path(path).name == "fixes.json":
+                raise OSError("power cut")
+            return real(path, data)
+        with mock.patch.object(gateway, "write_json", side_effect=crash):
+            with self.assertRaises(OSError):
+                self.deck()
+        it = self.deck()                      # the next read finishes the job
+        self.assertEqual(it.fixes["sources"][k1], "accepted")
+        self.assertEqual(it.state(), "pushed")
+
+
+def _unaccepted(fixes):
+    """Claude's words for pictures where no person accepted exactly those words."""
+    out = set()
+    for k, rec in (fixes.get("review") or {}).items():
+        d = rec.get("draft")
+        if isinstance(d, str) and d and not ((fixes.get("sources") or {}).get(k) == "accepted"
+                                             and (fixes.get("alts") or {}).get(k) == d):
+            out.add(d)
+    final = set(review.applied(fixes)["alts"].values())
+    return out - final
+
+
+class OfficePromise(unittest.TestCase):
+    """The promise itself, for Word and PowerPoint: after describe, stale grid
+    saves, review decisions, Visit answers, migration and carrying to another
+    section, the bytes uploaded never hold a description Claude wrote that no
+    person accepted."""
+
+    def _run(self, kind_id, maker, name, read):
+        from courseforge.visit import core, sections
+        tmp = Path(tempfile.mkdtemp(prefix="cf-promise-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        canvas = FakeCanvas(tmp)
+        canvas.add(301, name, maker)
+        canvas.add(302, "Second " + name, maker)
+        app = FakeApp(tmp / "data", canvas)
+        kind = gateway.KINDS[kind_id]
+        gateway.fetch(app, "101", kind)
+        gateway.fetch(app, "102", kind)
+        item = lambda cid, fid: next(iter(gateway.items(app, cid, kind, [fid])))  # noqa: E731
+        keys = [im["key"] for im in item("101", "301").report["images"]]
+        # From before review existed, in the second file: Claude's words, not uploaded.
+        it2 = item("101", "302")
+        gateway.write_json(it2.fixes_path, {"alts": {keys[0]: "Old Claude words"},
+                                            "sources": {keys[0]: "model"}})
+        with mock.patch.object(llm, "run", fake_claude()):
+            with mock.patch.object(describe, "BATCH", 1), mock.patch.object(describe, "ROUND", 1):
+                describe.describe(app, "101", kind, log=Stopper(after=1))
+                describe.describe(app, "101", kind)
+        page = dict(item("101", "301").fixes["alts"])
+        review.office_decide(app, "101", kind, "301", keys[0], "edit", "A person's words")
+        review.office_decide(app, "101", kind, "301", keys[1], "report", note="wrong")
+        gateway.save_fixes(app, "101", kind, "301", {"alts": page})             # stale grid
+        gateway.save_fixes(app, "101", kind, "301", {"alts": {keys[2]: None}})  # null
+        q = "%s:301:img:%s" % (kind_id, keys[1])
+        core.answer(app, "101", q, text="The instructor's words")
+        review.office_decide(app, "101", kind, "301", keys[2], "accept")
+        for k in keys:
+            if review.item_state(item("101", "302").fixes, k) not in review.REVIEWED:
+                review.office_decide(app, "101", kind, "302", k, "decoration")
+        sections._carry_office(app, "101", "102", kind_id,
+                               {"here": "301", "there": "301", "name": name}, {}, {}, gateway.QUIET)
+        for cid in ("101", "102"):
+            gateway.push(app, cid, kind, apply=True, gate=lambda *a: None)
+        self.assertTrue(canvas.writes, "nothing was uploaded, so nothing was tested")
+        bad = set()
+        for cid in ("101", "102"):
+            for fid in ("301", "302"):
+                bad |= _unaccepted(item(cid, fid).fixes or {})
+        bad.add("Old Claude words")
+        self.assertTrue(bad)
+        for w in canvas.writes:
+            sent = tmp / ("sent" + Path(name).suffix)
+            sent.write_bytes(w["bytes"])
+            alts = read(sent)
+            for word in bad:
+                self.assertNotIn(word, alts, "%s went up carrying %r" % (w["name"], word))
+
+    def test_pptx(self):
+        self._run("pptx", make_deck, "Cells lecture.pptx", lambda p: list(pic_alts(p).values()))
+
+    def test_docx(self):
+        self._run("docx", make_doc, "Week 1 notes.docx", doc_alts)
 
 
 class TheScreensAreWired(unittest.TestCase):

@@ -860,27 +860,25 @@
      the way back. The fixing happens in Accessibility and Build; going there
      should not lose the thread of the visit. One small read of this computer. */
   let stripSeq = 0;
-  document.addEventListener('studio:view', async ev => {
-    const d = ev.detail || {};
-    const r = d.route || {};
+  let stripFor = null;         // { cid } while a strip for a visit that builds the course is up
+  let stripTimer = null;
+  const stripStop = () => { if (stripTimer) { clearInterval(stripTimer); stripTimer = null; } stripFor = null; };
+
+  async function paintStrip(cid, view, areaId) {
     const seq = ++stripSeq;
-    const want = r.courseId && (d.view === 'hub' || d.view === 'area') && r.areaId !== 'visit';
+    const want = cid && (view === 'hub' || view === 'area') && areaId !== 'visit';
     let s = null;
-    if (want) { try { s = await api(base(r.courseId) + '/session'); } catch (err) { s = null; } }
+    if (want) { try { s = await api(base(cid) + '/session'); } catch (err) { s = null; } }
     if (seq !== stripSeq) return;
     const cur = document.getElementById('visitStrip');
-    if (!s || !s.live) { if (cur) cur.remove(); return; }
-    const el = cur || document.createElement('div');     // not <aside>: the shell styles that as a side panel
-    el.id = 'visitStrip';
-    el.className = 'vsStrip';
-    el.setAttribute('role', 'region');
-    el.setAttribute('aria-label', 'Visit in progress');
+    if (!s || !s.live) { if (cur) cur.remove(); stripStop(); return; }
     // A visit that is for building the course is spent in Build, not in Visit,
-    // so the next step is said here as well.
+    // so the next step is said here as well. The light answer builds no report
+    // card: it is asked again as the work moves on.
     let nextHtml = 'When you are done here, the visit shows what comes next.';
     if (s.purpose === 'build') {
       let g = null;
-      try { g = await api(base(r.courseId) + '/guide'); } catch (err) { g = null; }
+      try { g = await api(base(cid) + '/guide?light=1'); } catch (err) { g = null; }
       if (seq !== stripSeq) return;
       const nx = g && g.next;
       if (nx && nx.text) {
@@ -889,11 +887,38 @@
           + (nx.href && !nx.action && !onIt ? ` <a class="btn sm" href="${esc(nx.href)}">${esc(nx.label)}</a>` : '');
       }
     }
-    el.innerHTML = `<span><b>Visit in progress</b>${s.instructor ? ' with ' + esc(s.instructor) : ''}${
+    const html = `<span><b>Visit in progress</b>${s.instructor ? ' with ' + esc(s.instructor) : ''}${
         s.purpose === 'build' ? ', for building this course' : ''}. ${nextHtml}</span>
-      <a class="btn sm" href="#/c/${esc(r.courseId)}/visit">Back to the visit</a>`;
+      <a class="btn sm" href="#/c/${esc(cid)}/visit">Back to the visit</a>`;
+    const el = document.getElementById('visitStrip') || document.createElement('div');   // not <aside>: the shell styles that as a side panel
+    const fresh = !el.isConnected;
+    el.id = 'visitStrip';
+    el.className = 'vsStrip';
+    el.setAttribute('role', 'region');
+    el.setAttribute('aria-label', 'Visit in progress');
+    // Left alone when nothing changed, so a link in it being tabbed to or read is not replaced under the reader.
+    if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
     const bar = $('#areaBar');
-    if (!cur && bar && bar.parentNode) bar.parentNode.insertBefore(el, bar.nextSibling);
+    if (fresh && bar && bar.parentNode) bar.parentNode.insertBefore(el, bar.nextSibling);
+    // The steps of a build visit are finished inside Build with no change of
+    // screen (the term is laid out, the pieces are written, they go to Canvas),
+    // so the strip looks again every few seconds while it is up.
+    if (s.purpose === 'build') {
+      stripFor = { cid: String(cid), view, areaId };
+      if (!stripTimer) {
+        stripTimer = setInterval(() => {
+          if (!stripFor || document.hidden || !document.getElementById('visitStrip')) return;
+          const r = S.route || {};
+          if (String(r.courseId) !== stripFor.cid) { stripStop(); return; }
+          paintStrip(stripFor.cid, S.view, r.areaId);
+        }, 8000);
+      }
+    } else stripStop();
+  }
+  document.addEventListener('studio:view', ev => {
+    const d = ev.detail || {};
+    const r = d.route || {};
+    paintStrip(r.courseId, d.view, r.areaId);
   });
 
   registerArea({ id: 'visit', label: 'Visit', zone: 'visit', open: openVisit, badge: () => null });

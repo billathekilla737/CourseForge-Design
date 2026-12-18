@@ -39,6 +39,9 @@ from .common import (AREA, Gate, Log, area_dir, as_int, course_label, date_part,
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 WEEK_RE = re.compile(r"(?i)\bweek\s*(\d{1,2})\b")
 START_HERE_RE = re.compile(r"(?i)^\s*start\s*here")
+# "Finals Week (Dec 7 - 11)", the module Build > Build a whole course names for
+# finals week when it has no topic: it is the last week, though it has no number.
+FINALS_MODULE_RE = re.compile(r"(?i)^\s*finals?\s+week\b")
 PLAN_FILE = "dates/plan.json"
 APPLY_FILE = "dates/last-apply.json"
 
@@ -180,6 +183,69 @@ def week_number(module_name: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _build_plan(app, course_id) -> dict | None:
+    """The course's plan from Build > Build a whole course, if this computer has one."""
+    try:
+        from ..content import buildout
+        from ..content.paths import BuildDir
+        return buildout.load(BuildDir(app.course_dir(course_id), course_id))
+    except Exception:  # noqa: BLE001 -- no build on this computer
+        return None
+
+
+def _calendar_weeks(a, b) -> int:
+    a, b = cal.parse_day(a), cal.parse_day(b)
+    return ((b - timedelta(days=b.weekday())) - (a - timedelta(days=a.weekday()))).days // 7 + 1
+
+
+def finals_for(start, weeks=None, how: str = "", course_end=None, plan_dates: dict | None = None) -> tuple:
+    """(the day the final is due, where that came from), most certain first:
+
+    - the course's build plan, when its first day is this start: its last day;
+    - the format in the academic calendar that fits the course: it starts on
+      this day (online formats for an online course, face-to-face ones
+      otherwise), and ends on the course's end date in Canvas, or is the only
+      one, or is the one whose length is nearest the number of weeks;
+    - the term's finalsEnd in the knowledge file, the full term's last day.
+    (None, "") when the calendar has nothing for the term."""
+    if not start:
+        return None, ""
+    start = cal.parse_day(start).isoformat()
+    pd = plan_dates or {}
+    if pd.get("end") and str(pd.get("start") or "")[:10] == start:
+        return str(pd["end"])[:10], "the last day in the course's build plan"
+    try:
+        from ..content.buildout import meets_like
+        like = meets_like(how)
+    except Exception:  # noqa: BLE001
+        like = how or ""
+    pool = [f for f in cal.formats(start) if f["start"] == start]
+    if like == "Online":
+        pool = [f for f in pool if f.get("online")] or pool
+    elif like:
+        pool = [f for f in pool if not f.get("online")] or pool
+    pick = None
+    end = date_part(course_end) if course_end else None
+    if end:
+        pick = next((f for f in pool if f["end"] == end), None)
+    if pick is None and len(pool) == 1:
+        pick = pool[0]
+    if pick is None and pool and weeks:
+        near = sorted(pool, key=lambda f: abs(_calendar_weeks(f["start"], f["end"]) - int(weeks)))
+        if len(near) == 1 or abs(_calendar_weeks(near[0]["start"], near[0]["end"]) - int(weeks)) \
+                < abs(_calendar_weeks(near[1]["start"], near[1]["end"]) - int(weeks)):
+            pick = near[0]
+    if pick is not None:
+        return pick["end"], f"the {pick['label']} format in the academic calendar"
+    try:
+        found = cal.lookup(start)
+    except (OSError, ValueError):
+        found = None
+    if found and found.get("finals_end"):
+        return found["finals_end"], f"{cal.term_name(start)} in the academic calendar (the full term's last day)"
+    return None, ""
+
+
 def breaks_setting(app, course_id, course: dict | None = None) -> dict:
     """Whether the college's breaks move the due dates, decided the way Build
     > Build a whole course decides it, so the two agree:
@@ -190,13 +256,10 @@ def breaks_setting(app, course_id, course: dict | None = None) -> dict:
       Online, on for In person, Hybrid and Choice, and when Canvas does not
       say. The page offers the toggle ("fixed": False).
     """
-    try:
-        from ..content import buildout
-        from ..content.paths import BuildDir
-        bplan = buildout.load(BuildDir(app.course_dir(course_id), course_id))
-    except Exception:  # noqa: BLE001 -- no build on this computer: the default rule
-        bplan, buildout = None, None
+    bplan = _build_plan(app, course_id)
+    buildout = None
     if bplan:
+        from ..content import buildout
         follow = buildout.follows_breaks(bplan)
         return {"follow": follow, "fixed": True,
                 "source": "as the course's build plan says (Build > Build a whole course)"}
@@ -236,14 +299,29 @@ def facts(app, course_id, modules: list[dict] | None = None) -> dict:
     if modules is None:
         modules = c.modules(course_id, include_items=True)
     weeks = 0
+    finals_module = False
     for m in modules:
         n = week_number(m.get("name") or "")
         if n and n > weeks:
             weeks = n
+        elif not n and FINALS_MODULE_RE.match(m.get("name") or ""):
+            finals_module = True
     if weeks:
         sources["weeks"] = f"highest Week N module ({weeks})"
+        if finals_module:
+            weeks += 1
+            sources["weeks"] += ", and the Finals Week module after it"
     else:
+        finals_module = False
         missing.append("weeks")
+    bplan = _build_plan(app, course_id) or {}
+    info = bplan.get("info") or {}
+    plan_dates = {"start": info.get("start"), "end": info.get("end")} if info.get("end") else None
+    try:
+        from ..content.buildout import format_of
+        how = (info.get("format") or format_of(course)[0]) if bplan else format_of(course)[0]
+    except Exception:  # noqa: BLE001
+        how = ""
 
     term = finals_end = None
     breaks: list[str] = []
@@ -255,10 +333,13 @@ def facts(app, course_id, modules: list[dict] | None = None) -> dict:
         except (OSError, ValueError):
             found = None
         if found:
-            finals_end, breaks = found["finals_end"], found["breaks"]
-            sources["finals_end"] = sources["breaks"] = f"{term} in the academic calendar"
+            breaks = found["breaks"]
+            sources["breaks"] = f"{term} in the academic calendar"
         else:
             sources["finals_end"] = sources["breaks"] = f"{term} is not in the academic calendar"
+        finals_end, said = finals_for(start, weeks or None, how, course.get("end_at"), plan_dates)
+        if finals_end:
+            sources["finals_end"] = said
     if not finals_end:
         missing.append("finals_end")
     setting = breaks_setting(app, course_id, course)
@@ -270,6 +351,7 @@ def facts(app, course_id, modules: list[dict] | None = None) -> dict:
                    "code": course.get("course_code"),
                    "end_at": course.get("end_at")},
         "start": start, "weeks": weeks or None, "term": term,
+        "how": how, "plan_dates": plan_dates, "finals_module": finals_module,
         "finals_end": finals_end, "breaks": breaks,
         "weekday": "Monday", "time": "23:59",
         "sources": sources, "missing": missing,
@@ -310,16 +392,20 @@ def _apply_overrides(f: dict, overrides: dict | None) -> dict:
         if not o.get("term") or str(o["term"]) == str(f.get("term") or ""):
             out["term"] = term
             o = {**o, "term": None}
+        end = None
+        if not kept["finals_end"]:
+            end, said = finals_for(out["start"], out.get("weeks"), f.get("how") or "",
+                                   (f.get("course") or {}).get("end_at"), f.get("plan_dates"))
+            if end:
+                out["finals_end"] = end
+                out["sources"] = {**out["sources"], "finals_end": said}
         if found:
-            if not kept["finals_end"]:
-                out["finals_end"] = found["finals_end"]
-                out["sources"] = {**out["sources"], "finals_end": f"{term} in the academic calendar"}
             if not kept["breaks"]:
                 out["breaks"] = found["breaks"]
                 out["sources"] = {**out["sources"], "breaks": f"{term} in the academic calendar"}
         else:
             for key in ("finals_end", "breaks"):
-                if not kept[key]:
+                if not kept[key] and not (key == "finals_end" and end):
                     out[key] = None if key == "finals_end" else []
                     out["sources"] = {**out["sources"], key: f"{term} is not in the academic calendar"}
     if o.get("term"):
@@ -382,6 +468,8 @@ def plan(app, course_id, overrides: dict | None = None, tz_name: str | None = No
                          "due_utc": None})
             continue
         wk = week_number(name)
+        if not wk and f.get("finals_module") and FINALS_MODULE_RE.match(name):
+            wk = f["weeks"]                      # finals week is the last, numbered or not
         if not wk:
             continue
         due = by_week.get(wk)

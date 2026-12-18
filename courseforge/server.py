@@ -180,6 +180,13 @@ class Jobs:
     def __init__(self):
         self._jobs: dict[str, dict] = {}
         self._lock = threading.Lock()
+        # Returns a sentence while new work may not start (an update is being
+        # installed and the app is about to restart), else "". Set by the App.
+        self.gate = None
+
+    def count_running(self) -> int:
+        with self._lock:
+            return sum(1 for j in self._jobs.values() if j.get("state") == "running")
 
     def _sweep(self, now: float) -> None:
         """Drop finished jobs that are old, oldest first past the cap. Caller holds the lock."""
@@ -245,6 +252,26 @@ class Jobs:
         existing = self.running(key)
         if existing:
             return existing
+        held = ""
+        try:
+            held = self.gate() if callable(self.gate) else ""
+        except Exception:  # noqa: BLE001
+            held = ""
+        if held:
+            # The restart that follows an update would end this job midway.
+            # Refused as a job that has already failed with the reason, so
+            # every caller (routes, the area table) shows the sentence the way
+            # it shows any failed job, rather than an exception mid-request.
+            job_id = uuid.uuid4().hex[:12]
+            now = time.time()
+            with self._lock:
+                self._sweep(now)
+                self._jobs[job_id] = {"id": job_id, "kind": kind, "state": "error",
+                                      "error": held, "message": held,
+                                      "log": [held], "items": {}, "updated": now,
+                                      "key": key, "cancellable": False,
+                                      "started_at": datetime.now().isoformat(timespec="seconds")}
+            return job_id
         job_id = uuid.uuid4().hex[:12]
         now = time.time()
         with self._lock:
@@ -382,6 +409,8 @@ class App:
         # cannot be built is no reason to keep the app from starting.
         try:
             self.updates = update.Monitor(cfg)
+            self.updates.busy = self.jobs.count_running
+            self.jobs.gate = self.updates.blocks_jobs
         except Exception as exc:  # noqa: BLE001
             log_server_error(exc, getattr(cfg, "data_dir", None))
             self.updates = None
@@ -457,18 +486,19 @@ class App:
         return self._doctor
 
     # ------------------------------------------------------- this copy's version
-    def version(self, refresh: bool = False) -> dict:
+    def version(self, refresh: bool = False, full: bool = True) -> dict:
         """The version line, the update banner and "what changed". Never raises,
         never waits on GitHub: a due check starts on a thread and the answer
         shows on the page's next ask."""
         if self.updates is None:
             from . import __version__
-            return {"version": __version__, "label": f"Version {__version__}",
+            return {"app": update.APP_NAME, "version": __version__,
+                    "label": f"Version {__version__}",
                     "check": {"state": "problem", "reason": "check_failed",
                               "title": update.REASONS["check_failed"][0],
                               "todo": update.REASONS["check_failed"][1], "detail": ""},
                     "stale_server": False}
-        return self.updates.snapshot(refresh=refresh)
+        return self.updates.snapshot(refresh=refresh, full=full)
 
     def start_update(self) -> dict:
         """The Update button in the page. Refused while work is running, because
@@ -477,6 +507,9 @@ class App:
             return {"ok": False, "message": "Updating is not available in this copy."}
         running = [j for j in list(getattr(self.jobs, "_jobs", {}).values())
                    if j.get("state") == "running"]
+        if update.applying():
+            return {"ok": False, "started": False,
+                    "message": "An update is already being installed. Wait for it to finish."}
         if running:
             return {"ok": False, "started": False,
                     "message": "Something is still running. Let it finish (or stop "
@@ -963,7 +996,10 @@ def make_handler(app: App):
                     return self._json(app.health())
                 # /api/version[?refresh=1]
                 if parts[1:] == ["version"]:
-                    return self._json(app.version(refresh))
+                    # The full answer, and a forced GitHub check, only for this
+                    # app's own page: any website can load this URL as an image.
+                    keyed = self._studio_key_ok()
+                    return self._json(app.version(refresh and keyed, full=keyed))
                 # /api/setup
                 if parts[1:] == ["setup"]:
                     return self._json(app.setup_state())

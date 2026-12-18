@@ -386,12 +386,26 @@ def apply(path, fixes, out):
             "table_headers": n_tbl, "title_how": title_how, "out": str(out)}
 
 
+def applied_fixes(fixes):
+    """Only what a person accepted or wrote: Claude's drafts (source "model")
+    never go into a file, from the command line either."""
+    try:
+        from courseforge.docs.review import applied
+        return applied(fixes)
+    except Exception:  # noqa: BLE001  (run as a loose script)
+        fixes = dict(fixes or {})
+        src = fixes.get("sources") or {}
+        fixes["alts"] = {k: v for k, v in (fixes.get("alts") or {}).items()
+                         if v is not None and src.get(k) not in ("model", "claude")}
+        return fixes
+
+
 def apply_fixes(path, workdir, out):
     """CLI form of apply: reads workdir/fixes.json, prints, returns an exit code."""
     fx_path = os.path.join(workdir, "fixes.json")
     with open(fx_path, encoding="utf-8") as f:
         fixes = json.load(f)
-    res = apply(path, fixes, out)
+    res = apply(path, applied_fixes(fixes), out)
     for slide_no, how in res["title_how"].items():
         print("  slide %s title: %s" % (slide_no, how))
     print("APPLY: %d alts, %d decorative, %d titles, %d table headers -> %s"
@@ -484,7 +498,8 @@ def verify(original, fixed, fixes=None, workdir=None):
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
     if remaining:
-        problems.append("%d hard Ally issue(s) still present" % len(remaining))
+        problems.append("%d serious accessibility problem%s still in the file"
+                        % (len(remaining), "" if len(remaining) == 1 else "s"))
     ok = all(checks.values()) and not remaining
     return {"ok": ok, "checks": checks, "problems": problems,
             "remaining": remaining, "remaining_hard": len(remaining),

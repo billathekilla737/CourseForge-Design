@@ -382,22 +382,25 @@ def _carry_pdfs(app, cid, sid, pairs) -> dict:
     out["waiting"] = len(waiting)
     mine, my_src = course_pdfs.load_alt(here_wd), course_pdfs.load_alt_sources(here_wd)
     theirs, their_src = course_pdfs.load_alt(there_wd), course_pdfs.load_alt_sources(there_wd)
-    send: dict[str, dict] = {"human": {}, "claude": {}}
+    # A person's words carry as a person's and an accepted description as
+    # accepted. Claude's drafts nobody here has accepted are not carried:
+    # that section describes and reviews its own.
+    final = course_pdfs.FINAL_SOURCES
+    send: dict[str, dict] = {"human": {}, "accepted": {}}
     for digest in sorted(waiting):
         val = mine.get(digest)
-        if not isinstance(val, str):
+        who = my_src.get(digest)
+        if not isinstance(val, str) or who not in final:
             continue
-        who = "human" if my_src.get(digest) == "human" else "claude"
         cur = theirs.get(digest)
-        cur_who = None if cur is None else (their_src.get(digest) or "claude")
-        if cur_who is None or (cur_who == "claude" and who == "human"):
+        cur_who = None if cur is None else their_src.get(digest)
+        if cur is None or cur_who not in final:
             send[who][digest] = val
         elif cur == val:
             continue
         else:
             out["left"].append({"file": "", "what": "PDF picture description",
-                                "why": "a person already answered it there" if cur_who == "human"
-                                else "Claude already wrote one there"})
+                                "why": "a person already answered it there"})
     for who, batch in send.items():
         if batch:
             res = course_pdfs.merge_alt(there_wd, batch, source=who)

@@ -104,15 +104,19 @@ def _walk(html: str) -> list[_El]:
             continue
         attrs = dict(ATTR.findall(raw))
         style = unescape(attrs.get("style", ""))
+        # The last declaration wins, as in CSS; named, rgb() and hsl() colours
+        # are read; a background picture, gradient or anything unreadable is
+        # unknown (None), and nothing over an unknown background is reported.
+        # data-cf-bg marks a background picture the sanitiser had to drop.
+        from . import contrast
         parent_bg = stack[-1].bg if stack else PAPER
-        bg_m = BG.search(style)
-        el = _El(len(els), tag, m.start(), m.end(), attrs, bg_m.group(1) if bg_m else parent_bg)
-        fg_m = FG.search(style)
-        if fg_m:
-            el.fg = fg_m.group(1)
-        elif stack:
-            el.fg = stack[-1].fg
-        el.sets_colour = bool(SETS.search(style))
+        parent_fg = stack[-1].fg if stack else None
+        fg, bg, _sf, sets = contrast.resolve(style, parent_fg, parent_bg)
+        if "data-cf-bg" in attrs:
+            bg, sets = None, True
+        el = _El(len(els), tag, m.start(), m.end(), attrs, bg)
+        el.fg = fg
+        el.sets_colour = bool(sets or SETS.search(style))
         els.append(el)
         if tag == "img":
             for anc in stack:
@@ -206,10 +210,8 @@ def findings(raw: str, clean_html: str) -> tuple[list[dict], str]:
     for el in els:
         if el.tag in VOID or not el.fg or not el.own_words():
             continue
-        own_fg = bool(FG.search(unescape(el.attrs.get("style", ""))))
-        own_bg = bool(BG.search(unescape(el.attrs.get("style", ""))))
-        if not (own_fg or own_bg):
-            continue                                    # the parent is reported
+        if not el.sets_colour or not el.bg:
+            continue                    # the parent is reported, or the background is unknown
         r = _ratio(el.fg, el.bg)
         if r is not None and r < 4.5:
             add("Low contrast text (%.1f:1, needs 4.5:1)" % r, [el])

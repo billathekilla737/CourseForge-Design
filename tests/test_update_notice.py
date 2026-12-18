@@ -214,7 +214,9 @@ class EachCauseHasItsOwnSentence(Base):
         self.serve(github())
         status = self.run_check()
         self.assertEqual(status.reason, "git_missing")
-        self.assertIn("git will not run", update.explain(status)["title"])
+        words = update.explain(status)
+        self.assertIn("git will not run", words["title"])
+        self.assertFalse(words["can_update"], "no zip overlay onto an unchecked checkout")
 
     def test_git_that_refuses_the_folder(self):
         self.fake_git(128, "fatal: detected dubious ownership in repository at 'C:/x'")
@@ -223,15 +225,35 @@ class EachCauseHasItsOwnSentence(Base):
         self.assertEqual(status.reason, "git_unreadable")
         words = update.explain(status)
         self.assertIn("refused to read this folder", words["title"])
+        self.assertFalse(words["can_update"])
+        self.assertNotIn("Press Update", words["todo"])
         self.assertIn("dubious ownership", words["detail"])
 
     def test_a_git_problem_with_a_stamp_still_knows_its_version(self):
+        """Finding 7: it knows its version, but is never overwritten, because
+        uncommitted work in the checkout could not be checked."""
         self.fake_git(128, "fatal: detected dubious ownership")
         self.stamped()
         self.serve(github())
         status = self.run_check()
         self.assertEqual(status.current, SHA_OLD[:7])
-        self.assertEqual(status.reason, "behind")
+        self.assertEqual(status.reason, "git_unchecked")
+        self.assertFalse(status.can_apply)
+        words = update.explain(status)
+        self.assertEqual(words["state"], "behind")
+        self.assertFalse(words["can_update"])
+        self.assertIn("git could not read", words["why"])
+
+    def test_an_unreadable_checkout_is_never_overlaid(self):
+        """Finding 7: apply refuses a checkout git cannot read, before any download."""
+        self.fake_git(128, "fatal: detected dubious ownership")
+        self.serve(raising(AssertionError("downloaded over an unchecked checkout")))
+        out = update.apply(self.cfg, update.Status(
+            checked=True, available=True, latest="bbbbbbb", latest_sha=SHA_NEW), root=self.tmp)
+        self.assertFalse(out["ok"])
+        self.assertIn("could not be checked", out["message"])
+        status = update.Status()
+        self.assertFalse(update._guard_local_edits(status, self.tmp))
 
     def test_a_folder_with_changed_files(self):
         self.stamped()
@@ -420,13 +442,20 @@ class AStaleServer(Base):
 
     def test_the_launcher_verdict(self):
         cmp = update.compare_running
-        self.assertEqual(cmp(None, "bbbbbbb")["state"], "none")
-        self.assertEqual(cmp({}, "bbbbbbb")["state"], "older", "a copy that will not say is old")
-        self.assertEqual(cmp({"revision": "aaaaaaa", "pid": 42}, "bbbbbbb"),
-                         {"state": "older", "running": "aaaaaaa", "pid": 42})
-        self.assertEqual(cmp({"revision": "bbbbbbb"}, "bbbbbbb")["state"], "same")
-        self.assertEqual(cmp({"revision": "bbbbbbb", "stale_server": True}, "bbbbbbb")["state"],
-                         "older")
+        app = update.APP_NAME
+        # Finding 2: "none" only when the port is free.
+        self.assertEqual(cmp(None, "bbbbbbb", port_free=True)["state"], "none")
+        self.assertEqual(cmp(None, "bbbbbbb", port_free=False)["state"], "unknown")
+        # Finding 5: only something that names itself CourseForge Design.
+        self.assertEqual(cmp({}, "bbbbbbb")["state"], "foreign")
+        self.assertEqual(cmp({"revision": "aaaaaaa"}, "bbbbbbb")["state"], "foreign")
+        self.assertEqual(cmp({"app": app, "revision": ""}, "bbbbbbb")["state"], "older",
+                         "a copy found through /api/health predates /api/version")
+        self.assertEqual(cmp({"app": app, "revision": "aaaaaaa", "busy": 2}, "bbbbbbb"),
+                         {"state": "older", "running": "aaaaaaa", "busy": 2})
+        self.assertEqual(cmp({"app": app, "revision": "bbbbbbb"}, "bbbbbbb")["state"], "same")
+        self.assertEqual(cmp({"app": app, "revision": "bbbbbbb", "stale_server": True},
+                             "bbbbbbb")["state"], "older")
 
     def test_finding_the_old_process(self):
         from courseforge import launcher
@@ -450,8 +479,8 @@ class AStaleServer(Base):
         start = src[src.index("def _start_server("):src.index("def _monitor(")]
         self.assertIn("self._attach_or_replace()", start)
         worker = src[src.index("def _replace_worker("):src.index("def _on_replaced(")]
-        self.assertLess(worker.index("is_python_process(pid)"), worker.index("os.kill("),
-                        "only a Python process may be stopped")
+        self.assertLess(worker.index("replace_decision("), worker.index("os.kill("),
+                        "only a checked process may be stopped")
 
 
 # ---------------------------------------------------------------- privacy
@@ -602,6 +631,262 @@ class TheUpdateButton(Base):
         self.assertFalse(m.start_update()["ok"])
 
 
+class ReviewFindings(Base):
+    """Regression tests for the twelve findings of the independent review."""
+
+    def monitor(self, rev=SHA_OLD, **kw):
+        info = {"short": rev[:7], "full": rev, "date": iso(), "git_issue": "", "git_detail": ""}
+        with mock.patch.object(update, "identify", lambda root=None: dict(info)):
+            return update.Monitor(self.cfg, root=self.tmp, **kw)
+
+    def behind(self):
+        return update.Status(checked=True, available=True, current=SHA_OLD[:7],
+                             latest=SHA_NEW[:7], latest_sha=SHA_NEW, reason="behind",
+                             checked_at=update._now_iso())
+
+    def run_apply(self, m, result):
+        with mock.patch.object(update, "apply", lambda cfg, status, root=None, log=None: result):
+            self.assertTrue(m.start_update()["started"])
+            for t in threading.enumerate():
+                if t.name == "update-apply":
+                    t.join(5)
+
+    # 1 ------------------------------------------------------------------
+    def test_1_a_restart_in_progress_is_not_called_stale(self):
+        m = self.monitor()
+        m.record(self.behind())
+        m.restart_hook = lambda rev: None
+        self.run_apply(m, {"ok": True, "restart": True, "message": "Updated."})
+        m._disk = (time.monotonic(), SHA_NEW[:7])     # the new files are on disk
+        self.assertTrue(m.stale())
+        self.cfg.check_updates = False
+        snap = m.snapshot()
+        self.assertTrue(snap["update_result"]["restarting"])
+        self.assertFalse(snap["stale_server"], "the page must wait for the restart")
+        self.assertFalse(m.public()["stale_server"])
+
+    def test_1_the_page_tests_restarting_before_stale(self):
+        src = (Path(update.__file__).parent / "web" / "js" / "core.js").read_text(encoding="utf-8")
+        body = src[src.index("function renderUpdateBanner("):src.index("function wireVersionButtons(")]
+        self.assertLess(body.index("info.updating || VER.pending"), body.index("info.stale_server)"))
+        self.assertLess(body.index("info.update_result.restarting"), body.index("info.stale_server)"))
+
+    # 2 ------------------------------------------------------------------
+    def test_2_a_listener_that_never_answers_is_not_none(self):
+        with socket.socket() as srv:
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(5)                       # accepts TCP, never speaks HTTP
+            port = srv.getsockname()[1]
+            info = update.probe_running(port, timeout=0.5)
+            self.assertIsNone(info)
+            from courseforge import launcher
+            self.assertTrue(launcher.port_in_use(port))
+            self.assertEqual(update.compare_running(info, "bbbbbbb", port_free=False)["state"],
+                             "unknown")
+
+    def test_2_the_launch_loop_is_bounded(self):
+        from courseforge import launcher
+        fake = mock.MagicMock()
+        fake._probe_rounds = 0
+        fake.cfg.port = 8765
+        for _ in range(launcher.MAX_PROBE_ROUNDS + 2):
+            launcher.Launcher._on_running(fake, {"state": "none"})
+        self.assertEqual(fake._first_run.call_count, launcher.MAX_PROBE_ROUNDS)
+        fake.open_btn.config.assert_called_with(state="disabled")
+        fake.replace_btn.pack.assert_not_called()
+
+    def test_2_an_unknown_listener_is_never_offered_a_stop(self):
+        from courseforge import launcher
+        fake = mock.MagicMock()
+        fake.cfg.port = 8765
+        launcher.Launcher._on_running(fake, {"state": "unknown"})
+        launcher.Launcher._on_running(fake, {"state": "foreign"})
+        fake.replace_btn.pack.assert_not_called()
+        fake._first_run.assert_not_called()
+
+    # 3 ------------------------------------------------------------------
+    def test_3_quitting_during_a_page_update_asks(self):
+        from courseforge import launcher
+        fake = mock.MagicMock()
+        fake.quitting = False
+        fake._applying = False
+        mon = mock.Mock(updating=True)
+        fake._monitor.return_value = mon
+        self.assertTrue(launcher.Launcher._install_under_way(fake))
+        fake._install_under_way.return_value = True
+        with mock.patch.object(launcher.messagebox, "askokcancel", return_value=False) as ask:
+            launcher.Launcher.on_close(fake)
+        ask.assert_called_once()
+        self.assertFalse(fake.quitting, "it stays open while the install runs")
+
+    def test_3_quitting_waits_for_the_install(self):
+        src = (Path(update.__file__).parent / "launcher.py").read_text(encoding="utf-8")
+        body = src[src.index("def on_close("):src.index("def _install_under_way(")]
+        self.assertLess(body.index("self._wait_for_install("), body.index("self.server.shutdown()"))
+
+    def test_3_wait_idle_waits_for_the_lock(self):
+        m = self.monitor()
+        update.APPLY_LOCK.acquire()
+        threading.Timer(0.3, update.APPLY_LOCK.release).start()
+        t0 = time.monotonic()
+        self.assertTrue(m.wait_idle(5))
+        self.assertGreater(time.monotonic() - t0, 0.2)
+
+    # 4 ------------------------------------------------------------------
+    def test_4_what_close_the_old_copy_may_do(self):
+        from courseforge import launcher
+        decide = launcher.replace_decision
+        self.assertEqual(decide(42, None, True, False), ("start", None),
+                         "the old window was quit: just start")
+        self.assertEqual(decide(42, 99, False, True), ("refuse", None),
+                         "the pid now holding the port is not the one identified")
+        self.assertEqual(decide(42, 42, False, False), ("refuse", None), "not Python")
+        self.assertEqual(decide(None, None, False, False), ("refuse", None))
+        self.assertEqual(decide(42, 42, False, True), ("kill", 42))
+        self.assertEqual(decide(None, 42, False, True), ("kill", 42))
+        self.assertEqual(decide(None, os.getpid(), False, True), ("refuse", None))
+
+    # 5 ------------------------------------------------------------------
+    def test_5_a_plain_python_web_server_is_not_this_app(self):
+        import http.server
+        handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(
+            *a, directory=str(self.tmp), **k)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        srv.RequestHandlerClass.log_message = lambda *a: None
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        info = update.probe_running(srv.server_address[1], timeout=2)
+        self.assertEqual(info, {})
+        self.assertEqual(update.compare_running(info, "bbbbbbb")["state"], "foreign")
+
+    def test_5_stopping_a_busy_copy_asks_first(self):
+        from courseforge import launcher
+        fake = mock.MagicMock()
+        fake._old_copy = {"state": "older", "busy": 2}
+        with mock.patch.object(launcher, "port_in_use", return_value=True), \
+                mock.patch.object(launcher.messagebox, "askokcancel", return_value=False) as ask:
+            launcher.Launcher.replace_old_copy(fake)
+        self.assertIn("2 jobs", ask.call_args[0][1])
+        fake.replace_btn.config.assert_not_called()
+
+    def test_5_the_version_answer_names_the_app_and_says_busy(self):
+        m = self.monitor()
+        m.busy = lambda: 3
+        self.assertEqual(m.public()["app"], update.APP_NAME)
+        self.assertEqual(m.public()["busy"], 3)
+
+    # 6 ------------------------------------------------------------------
+    def test_6_no_new_work_while_updating(self):
+        from courseforge import server
+        jobs = server.Jobs()
+        m = self.monitor()
+        jobs.gate = m.blocks_jobs
+        self.assertEqual(m.blocks_jobs(), "")
+        ran = []
+        m.updating = True
+        job = jobs.start("x", lambda sink: ran.append(1) or {})
+        self.assertEqual(jobs.get(job)["state"], "error")
+        self.assertIn("installing an update", jobs.get(job)["error"])
+        m.updating = False
+        m.restart_pending = True
+        self.assertEqual(jobs.get(jobs.start("y", lambda sink: ran.append(1) or {}))["state"],
+                         "error")
+        self.assertEqual(ran, [], "refused work never runs")
+        self.assertEqual(jobs.count_running(), 0)
+
+    def test_6_a_job_running_at_restart_time_stops_the_restart(self):
+        m = self.monitor()
+        m.record(self.behind())
+        asked = []
+        m.restart_hook = asked.append
+        m.busy = lambda: 1
+        self.run_apply(m, {"ok": True, "restart": True, "message": "Updated."})
+        self.assertEqual(asked, [])
+        self.assertFalse(m.update_result["restarting"])
+        self.assertIn("still running", m.update_result["message"])
+        self.assertEqual(m.blocks_jobs(), "", "work may start again")
+
+    # 8 ------------------------------------------------------------------
+    def test_8_one_install_at_a_time(self):
+        from courseforge import server
+        update.APPLY_LOCK.acquire()
+        try:
+            out = update.apply(self.cfg, self.behind(), root=self.tmp)
+            self.assertFalse(out["ok"])
+            self.assertIn("already being installed", out["message"])
+            m = self.monitor()
+            m.record(self.behind())
+            self.assertFalse(m.start_update()["ok"])
+
+            class Fake:
+                jobs = server.Jobs()
+                updates = mock.Mock()
+            self.assertFalse(server.App.start_update(Fake())["ok"])
+            Fake.updates.start_update.assert_not_called()
+        finally:
+            update.APPLY_LOCK.release()
+        self.assertFalse(update.applying())
+
+    # 9 ------------------------------------------------------------------
+    def test_9_an_old_remembered_answer_is_not_presented_as_current(self):
+        m = self.monitor()
+        old = update.Status(checked=True, reason="current", current=SHA_OLD[:7],
+                            checked_at=iso(days_ago=2))
+        m.record(old)
+        again = self.monitor()
+        with mock.patch.object(again, "maybe_check", lambda force=False: False):
+            snap = again.snapshot()
+        self.assertNotEqual(snap["check"]["state"], "current")
+        self.assertEqual(snap["check"]["last_ok"], old.checked_at)
+        again.record(None, launch={"reason": "launch_timeout"})
+        with mock.patch.object(again, "maybe_check", lambda force=False: False):
+            snap = again.snapshot()
+        self.assertEqual(snap["check"]["state"], "problem")
+
+    def test_9_a_recent_remembered_answer_still_counts(self):
+        m = self.monitor()
+        m.record(update.Status(checked=True, reason="current", current=SHA_OLD[:7],
+                               checked_at=update._now_iso()))
+        again = self.monitor()
+        with mock.patch.object(again, "maybe_check", lambda force=False: False):
+            self.assertEqual(again.snapshot()["check"]["state"], "current")
+
+    # 10 -----------------------------------------------------------------
+    def test_10_the_rate_limit_is_waited_out(self):
+        m = self.monitor()
+        later = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+        m.record(update.Status(error="limit", reason="rate_limited", retry_after=later))
+        m._asked -= update.Monitor.PROBLEM_RETRY_S + 5
+        self.assertFalse(m.due(), "not before GitHub's limit lifts")
+        self.assertFalse(m.maybe_check(force=True))
+        earlier = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        m.record(update.Status(error="limit", reason="rate_limited", retry_after=earlier))
+        m._asked -= update.Monitor.PROBLEM_RETRY_S + 5
+        self.assertTrue(m.due())
+
+    # 12 -----------------------------------------------------------------
+    def test_12_past_250_commits_the_list_is_labelled_and_the_date_is_the_heads(self):
+        self.stamped()
+        old = [commit(f"Old change {i}", days_ago=60) for i in range(250)]
+        head_date = iso()
+        self.serve(github(compare={"ahead_by": 300, "commits": old}, head_date=head_date))
+        status = self.run_check()
+        self.assertEqual(status.behind, 300)
+        self.assertTrue(status.notes_partial)
+        self.assertEqual(status.latest_date, head_date)
+        self.assertIn("the newest from today", update.explain(status)["behind_text"])
+        got = update._compare(update.ALLOWED_REPO, SHA_OLD, SHA_NEW, "")
+        self.assertTrue(got["partial"])
+        self.assertEqual(got["newest_date"], "")
+        update.remember_changes(update.state_path(self.cfg), status)
+        self.assertTrue(update.read_state(update.state_path(self.cfg))["changed"]["partial"])
+
+    def test_12_the_page_labels_a_partial_list(self):
+        src = (Path(update.__file__).parent / "web" / "js" / "core.js").read_text(encoding="utf-8")
+        self.assertIn("ch.partial", src)
+
+
 class TheVersionRoute(unittest.TestCase):
     """GET /api/version answers without the page key (a launcher asks it, and a
     page waiting out a restart asks it), but only on this machine's address."""
@@ -628,10 +913,12 @@ class TheVersionRoute(unittest.TestCase):
             if obj is not None and hasattr(obj, "close"):
                 self.addCleanup(obj.close)
 
-    def get(self, path, host=None, method="GET"):
+    def get(self, path, host=None, method="GET", key=False):
         import http.client
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
         headers = {"Host": host or f"127.0.0.1:{self.port}"}
+        if key:
+            headers["X-Studio-Key"] = self.app.studio_key
         if method == "POST":
             headers.update({"Content-Type": "application/json",
                             "Origin": f"http://127.0.0.1:{self.port}"})
@@ -645,10 +932,39 @@ class TheVersionRoute(unittest.TestCase):
     def test_open_on_this_machine(self):
         code, body = self.get("/api/version")
         self.assertEqual(code, 200)
+        self.assertEqual(body["app"], update.APP_NAME)
+        self.assertIn("boot", body)
+        self.assertIn("revision", body)
+        self.assertEqual(update.probe_running(self.port)["boot"], body["boot"])
+
+    def test_a_caller_without_the_key_gets_only_what_it_needs(self):
+        """No install folder, no pid, no check detail without the page key."""
+        _code, body = self.get("/api/version")
+        self.assertEqual(set(body), {"app", "version", "revision", "boot",
+                                     "stale_server", "updating", "busy"})
+
+    def test_the_page_gets_the_full_answer(self):
+        code, body = self.get("/api/version", key=True)
+        self.assertEqual(code, 200)
         self.assertTrue(body["label"].startswith("Version "))
         self.assertEqual(body["check"]["state"], "off")
-        self.assertIn("boot", body)
-        self.assertEqual(update.probe_running(self.port)["boot"], body["boot"])
+        self.assertIn("install_dir", body)
+        self.assertNotIn("pid", body)
+
+    def test_refresh_without_the_key_is_ignored(self):
+        """Finding 11: a website cannot force a GitHub check through an <img>."""
+        seen = []
+        self.app.updates.cfg.check_updates = True
+        with mock.patch.object(self.app.updates, "maybe_check",
+                               lambda force=False: seen.append(force) or False):
+            self.get("/api/version?refresh=1")
+            self.assertEqual(seen, [], "a keyless call does not check at all")
+            self.get("/api/version?refresh=1", key=True)
+        self.assertEqual(seen, [True])
+
+    def test_health_names_the_app_for_older_launchers(self):
+        code, body = self.get("/api/health")
+        self.assertEqual(body.get("app"), update.APP_NAME)
 
     def test_not_for_another_website(self):
         code, _ = self.get("/api/version", host="evil.example:80")

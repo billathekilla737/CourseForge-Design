@@ -84,6 +84,9 @@ STUDIO_REPOS = {"billathekilla737/courseforge-studio-app",
 # Written into the install directory whenever an update is applied, so a folder
 # that was never a git checkout still knows which revision it is running.
 STAMP = "installed.json"
+# What /api/version and /api/health call this app, so a launcher can tell a
+# running copy of it from some other program that happens to hold the port.
+APP_NAME = "CourseForge Design"
 # Generic on purpose: no person, machine or course is named in any request.
 UA = "CourseForge-Design-Updater"
 # Per request. The check makes at most two (the branch head, then the compare
@@ -125,6 +128,7 @@ class Status:
     more: int = 0                # changes beyond the ones listed in notes
     checked_at: str = ""         # when this answer was produced (UTC ISO)
     retry_after: str = ""        # rate limit: when GitHub will answer again
+    notes_partial: bool = False  # notes are the oldest of more than GitHub lists
 
     def headline(self) -> str:
         if self.error:
@@ -401,8 +405,10 @@ def _check(cfg, root: Path) -> Status:
             status.reason = "ahead"
         elif not status.available:
             status.reason = "current"
+        elif status.can_apply:
+            status.reason = "behind"
         else:
-            status.reason = "behind" if status.can_apply else "local_changes"
+            status.reason = "git_unchecked" if me["git_issue"] else "local_changes"
         status.detail = _join(status.detail, git_note)
 
     if status.available and status.current:
@@ -411,7 +417,10 @@ def _check(cfg, root: Path) -> Status:
         status.notes = got.get("notes", [])
         status.more = int(got.get("more") or 0)
         status.behind = got.get("behind")
-        status.latest_date = got.get("newest_date") or status.latest_date
+        status.notes_partial = bool(got.get("partial"))
+        # The head commit's own date, not the compare's: past 250 commits the
+        # compare holds only the oldest ones, and its last date is not the newest.
+        status.latest_date = status.latest_date or got.get("newest_date") or ""
     return status
 
 
@@ -466,8 +475,23 @@ def _rate_limited(exc: urllib.error.HTTPError) -> bool:
         or exc.code == 429
 
 
+GIT_UNCHECKED = (
+    "This folder is a git checkout, but git could not read it, so whether it "
+    "holds uncommitted work could not be checked. Nothing is overwritten until "
+    "git can read the folder again.")
+
+
 def _guard_local_edits(status: Status, root: Path) -> bool:
-    """Refuse to overwrite a checkout somebody is working in. True if safe."""
+    """Refuse to overwrite a checkout somebody is working in. True if safe.
+
+    A checkout git cannot read is refused too: `git diff` failing returns no
+    files, and "no files" would otherwise read as "nothing to lose" and let the
+    zip be laid over work nobody could check.
+    """
+    if is_git_checkout(root) and not head_sha(root):
+        status.can_apply = False
+        status.why_not = GIT_UNCHECKED
+        return False
     bad = dirty_files(root)
     if not bad:
         return True
@@ -549,17 +573,41 @@ def _compare(repo: str, base: str, head: str, token: str) -> dict:
             behind = int(body.get("ahead_by"))
         except (TypeError, ValueError):
             behind = len(commits) or None
+        # GitHub lists at most 250 commits, the oldest ones. Past that the
+        # titles here are not the newest and the last date is not the newest
+        # date: say so (partial) instead of presenting them as the latest.
+        partial = bool(behind and behind > len(commits))
         titles = [t for t in (clean_subject((c.get("commit") or {}).get("message"))
                               for c in reversed(commits)) if t]
         total = max(behind or 0, len(titles))
         shown = titles[:CHANGES_SHOWN]
         return {"behind": behind, "notes": shown, "more": max(0, total - len(shown)),
-                "newest_date": _commit_date(commits[-1]) if commits else ""}
+                "partial": partial,
+                "newest_date": "" if partial or not commits else _commit_date(commits[-1])}
     except Exception:  # noqa: BLE001 -- the count is a nicety, never a failure
         return {}
 
 
 # ----------------------------------------------------------------- applying
+# One install at a time in this process. The launcher's Update now and the
+# page's Update can both be pressed; two at once collide on git's index.lock
+# or on each other's .new files.
+APPLY_LOCK = threading.Lock()
+
+
+def applying() -> bool:
+    """True while an install is under way in this process."""
+    return APPLY_LOCK.locked()
+
+
+def wait_for_apply(timeout: float) -> bool:
+    """Wait for a running install to finish. True if none is running now."""
+    if APPLY_LOCK.acquire(timeout=max(0.0, timeout)):
+        APPLY_LOCK.release()
+        return True
+    return False
+
+
 def apply(cfg, status: Status, root: Path | None = None,
           log=lambda *_a, **_k: None) -> dict:
     """Download the branch archive and lay it over this install.
@@ -567,6 +615,16 @@ def apply(cfg, status: Status, root: Path | None = None,
     Returns {"ok": bool, "message": str, "restart": bool}. The caller decides
     what to do about restarting; nothing here kills the running app.
     """
+    if not APPLY_LOCK.acquire(blocking=False):
+        return {"ok": False, "restart": False,
+                "message": "An update is already being installed. Wait for it to finish."}
+    try:
+        return _apply_locked(cfg, status, root, log)
+    finally:
+        APPLY_LOCK.release()
+
+
+def _apply_locked(cfg, status: Status, root, log) -> dict:
     root = Path(root or install_dir())
     # Checked here too, against the disk, rather than trusting the flag on a
     # status object the caller handed in. A destructive step does not get to
@@ -811,14 +869,17 @@ REASONS = {
     "unknown_revision": (
         "This copy does not record which version it is, so it cannot tell whether it is behind.",
         "Press Update to fetch the current version; after that it will know."),
+    # A checkout git cannot read is never overwritten: whether it holds
+    # uncommitted work could not be checked. So these offer no Update.
     "git_unreadable": (
         "git refused to read this folder, so this copy cannot tell which version it is.",
-        "Press Update to fetch the current version without git. To fix git itself, "
-        f"{IT} with the line below."),
+        "It is not updated until git can read the folder, because uncommitted work in "
+        f"it could not be checked: {IT} with the line below."),
     "git_missing": (
         "This folder was set up with git, but git will not run on this computer, so "
         "this copy cannot tell which version it is.",
-        "Press Update to fetch the current version without git."),
+        "It is not updated until git runs again, because uncommitted work in the folder "
+        f"could not be checked: {IT} with the line below."),
 }
 # Why a copy that is behind was not brought up to date when it opened.
 WHY_BEHIND = {
@@ -830,6 +891,9 @@ WHY_BEHIND = {
         "GitHub took too long to answer when the app opened, so it started without updating."),
     "install_failed": (
         "The automatic update was tried when the app opened and did not install."),
+    "git_unchecked": (
+        "It was not updated because git could not read its folder, so whether the "
+        "folder holds uncommitted work could not be checked."),
 }
 PROBLEM_STATES = set(REASONS) - {"unknown_revision", "git_unreadable", "git_missing"}
 
@@ -933,8 +997,10 @@ def _explain(status, auto_update, check_updates, launch, now, out) -> dict:
         out["can_update"] = bool(status.can_apply)
         if reason in ("unknown_revision", "git_unreadable", "git_missing"):
             out["title"], out["todo"] = REASONS[reason]
-            if not status.can_apply:
+            if not status.can_apply and reason == "unknown_revision":
                 out["todo"] = WHY_BEHIND["local_changes"]
+            if not status.can_apply:
+                out["detail"] = _join(status.why_not, tech)
             return out
         words = describe_behind(status.behind, status.latest_date, now)
         out["behind_text"] = words
@@ -942,7 +1008,7 @@ def _explain(status, auto_update, check_updates, launch, now, out) -> dict:
                         else "A newer version of CourseForge Design is available.")
         why = ""
         if not status.can_apply:
-            why = WHY_BEHIND["local_changes"]
+            why = WHY_BEHIND["git_unchecked" if reason == "git_unchecked" else "local_changes"]
             out["detail"] = _join(status.why_not, tech)
         elif launch.get("reason") in ("install_failed", "launch_timeout"):
             why = WHY_BEHIND[launch["reason"]]
@@ -952,11 +1018,13 @@ def _explain(status, auto_update, check_updates, launch, now, out) -> dict:
         out["why"] = why
         out["todo"] = ("Press Update: it installs, restarts, and this page reloads by itself."
                        if status.can_apply else
+                       f"{IT[0].upper() + IT[1:]} with the line below." if reason == "git_unchecked"
+                       else
                        "Show this to whoever looks after CourseForge Design; the changed "
                        "files are named below. A folder synced by OneDrive can change "
                        "files on its own.")
         return out
-    if reason in ("current", "ahead", "local_changes"):
+    if reason in ("current", "ahead", "local_changes", "git_unchecked"):
         out["state"] = "current"
         out["title"] = ("This copy is ahead of GitHub: it has changes that are not "
                         "published yet." if reason == "ahead" else
@@ -1017,7 +1085,7 @@ def remember_changes(path: Path, status: Status) -> None:
     write_state(path, changed={
         "from": status.current_full or status.current, "to": status.latest_sha,
         "items": list(status.notes or [])[:CHANGES_SHOWN], "more": int(status.more or 0),
-        "shown_in": ""})
+        "partial": bool(status.notes_partial), "shown_in": ""})
 
 
 def _status_from(body) -> Status | None:
@@ -1058,6 +1126,8 @@ class Monitor:
         self.launch: dict = {}
         self.updating = False
         self.update_result: dict | None = None
+        self.restart_pending = False        # installed; the restart is coming
+        self.busy = None                    # set by the App: running jobs count
         self._log_line = ""
         # What this process is running: read once, now, because the code in
         # memory does not change when the files on disk do.
@@ -1094,7 +1164,8 @@ class Monitor:
         change = {"from": seen, "to": now_rev, "items": None, "more": 0, "shown_in": ""}
         if same_to and isinstance(prev.get("items"), list) and prev["items"]:
             change.update(items=[clean_subject(i) for i in prev["items"] if clean_subject(i)],
-                          more=int(prev.get("more") or 0))
+                          more=int(prev.get("more") or 0),
+                          partial=bool(prev.get("partial")))
         write_state(self.path, changed=change)
         return change
 
@@ -1136,6 +1207,7 @@ class Monitor:
             if self._changed is ch:
                 ch["items"] = got.get("notes", [])
                 ch["more"] = int(got.get("more") or 0)
+                ch["partial"] = bool(got.get("partial"))
                 write_state(self.path, changed=ch)
 
     # -------------------------------------------------- checking
@@ -1151,7 +1223,10 @@ class Monitor:
                 self.launch = dict(launch)
         if status is not None:
             body = asdict(status)
-            write_state(self.path, last=body)
+            if status.checked and not status.error:
+                write_state(self.path, last=body, last_ok=status.checked_at)
+            else:
+                write_state(self.path, last=body)
 
     def expect(self, seconds: float) -> None:
         """Another thread is already asking GitHub; do not ask twice meanwhile."""
@@ -1163,11 +1238,27 @@ class Monitor:
             return self._due_locked(time.monotonic())
 
     def _due_locked(self, now: float) -> bool:
+        if self._rate_wait_locked() > 0:
+            return False
         if not self._fresh or self._status is None:
             return now >= self._external_until
         st = self._status
         wait = self.PROBLEM_RETRY_S if (st.error or not st.checked) else self.interval_s
         return now - self._asked >= wait
+
+    def _rate_wait_locked(self) -> float:
+        """Seconds until GitHub's limit lifts, when the last answer was the limit.
+
+        The limit is shared by everyone on the campus address, so asking
+        before it lifts only spends it for somebody else.
+        """
+        st = self._status
+        if st is None or st.reason != "rate_limited" or not st.retry_after:
+            return 0.0
+        when = _parse_when(st.retry_after)
+        if when is None:
+            return 0.0
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
     def maybe_check(self, force: bool = False) -> bool:
         """Start a background check if one is due (or asked for). Never blocks."""
@@ -1178,6 +1269,8 @@ class Monitor:
                 return False
             now = time.monotonic()
             if force:
+                if self._rate_wait_locked() > 0:
+                    return False
                 if self._fresh and now - self._asked < self.MIN_GAP_S:
                     return False
             elif not self._due_locked(now):
@@ -1218,6 +1311,22 @@ class Monitor:
         running, disk = self.loaded.get("short", ""), self.disk_revision()
         return bool(running and disk and running != disk)
 
+    def _busy(self) -> int:
+        try:
+            return int(self.busy()) if callable(self.busy) else 0
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def blocks_jobs(self) -> str:
+        """Why new work may not start now, or ''. From pressing Update until the
+        restart, because the restart would end anything started meanwhile."""
+        with self._lock:
+            held = self.updating or self.restart_pending
+        if held:
+            return ("CourseForge Design is installing an update and will restart in a "
+                    "moment. Start this again after the page has reloaded.")
+        return ""
+
     # -------------------------------------------------- updating from the page
     def start_update(self) -> dict:
         with self._lock:
@@ -1229,6 +1338,9 @@ class Monitor:
                         "message": "There is no newer version to install right now."}
             if not status.can_apply:
                 return {"ok": False, "started": False, "message": status.why_not}
+            if applying():
+                return {"ok": False, "started": False,
+                        "message": "An update is already being installed. Wait for it to finish."}
             self.updating, self.update_result, self._log_line = True, None, ""
         threading.Thread(target=self._apply, args=(status,), daemon=True,
                          name="update-apply").start()
@@ -1244,25 +1356,53 @@ class Monitor:
         out = dict(out or {})
         restart = bool(out.get("ok") and out.get("restart"))
         hook = self.restart_hook
+        if restart and hook and self._busy():
+            # New work is refused while updating; this is the last look, so a
+            # job that slipped in is never ended by the restart.
+            hook = None
+            out["message"] = ("Installed. Something is still running, so the app did not "
+                              "restart: when it finishes, close CourseForge Design "
+                              "completely and open it again.")
+        elif restart and not hook:
+            out["message"] = (str(out.get("message") or "Updated.") +
+                              " Close CourseForge Design completely and open it again.")
         out["restarting"] = bool(restart and hook)
         if restart:
             remember_changes(self.path, status)
-            if not hook:
-                out["message"] = (str(out.get("message") or "Updated.") +
-                                  " Close CourseForge Design completely and open it again.")
         with self._lock:
             self.updating, self.update_result = False, out
+            self.restart_pending = bool(restart and hook)
         if restart and hook:
             try:
                 hook(status.latest)
             except Exception as exc:  # noqa: BLE001
                 with self._lock:
                     out["restarting"] = False
+                    self.restart_pending = False
                     out["message"] = (f"Installed, but the restart failed ({exc}). Close "
                                       "CourseForge Design completely and open it again.")
 
+    def wait_idle(self, timeout: float) -> bool:
+        """Wait for an install started from the page to finish."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        while time.monotonic() < deadline:
+            with self._lock:
+                if not self.updating:
+                    break
+            time.sleep(0.1)
+        return wait_for_apply(max(0.0, deadline - time.monotonic()))
+
     # -------------------------------------------------- for the page
-    def snapshot(self, refresh: bool = False) -> dict:
+    def snapshot(self, refresh: bool = False, full: bool = True) -> dict:
+        """What /api/version answers. `full` only for the page (with its key):
+        a caller without the key -- a launcher asking which copy is running, a
+        page waiting out a restart -- needs to know which app and revision this
+        is and whether it is busy, not where it is installed."""
+        if not full:
+            try:
+                return self.public()
+            except Exception:  # noqa: BLE001
+                return {"app": APP_NAME, "version": __version__, "boot": self.boot}
         try:
             self.maybe_check(force=refresh)
             return self._snapshot()
@@ -1274,16 +1414,34 @@ class Monitor:
                               "detail": f"{type(exc).__name__}: {exc}"[:200]},
                     "boot": self.boot, "stale_server": False}
 
+    def public(self) -> dict:
+        with self._lock:
+            restarting = self.updating or self.restart_pending
+        return {"app": APP_NAME, "version": __version__,
+                "revision": self.loaded.get("short", ""), "boot": self.boot,
+                "stale_server": self.stale() and not restarting,
+                "updating": bool(restarting), "busy": self._busy()}
+
+    def _persisted_ok(self, status: Status | None) -> bool:
+        """A remembered answer speaks for this copy only if it is about this
+        revision (not from before a hand update) and is younger than the check
+        interval. Older than that it is history, shown as "last confirmed"."""
+        if status is None or status.current != self.loaded.get("short", ""):
+            return False
+        when = _parse_when(status.checked_at)
+        if when is None:
+            return False
+        return (datetime.now(timezone.utc) - when).total_seconds() < self.interval_s
+
     def _snapshot(self) -> dict:
         with self._lock:
             status, launch = self._status, dict(self.launch)
             updating, result, line = self.updating, self.update_result, self._log_line
+            restart_pending = self.restart_pending
         loaded = self.loaded
-        # An answer remembered from an earlier launch speaks for this copy only
-        # if this copy is still the revision it was about (not after a hand
-        # update); otherwise say "checking" until this launch's answer is in.
         shown = status if (status is not None and (
-            self._fresh or status.current == loaded.get("short", ""))) else None
+            self._fresh or self._persisted_ok(status))) else None
+        last_ok = str(read_state(self.path).get("last_ok") or "")
         info = explain(shown, auto_update=self._auto_on(),
                        check_updates=self._checks_on(), launch=launch)
         return {
@@ -1296,8 +1454,9 @@ class Monitor:
             "install_dir": str(self.root),
             "auto_update": self._auto_on(),
             "check_updates": self._checks_on(),
+            "app": APP_NAME,
             "boot": self.boot,
-            "pid": os.getpid(),
+            "busy": self._busy(),
             "checking": self.checking(),
             "check": {**info,
                       "at": status.checked_at if status else "",
@@ -1306,8 +1465,13 @@ class Monitor:
                       "behind": status.behind if status else None,
                       "newest_date": status.latest_date if status else "",
                       "notes": list(status.notes or []) if status else [],
-                      "more": int(status.more or 0) if status else 0},
-            "stale_server": self.stale(),
+                      "more": int(status.more or 0) if status else 0,
+                      "partial": bool(status.notes_partial) if status else False,
+                      "last_ok": last_ok},
+            # Not while this copy is installing or restarting itself: the page
+            # waits for the restart then, rather than saying "close it".
+            "stale_server": self.stale() and not (
+                updating or restart_pending or bool(result and result.get("restarting"))),
             "disk_revision": self.disk_revision(),
             "changed": self.changed(),
             "updating": updating,
@@ -1317,37 +1481,63 @@ class Monitor:
 
 
 # ------------------------------------------------- a copy already running
-def probe_running(port: int, timeout: float = 2.0) -> dict | None:
-    """Ask whatever answers on 127.0.0.1:port which version it is running.
-
-    None: nothing answered. {}: something answered but would not say, which is
-    what every copy from before /api/version does. Never goes through a proxy:
-    this is the loopback address and nothing else.
-    """
+def _local_json(port: int, path: str, timeout: float):
+    """GET a loopback URL, never through a proxy. (code, dict|None); code 0
+    when nothing answered over HTTP at all."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(f"http://127.0.0.1:{int(port)}/api/version",
+    req = urllib.request.Request(f"http://127.0.0.1:{int(port)}{path}",
                                  headers={"User-Agent": UA})
     try:
         with opener.open(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-        return body if isinstance(body, dict) else {}
-    except urllib.error.HTTPError:
-        return {}
+        return 200, body if isinstance(body, dict) else None
+    except urllib.error.HTTPError as exc:
+        return exc.code or 1, None
+    except ValueError:
+        return 1, None                       # it answered, but not with JSON
     except Exception:  # noqa: BLE001
+        return 0, None
+
+
+def probe_running(port: int, timeout: float = 2.0) -> dict | None:
+    """Ask whatever answers on 127.0.0.1:port which app and version it is.
+
+    None: nothing answered over HTTP (nothing listening, or a listener that
+    hangs). Otherwise a dict with "app" when it named itself: /api/version
+    first, then /api/health, which copies from before /api/version answer too
+    (with "app" but no revision). {} when it answered and did not say it is
+    CourseForge Design.
+    """
+    code, body = _local_json(port, "/api/version", timeout)
+    if code == 200 and body and body.get("app") == APP_NAME:
+        return body
+    if code == 0:
         return None
+    # Health can wait on Canvas for up to ten seconds in older copies.
+    hcode, health = _local_json(port, "/api/health", max(timeout, 12.0))
+    if hcode == 200 and health and health.get("app") == APP_NAME:
+        return {"app": APP_NAME, "revision": "", "via": "health"}
+    return {}
 
 
-def compare_running(info: dict | None, disk: str) -> dict:
+def compare_running(info: dict | None, disk: str, port_free: bool = False) -> dict:
     """Is the copy already running the one on disk?
 
-    {"state": "same"|"older"|"none", "running": rev, "pid": int|None}. A copy
-    that will not say which version it is predates this check, so it is older.
+    {"state": "same"|"older"|"none"|"unknown"|"foreign", "running": rev,
+    "busy": int|None}. "none" only when the port is actually free. A listener
+    that will not answer is "unknown", and something that answers without
+    calling itself CourseForge Design is "foreign": neither may be stopped,
+    because it may be another program. A copy of this app that names itself
+    without a revision predates /api/version, so it is older.
     """
     if info is None:
-        return {"state": "none", "running": "", "pid": None}
-    rev = str((info or {}).get("revision") or "")[:7]
-    pid = info.get("pid") if isinstance(info, dict) else None
-    pid = pid if isinstance(pid, int) and pid > 0 else None
+        state = "none" if port_free else "unknown"
+        return {"state": state, "running": "", "busy": None}
+    if not isinstance(info, dict) or info.get("app") != APP_NAME:
+        return {"state": "foreign", "running": "", "busy": None}
+    rev = str(info.get("revision") or "")[:7]
+    busy = info.get("busy")
+    busy = busy if isinstance(busy, int) and not isinstance(busy, bool) else None
     if not rev or info.get("stale_server") or (disk and rev != disk[:7]):
-        return {"state": "older", "running": rev, "pid": pid}
-    return {"state": "same", "running": rev, "pid": pid}
+        return {"state": "older", "running": rev, "busy": busy}
+    return {"state": "same", "running": rev, "busy": busy}

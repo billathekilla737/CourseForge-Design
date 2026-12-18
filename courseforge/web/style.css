@@ -1098,6 +1098,9 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
    or a table drawn with the dark theme's colours on white paper cannot be read.
    The values are the base :root ones (tests/test_theme.py keeps them the same). */
 .paperFrame{color-scheme:light;
+  /* And it holds what is drawn in it: nothing from a course page can be laid
+     over the app's own buttons. */
+  contain:layout paint; position:relative;
   --bg:#f7f6f2; --panel:#fff; --ink:#1a1a1c; --muted:#5d5a54; --line:#e3e0d8;
   --accent:#041E41; --accent-soft:#fdf2d9; --warn:#8a5a00; --warn-soft:#fdf3e0;
   --danger:#a3342b; --danger-soft:#fbeceb; --edit:#006ba6; --edit-soft:#e8f3f9;

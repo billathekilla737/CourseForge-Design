@@ -124,6 +124,16 @@ def guide(req):
         signoff = safety.signoff_state(req.app, cid)
     except Exception:  # noqa: BLE001
         signoff = None
+    if req.flag("light"):
+        # For the strip the other areas show: only "what is next" of a visit
+        # that is for building the course. No report card is built for it.
+        sess = core.session(req.app, cid)
+        live = bool(sess.get("started_at") and not sess.get("ended_at"))
+        if not (live and sess.get("purpose") == "build"):
+            return {"course_id": str(cid), "next": None,
+                    "visit": {"live": live, "purpose": sess.get("purpose") or ""}}
+        return core.guide_from({"course_id": str(cid), "course": core.course_name(req.app, cid),
+                                "session": sess}, signoff, build_state(req.app, cid))
     return core.guide(req.app, cid, signoff, build_state(req.app, cid))
 
 
@@ -136,8 +146,30 @@ def build_state(app, cid) -> dict | None:
     except Exception:  # noqa: BLE001 -- the path works without it
         return None
     counts = st.get("counts") or {}
-    return {"has_plan": bool(st.get("plan")), "total": len(st.get("items") or []),
-            **{k: int(counts.get(k) or 0) for k in ("planned", "failed", "to_fix", "written", "in_canvas", "changed")}}
+    out = {"has_plan": bool(st.get("plan")), "total": len(st.get("items") or []),
+           **{k: int(counts.get(k) or 0) for k in ("planned", "failed", "to_fix", "written", "in_canvas", "changed")}}
+    # A piece the last send left out on purpose (a syllabus that was kept, a page
+    # of the same name already there) stays "written" for good. It is not still
+    # waiting: counted as waiting, the path would say "put it in" for ever.
+    left = 0
+    try:
+        from ..content import unsend
+        from ..content.paths import BuildDir
+        sent = [r for r in unsend.sends(BuildDir(app.course_dir(cid), cid))
+                if not r.get("undone_at") and not r.get("partial")]
+        last = str(sent[-1].get("at") or "") if sent else ""
+        slots = (st.get("plan") or {}).get("items") or {}
+        if last:
+            for it in st.get("items") or []:
+                wrote = str((slots.get(it.get("key")) or {}).get("written_at") or "")
+                if it.get("state") == "written" and wrote and wrote <= last:
+                    left += 1
+    except Exception:  # noqa: BLE001
+        left = 0
+    out["left_out"] = left
+    out["written"] = max(0, out["written"] - left)
+    out["total"] = max(0, out["total"] - left)
+    return out
 
 
 def hub_status(app, cid) -> dict:
@@ -153,8 +185,10 @@ def hub_status(app, cid) -> dict:
     v, nx = g["visit"], g["next"]
     if v["live"]:
         first = "A visit is in progress" + (f" with {v['instructor']}" if v["instructor"] else "") + "."
-    elif v["ended_at"]:
+    elif v["ended_at"] and nx["step"] == "wrap":
         first = "The last visit has ended."
+    elif v["ended_at"]:
+        first = "No visit is in progress. The last one has ended."
     else:
         first = "No visit has been started for this course."
     # What is still open, less the step "Next" already names and steps that are only waiting on it.
@@ -163,7 +197,7 @@ def hub_status(app, cid) -> dict:
     lines = [first, "Next: " + nx["text"]] + (["Still open: " + "; ".join(todo) + "."] if todo else [])
     here = f"#/c/{cid}/visit"
     # Starting, ending and getting ready are buttons on the Visit page itself.
-    label = {"start": "Open the visit", "end": "Back to the visit", "prep": "Open the visit"}.get(nx["action"], nx["label"])
+    label = {"start": "Start a visit", "end": "Back to the visit", "prep": "Open the visit"}.get(nx["action"], nx["label"])
     return {"lines": lines, "actions": [{"label": label, "href": here if nx["action"] else nx["href"]}]}
 
 
@@ -184,7 +218,11 @@ def session(req):
     if body.get("action") == "end":
         return core.end_session(req.app, cid)
     if body.get("action") == "purpose":
-        return core.set_purpose(req.app, cid, str(body.get("purpose") or ""))
+        want = str(body.get("purpose") or "")
+        rec = core.set_purpose(req.app, cid, want)
+        if rec.get("purpose") != want:             # an ended visit, or not one of the two
+            raise HTTPError(409, "That could not be changed: no visit is in progress. Start one first.")
+        return rec
     return core.start_session(req.app, cid, instructor=body.get("instructor") or "",
                               purpose=str(body.get("purpose") or ""))
 

@@ -512,14 +512,9 @@ function renderUpdateBanner() {
   const checked = c.at ? 'checked ' + verWhen(c.at) : '';
   let key = '', said = '';
 
-  if (info.stale_server) {
-    key = 'stale';
-    said = 'This window is showing an older copy of CourseForge Design.';
-    banner('err', `<div class="bannerText"><b>${esc(said)}</b> A newer version is on this
-      computer, but the copy that is running started before it. Close CourseForge Design
-      completely (press Quit in its small window) and open it again.
-      ${detail(`running ${info.revision || '?'} · on disk ${info.disk_revision || '?'}`)}</div>`, host);
-  } else if (info.updating || VER.pending) {
+  // Installing or restarting comes first: once the files are in, the disk
+  // is newer than this server, and "close it" would cut across the restart.
+  if (info.updating || VER.pending) {
     key = 'updating';
     said = 'Installing the new version of CourseForge Design…';
     banner('warn', `<div class="bannerText"><b>${esc(said)}</b> Keep this page open; it reloads
@@ -529,6 +524,13 @@ function renderUpdateBanner() {
     said = 'Installed. CourseForge Design is restarting; this page reloads by itself.';
     banner('warn', `<div class="bannerText"><b>${esc(said)}</b></div>`, host);
     waitForRestart(info.boot);
+  } else if (info.stale_server) {
+    key = 'stale';
+    said = 'This window is showing an older copy of CourseForge Design.';
+    banner('err', `<div class="bannerText"><b>${esc(said)}</b> A newer version is on this
+      computer, but the copy that is running started before it. Close CourseForge Design
+      completely (press Quit in its small window) and open it again.
+      ${detail(`running ${info.revision || '?'} · on disk ${info.disk_revision || '?'}`)}</div>`, host);
   } else if (info.update_result && info.update_result.ok) {
     key = 'installed';
     said = info.update_result.message || 'Installed.';
@@ -540,7 +542,8 @@ function renderUpdateBanner() {
       ? `<b>The update did not install:</b> ${esc(info.update_result.message || '')} ` : '';
     const div = banner('warn', `<div class="bannerText">
         ${failed}<b>${esc(c.title || '')}</b> ${esc(c.why || '')} ${esc(c.todo || '')}
-        ${detail([c.detail, checked].filter(Boolean).join(' · '))}</div>
+        ${detail([c.detail, checked, c.state === 'problem' && c.last_ok
+          ? 'last confirmed current ' + verWhen(c.last_ok) : ''].filter(Boolean).join(' · '))}</div>
       ${c.state === 'behind' && c.can_update
         ? '<button class="btn sm" type="button" data-ver="update">Update</button>' : ''}
       ${c.state !== 'off'
@@ -556,7 +559,11 @@ function renderUpdateBanner() {
       : items.length ? `<ul class="verChanges">${items.map(t => `<li>${esc(t)}</li>`).join('')}
           ${ch.more ? `<li>and ${esc(ch.more)} more</li>` : ''}</ul>`
         : '<span class="bannerHint">The list of changes could not be fetched.</span>';
-    const div = banner('info', `<div class="bannerText"><b>What changed in this update</b>
+    // Past 250 changes GitHub lists only the oldest; say so rather than
+    // presenting old titles as the latest.
+    const head = ch.partial ? `The first changes of ${esc((ch.items || []).length + (ch.more || 0))} in this update`
+      : 'What changed in this update';
+    const div = banner('info', `<div class="bannerText"><b>${head}</b>
         ${list}${detail(`from ${ch.from_short || '?'} to ${ch.to_short || '?'}`)}</div>
       <button class="btn sm" type="button" data-ver="gotit">Got it</button>`, host);
     wireVersionButtons(div);

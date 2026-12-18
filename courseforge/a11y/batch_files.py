@@ -130,13 +130,15 @@ def _docs_row(ctx, cid, kind_id) -> dict:
         except Exception:  # noqa: BLE001
             summary = {}
         issues += int(summary.get("issues") or summary.get("problems") or 0)
-    alt_todo = alt_drafts = 0
+    alt_todo = alt_drafts = alt_missing = 0
     if kind.has_alt:
         for it in scanned:
             try:
                 from ..docs.describe import alt_todo as _todo
                 alt_todo += len(_todo(it.report, it.fixes) or [])
-                alt_drafts += int((kind.adapter.summary(it.report, it.fixes) or {}).get("alt_drafts") or 0)
+                summ = kind.adapter.summary(it.report, it.fixes) or {}
+                alt_drafts += int(summ.get("alt_drafts") or 0)
+                alt_missing += int(summ.get("alt_missing") or 0)
             except Exception:  # noqa: BLE001
                 pass
     states = [it.state() for it in items]
@@ -148,6 +150,9 @@ def _docs_row(ctx, cid, kind_id) -> dict:
         # alt_drafts: Claude's drafts waiting for a person to review.
         "alt_todo": alt_todo,
         "alt_drafts": alt_drafts,
+        # Every picture with no description, rejected drafts included: the
+        # same number the course's own screen shows.
+        "alt_missing": alt_missing,
         # The same two columns the PDF row carries, so the table does not read
         # as if no deck or document is ever ready or ever went up.
         "ready": sum(1 for s in states if s in ("fixes ready", "verified")),

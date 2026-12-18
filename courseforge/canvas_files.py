@@ -74,6 +74,10 @@ _KIND_WORDS = {".pdf": "PDF", ".pptx": "PowerPoint file", ".docx": "Word documen
 
 
 def _sentence(cls: str, reason: str, where: str, ext: str = "") -> str:
+    if cls == DENIED and reason == "token":
+        return ("Canvas did not accept this app's Canvas token: it has expired or was "
+                "replaced. Set the token again with the Canvas token button at the top of "
+                "the app, then try again. Nothing is wrong with the course.")
     if cls == DENIED:
         if where == "list":
             return ("Canvas would not let this account open the course's Files area, so no "
@@ -98,6 +102,16 @@ def _sentence(cls: str, reason: str, where: str, ext: str = "") -> str:
         "not_type": (f"This file is not really a {what} inside, even though its name says "
                      f"it is, so it cannot be scanned. Open it in Canvas to see what it is."),
         "too_large": "This file is too large to download and scan here.",
+        "password": (f"This {what} is password-protected, so it cannot be opened or "
+                     f"scanned without the password. Ask its owner for an unprotected copy."),
+        "gone_from_course": ("This file is no longer in the course: it was moved or deleted "
+                             "since the last try. Nothing is left to download."),
+        "scan_in_use": (f"It downloaded, but could not be read on this computer: the copy "
+                        f"here is in use. Close it in Word or PowerPoint if it is open, then "
+                        f"try again."),
+        "scan": (f"It downloaded, but could not be read on this computer: the {what} may "
+                 f"be damaged or saved in an unusual way. Close it in Word or PowerPoint if "
+                 f"it is open, then try again."),
         "local": ("This computer could not save the file. Its disk may be full, or the "
                   "folder may not be writable."),
     }.get(reason, "This file downloaded but could not be opened or read. It may be damaged "
@@ -135,7 +149,9 @@ class DownloadError(RuntimeError):
 def _http_class(status: int, body: str = "") -> tuple[str, str]:
     if status == 403 and "rate limit" in (body or "").lower():
         return BUSY, "rate_limited"
-    if status in (401, 403):
+    if status == 401:
+        return DENIED, "token"
+    if status == 403:
         return DENIED, "http"
     if status == 404:
         return FILE, "gone"
@@ -187,6 +203,11 @@ def classify_failure(exc: BaseException, where: str = "file", ext: str = "",
     elif isinstance(exc, urllib.error.HTTPError) or (isinstance(status, int) and hasattr(exc, "url")):
         body = getattr(exc, "body", "") or ""
         cls, reason = _http_class(int(status), body)
+        if reason == "token" and isinstance(exc, urllib.error.HTTPError):
+            # A bare 401 on a download link (often a pre-signed file host) is
+            # the link refusing, not this app's token: only an API answer
+            # (CanvasError, sent with the token) means the token is bad.
+            reason = "http"
         where_url = getattr(exc, "url", None) or getattr(exc, "filename", None) or url
         detail = f"HTTP {status} from {short_url(where_url) or _host(where_url)}"
     elif isinstance(exc, _policy.PolicyDenied):
@@ -235,15 +256,31 @@ def sniff_problem(path: Path, ext: str) -> tuple[str, str, str] | None:
         return DENIED, "login_page", "Canvas answered with a web page instead of the file"
     if ext == ".pdf" and b"%PDF" not in head[:1024]:
         return FILE, "not_type", "the file does not start like a PDF"
+    if ext in (".pptx", ".docx", ".xlsx") and head.startswith(b"\xd0\xcf\x11\xe0"):
+        # Office keeps a password-protected .docx/.pptx in an OLE container.
+        return FILE, "password", "the file is an encrypted (password-protected) Office package"
     if ext in (".pptx", ".docx", ".xlsx") and not head.startswith(b"PK"):
         return FILE, "not_type", f"the file is not a {ext} (zip) package"
     return None
 
 
+def scan_failure(exc: BaseException, ext: str = "") -> dict:
+    """A file that IS on this computer but could not be read here. Never
+    "the disk may be full" or a download sentence: the download worked."""
+    in_use = isinstance(exc, OSError)
+    reason = "scan_in_use" if in_use else "scan"
+    first = (str(exc).strip().splitlines() or [""])[0]
+    detail = (f"{type(exc).__name__}: {first}" if first else type(exc).__name__)[:200]
+    return {"cls": FILE, "label": CLASS_LABELS[FILE], "reason": reason,
+            "sentence": _sentence(FILE, reason, "file", ext), "detail": detail,
+            "where": "file"}
+
+
 def failure_entry(exc: BaseException, file_id, name: str, ext: str = "",
-                  meta: dict | None = None) -> dict:
-    """One file that was not downloaded or scanned, as the result carries it."""
-    info = classify_failure(exc, "file", ext)
+                  meta: dict | None = None, stage: str = "download") -> dict:
+    """One file that was not downloaded or scanned, as the result carries it.
+    `stage` is "download" or "scan" (it came down, but could not be read)."""
+    info = scan_failure(exc, ext) if stage == "scan" else classify_failure(exc, "file", ext)
     meta = meta or {}
     if info["cls"] == DENIED and (meta.get("locked") or meta.get("locked_for_user")):
         info["detail"] = (info["detail"] + "; " if info["detail"] else "") + \
@@ -251,7 +288,7 @@ def failure_entry(exc: BaseException, file_id, name: str, ext: str = "",
     elif info["cls"] == DENIED and meta.get("hidden"):
         info["detail"] = (info["detail"] + "; " if info["detail"] else "") + \
             "Canvas lists this file as hidden"
-    return {"id": str(file_id), "name": name, **info,
+    return {"id": str(file_id), "name": name, **info, "stage": stage,
             # The old key, for anything that still prints `error`: now the sentence.
             "error": info["sentence"]}
 
@@ -276,7 +313,7 @@ def fetch_outcome(*, downloaded: int, kept: int, failures: list[dict],
             # One sentence for the group, except "the file", where each file
             # has its own reason (gone, empty, not what its name says...).
             "sentence": None if cls == FILE else mine[0]["sentence"],
-            "files": [{k: f.get(k) for k in ("id", "name", "reason", "sentence", "detail")}
+            "files": [{k: f.get(k) for k in ("id", "name", "reason", "sentence", "detail", "stage")}
                       for f in mine],
         })
     all_network = bool(m) and all(f.get("cls") == NETWORK for f in failures)
@@ -286,7 +323,14 @@ def fetch_outcome(*, downloaded: int, kept: int, failures: list[dict],
             headline += " The %s already on this computer %s still here." % (
                 files(kept), "is" if kept == 1 else "are")
     elif m:
-        headline = "%s downloaded, %d could not be." % (files(downloaded), m)
+        unread = sum(1 for f in failures if f.get("stage") == "scan")
+        not_down = m - unread
+        if not_down:
+            headline = "%s downloaded, %d could not be." % (files(downloaded), not_down)
+        else:
+            headline = "%s downloaded." % files(downloaded)
+        if unread:
+            headline += " %s came down but could not be read on this computer." % files(unread)
         if kept:
             headline += " %s already on this computer." % files(kept)
     else:
@@ -298,8 +342,44 @@ def fetch_outcome(*, downloaded: int, kept: int, failures: list[dict],
         "scanned": scanned, "list_failed": list_failed, "groups": groups,
         "all_network": all_network,
         "network_sentence": (failures[0]["sentence"] if all_network else None),
-        "retry_ids": [f["id"] for f in failures],
+        # A file gone from the course has nothing to try again.
+        "retry_ids": [f["id"] for f in failures if f.get("reason") != "gone_from_course"],
+        "failures": failures,
     }
+
+
+def _earlier_failures(previous: dict | None) -> list[dict]:
+    """Failures recorded by an earlier outcome (older records keep them only
+    inside the groups)."""
+    if not previous or previous.get("list_failed"):
+        return []
+    if isinstance(previous.get("failures"), list):
+        return [dict(f) for f in previous["failures"]]
+    out = []
+    for g in previous.get("groups") or []:
+        for f in g.get("files") or []:
+            out.append({**f, "cls": g.get("cls"), "label": g.get("label") or CLASS_LABELS.get(g.get("cls"), "")})
+    return out
+
+
+def gone_entry(file_id, name: str = "") -> dict:
+    """A file a retry asked for that the course no longer lists."""
+    return {"id": str(file_id), "name": name or f"file {file_id}", "cls": FILE,
+            "label": CLASS_LABELS[FILE], "reason": "gone_from_course",
+            "sentence": _sentence(FILE, "gone_from_course", "file"),
+            "detail": "not in the course's file list any more", "where": "file",
+            "stage": "download", "error": _sentence(FILE, "gone_from_course", "file")}
+
+
+def merged_failures(previous: dict | None, attempted_ids, new_failures: list[dict],
+                    partial: bool) -> list[dict]:
+    """A run over a few ticked files (or a retry) keeps the earlier failures
+    of every file it did not try again; a full run replaces them."""
+    if not partial:
+        return list(new_failures)
+    tried = {str(x) for x in attempted_ids or []}
+    kept = [f for f in _earlier_failures(previous) if str(f.get("id")) not in tried]
+    return kept + list(new_failures)
 
 
 def file_ext(meta: dict) -> str:
@@ -436,13 +516,16 @@ class FilesOps:
                 if total == 0:
                     last = DownloadError(FILE, "empty", "Canvas sent 0 bytes", dest.name)
                     continue
-                if want is not None and total != int(want):
-                    last = DownloadError(FILE, "short", f"got {total} bytes, expected {want}",
-                                         dest.name)
-                    continue
+                # What the bytes are comes before how many there are: Canvas's
+                # sign-in page is always shorter than the file it stands in
+                # for, and it is an access problem, not a download cut short.
                 bad = sniff_problem(part, ext)
                 if bad:
                     last = DownloadError(bad[0], bad[1], bad[2], dest.name)
+                    continue
+                if want is not None and total != int(want):
+                    last = DownloadError(FILE, "short", f"got {total} bytes, expected {want}",
+                                         dest.name)
                     continue
                 os.replace(part, dest)
                 return dest

@@ -115,7 +115,7 @@ def alt_todo(report: dict, fixes: dict | None) -> list[dict]:
             continue
         if review.item_state(fixes, im["key"]) not in ("missing", "skipped"):
             continue
-        if review.draft_text(fixes, im["key"]) is not None:
+        if review.draft_text(fixes, im["key"]) is not None or review.is_rejected(fixes, im["key"]):
             continue                       # skipped with a draft: still a draft
         out.append(im)
     return out

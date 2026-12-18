@@ -233,6 +233,17 @@ class QuestionsForTheInstructor(VisitBase):
         self.assertEqual(it.fixes["alts"][key], "A plant cell; the point is where the nucleus sits")
         self.assertEqual(it.fixes["sources"][key], "human")
 
+    def test_words_that_match_a_turned_down_draft_are_saved_as_the_persons(self):
+        from courseforge.docs import review
+        iid, key = self._draft()
+        it = self._item()
+        fixes = review.decide(review.decide(it.fixes, key, "reject"), key, "skip")
+        gateway.write_json(it.fixes_path, fixes)
+        core.answer(self.app, "101", iid, text="A diagram of a plant cell")     # was refused with an error
+        it = self._item()
+        self.assertEqual(it.fixes["alts"][key], "A diagram of a plant cell")
+        self.assertEqual(it.fixes["sources"][key], "human")
+
     def test_a_draft_marked_decoration_is_decided(self):
         iid, key = self._draft()
         core.answer(self.app, "101", iid, decorative=True)

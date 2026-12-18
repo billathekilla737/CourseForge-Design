@@ -62,6 +62,10 @@ class Canvas(FakeClient):
         self._items.setdefault(mid, []).append(row)
         return row
 
+    def delete_module_item(self, cid, mid, iid):
+        self._items[mid] = [i for i in self._items.get(mid, []) if i.get("id") != iid]
+        self.writes.append(("delete_module_item", mid, iid))
+
     def of(self, kind):
         return [w for w in self.writes if w[0] == kind]
 

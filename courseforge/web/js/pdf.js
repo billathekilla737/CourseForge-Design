@@ -302,6 +302,7 @@
         + '<p class="fetchActs"><button class="btn" type="button" data-fetch-retry>Try again</button></p></div>';
     }
     const m = o.failed || 0;
+    const r = (o.retry_ids || []).length;   // gone-from-course files have nothing to retry
     const groups = o.groups || [];
     let body;
     if (o.all_network) {
@@ -321,8 +322,9 @@
       + '<p class="fetchHead"><b>' + esc(o.headline) + '</b>'
       + (o.downloaded || o.kept ? ' The ones that came down stay on this computer and are not downloaded again.' : '')
       + '</p>' + body
-      + '<p class="fetchActs"><button class="btn" type="button" data-fetch-retry>'
-      + (m === 1 ? 'Try that PDF again' : 'Try the ' + m + ' again') + '</button></p></div>';
+      + (r ? '<p class="fetchActs"><button class="btn" type="button" data-fetch-retry>'
+        + (r === 1 ? 'Try that PDF again' : 'Try the ' + r + ' again') + '</button></p>' : '')
+      + '</div>';
   }
 
   function renderFetchNote(cid, st) {

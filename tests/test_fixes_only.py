@@ -442,5 +442,166 @@ class LeaveOutTestsTests(Base):
         self.assertEqual(row["kinds"], ["page", "assignment", "discussion", "syllabus"])
 
 
+class ReviewRegressions(unittest.TestCase):
+    """The fourteen problems an independent review found, each with its input."""
+
+    def gate(self, before, after):
+        return fixes_only.verify_fixes(before, restyle.asciify(after))
+
+    # 1. the last background wins; a picture or gradient is unknown
+    def test_1_readable_text_on_a_dark_later_background_is_left_alone(self):
+        for page in ('<p style="background:#ffffff; background-color:#333333; color:#ffffff">Readable</p>',
+                     '<p style="background-image:url(x.jpg); background-color:#ffffff; color:#ffffff">Over a photo</p>',
+                     '<p style="background-image:linear-gradient(#000,#333); color:#eeeeee">On a gradient</p>'):
+            with self.subTest(page=page):
+                out, made, kept = fix(page)
+                self.assertEqual(out, page)
+                self.assertEqual(made, [])
+        out, made, kept = fix('<p style="background-image:url(x.jpg); color:#777777">Over a photo</p>')
+        self.assertTrue(any("picture or gradient" in k["text"] for k in kept))
+
+    def test_1_the_gate_refuses_a_colour_change_that_lowers_contrast(self):
+        page = '<p style="background:#ffffff; background-color:#333333; color:#ffffff">Readable</p>'
+        bad = page.replace("color:#ffffff", "color:#757575")
+        self.assertIn("text made harder to read", self.gate(page, bad))
+
+    # 2. styles are escaped on the way out, in every path
+    def test_2_entities_in_a_style_survive_every_rewrite(self):
+        cases = ['<p style="color:#aaaaaa; font-family:&quot;Lato&quot;, sans-serif">Read</p>',
+                 '<h2>A</h2><h4 style="font-family:&quot;Lato&quot;, sans-serif">B</h4>',
+                 '<p><font color="#1a5e20" style="font-family:&quot;Lato&quot;, sans-serif">x</font></p>',
+                 "<p style='color:#aaaaaa; font-family:\"Lato\", sans-serif'>Read</p>",
+                 '<table style="font-family:&quot;Lato&quot;"><tr><td><b>A</b></td><td><b>B</b></td></tr>'
+                 '<tr><td>a</td><td>b</td></tr></table>']
+        for page in cases:
+            with self.subTest(page=page):
+                out, made, _ = fix(page)
+                self.assertTrue(made)
+                self.assertNotIn('"Lato"', out, "a raw quote would end the attribute")
+                fams = [fixes_only.style_of(m.group(0)) for m in fixes_only.TOKEN.finditer(out)
+                        if "Lato" in m.group(0)]
+                self.assertTrue(fams and all('"Lato"' in f for f in fams), fams)
+                self.assertEqual(self.gate(page, out), [])
+
+    def test_2_the_gate_catches_a_broken_style_attribute(self):
+        page = '<p style="color:#aaaaaa; font-family:&quot;Lato&quot;, sans-serif">Read</p>'
+        bad = '<p style="color:#767676; font-family:"Lato", sans-serif">Read</p>'
+        self.assertIn("styling changed beyond the reported fixes", self.gate(page, bad))
+
+    # 4. the gate sees changes that hide or rename things
+    def test_4_hiding_or_renaming_is_caught(self):
+        page = ('<p>Read <a href="/a" title="Reading">the notes</a>.</p>'
+                '<p>Map: <img src="/m.png" alt="Campus map"> here.</p>')
+        cases = {
+            "aria-hidden": page.replace('<a href="/a"', '<a aria-hidden="true" href="/a"'),
+            "white text": page.replace("<p>Read", '<p style="color:#ffffff">Read'),
+            "font-size 0": page.replace("<p>Read", '<p style="font-size:0">Read'),
+            "hidden": page.replace("<p>Read", "<p hidden>Read"),
+            "title": page.replace('title="Reading"', 'title="Nothing"'),
+            "picture moved": page.replace('<p>Map: <img src="/m.png" alt="Campus map"> here.</p>',
+                                          '<p>Map: here.</p><img src="/m.png" alt="Campus map">'),
+        }
+        for name, bad in cases.items():
+            with self.subTest(name=name):
+                self.assertTrue(self.gate(page, bad), name)
+
+    # 7. a link with a title has a name
+    def test_7_an_empty_link_with_a_title_is_kept(self):
+        page = '<p>Get it <a href="/files/1" title="Download syllabus"></a></p>'
+        out, made, kept = fix(page)
+        self.assertEqual(out, page)
+        self.assertTrue(any("title" in k["why"] for k in kept))
+
+    # 8. empty corners stay data cells; bold data rows are not headers
+    def test_8_an_empty_corner_stays_a_data_cell(self):
+        page = ('<table><tr><td></td><td><b>Mon</b></td><td><b>Tue</b></td></tr>'
+                '<tr><td>Room</td><td>A</td><td>B</td></tr></table>')
+        out, made, _ = fix(page)
+        self.assertIn("<td></td>", out)
+        self.assertEqual(out.count("<th"), 2)
+        self.assertNotIn("<th scope", out.split("Mon")[0].replace('<th style', ''))
+
+    def test_8_a_bold_total_row_or_bold_rows_below_are_left_for_a_person(self):
+        for page in ('<table><tr><td><b>Total</b></td><td><b>$50</b></td></tr>'
+                     '<tr><td>Tax</td><td>$5</td></tr></table>',
+                     '<table><tr><td><b>A</b></td><td><b>B</b></td></tr>'
+                     '<tr><td><b>C</b></td><td><b>D</b></td></tr></table>'):
+            with self.subTest(page=page):
+                out, made, kept = fix(page)
+                self.assertEqual(out, page)
+                self.assertTrue(any("may or may not be a header" in k["text"] for k in kept))
+
+    # 9. attributes are escaped exactly once
+    def test_9_a_font_title_is_not_double_escaped(self):
+        out, made, _ = fix('<p><font title="Tom &amp; Jerry" color="#1a5e20">x</font></p>')
+        self.assertIn('title="Tom &amp; Jerry"', out)
+        self.assertNotIn("&amp;amp;", out)
+
+    # 10. a header keeps the row's alignment
+    def test_10_the_rows_own_alignment_is_kept(self):
+        out, made, _ = fix('<table><tr align="center"><td><b>A</b></td><td><b>B</b></td></tr>'
+                           '<tr><td>1</td><td>2</td></tr></table>')
+        self.assertIn("text-align: center", out)
+        self.assertNotIn("text-align: left", out)
+
+    # 11. comments and code are never repaired
+    def test_11_a_commented_out_heading_is_not_a_fix(self):
+        for page in ("<h2>A</h2><!-- <h5>old</h5> --><p>x</p>",
+                     "<h2>A</h2><pre><h5>sample</h5></pre>",
+                     '<h2>A</h2><code><font color="#ccc">x</font></code>'):
+            with self.subTest(page=page):
+                out, made, _ = fix(page)
+                self.assertEqual(out, page)
+                self.assertEqual(made, [])
+
+    # 12. no silent cap
+    def test_12_sixty_centres_are_all_converted(self):
+        page = "".join("<center>Line %d</center>" % i for i in range(60))
+        out, made, kept = fix(page)
+        self.assertNotIn("<center", out)
+        self.assertIn("Replaced 60 old <center> tags with inline centring that looks the same", made)
+        self.assertEqual(kept, [])
+
+    # 14. speed, and the valueless alt
+    def test_14_many_faint_paragraphs_and_empty_links_are_quick(self):
+        import time
+        page = "<p style='color:#aaaaaa'>Faint words here.</p>" * 2000
+        t0 = time.time()
+        out, made, _ = fix(page)
+        self.assertLess(time.time() - t0, 4.0)
+        self.assertEqual(made, ["Changed 2000 light grey text colours to a darker grey so "
+                                "they read at 4.5:1 or better"])
+        page = '<p>Word <a href="/x"></a> word.</p>' * 1500
+        t0 = time.time()
+        out, made, _ = fix(page)
+        self.assertLess(time.time() - t0, 4.0)
+        self.assertNotIn("<a ", out)
+
+    def test_14_a_valueless_alt_is_decorative_in_both_counts(self):
+        from courseforge import htmlclean
+        from courseforge.a11y import locate
+        page = '<p>Logo <img src="https://example.edu/a.png" alt></p>'
+        self.assertEqual(restyle.a11y_issues(page), [])
+        finds, _ = locate.findings(page, htmlclean.clean(page))
+        self.assertEqual(finds, [])
+
+
+class TestListingFailure(Base):
+    def test_14_a_failed_listing_treats_every_assignment_as_a_possible_test(self):
+        def boom(cid):
+            raise RuntimeError("Canvas 500")
+        self.client.assignments_content = boom
+        logs = []
+        dump.dump(self.client, self.cid, self.wd, log=lambda m, *a: logs.append(m))
+        m = load_manifest(self.wd)
+        self.assertTrue(m["tests_unknown"])
+        self.assertTrue(any("could not ask Canvas" in line for line in logs))
+        routes.fixes(self.req("POST", "/f", body={"leave_out_tests": True}))
+        st = routes.build_state(self.app, self.cid)
+        self.assertTrue(st["tests"]["unknown"])
+        keys = {r["key"] for r in st["items"]}
+        self.assertFalse(keys & {"assignment_51", "assignment_52", "quiz_9"})
+
+
 if __name__ == "__main__":
     unittest.main()

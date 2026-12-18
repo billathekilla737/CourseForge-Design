@@ -426,6 +426,18 @@ def unsend_plan(app, cid, send_id=None, client=None) -> dict:
     if kept:
         shown = kept[:6] + ([f"{len(kept) - 6} more"] if len(kept) > 6 else [])
         left_text = " Left as they are: " + "; ".join(shown) + "."
+    # A send can also have moved items of the tool's own from one module to
+    # another (the final exam following finals week). Taking it back moves
+    # nothing, and says so, so nobody expects to find them where they were.
+    moved = [m for m in entry.get("moved") or [] if isinstance(m, dict)]
+    if moved:
+        shown = [f"'{m.get('title')}' (was in '{m.get('from')}', now in '{m.get('to')}')" for m in moved[:6]]
+        if len(moved) > 6:
+            shown.append(f"{len(moved) - 6} more")
+        left_text += (f" {_n(len(moved), 'item')} it moved to another module "
+                      f"{'stays where it is' if len(moved) == 1 else 'stay where they are'} now: "
+                      + "; ".join(shown) + ". Move "
+                      + ("it" if len(moved) == 1 else "them") + " back in Canvas if you want the old place.")
     theirs_back = [m for m in renames if m["theirs"]]
     if theirs_back or (syl and syl["action"] == "restore"):
         what = _and(["their own modules get back the names they had" if theirs_back else "",

@@ -84,6 +84,10 @@ def get_state(req):
     known = out.get("known") or {}
     out["format_suggested"] = buildout.suggest_format(out.get("formats") or [], known.get("start"),
                                                       known.get("format") or "")
+    # And for each way of meeting, so changing "How it meets" on the form can
+    # re-pick the term when the pick was this automatic suggestion.
+    out["format_suggested_by"] = {h: buildout.suggest_format(out.get("formats") or [], known.get("start"), h)
+                                  for h in ("",) + buildout.HOW_MEETS}
     return out
 
 

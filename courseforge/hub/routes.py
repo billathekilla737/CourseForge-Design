@@ -310,7 +310,7 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
     ends_after = None if term == TERM_ALL else terms.first_day(now if term == TERM_CURRENT else term).isoformat()
     out: dict[str, dict] = {}
     notes: list[str] = []
-    older = [0]
+    older: set = set()                 # ids left out by the term filter, each counted once
 
     def fits(row) -> bool:
         if term == TERM_ALL:
@@ -340,7 +340,7 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
         if not key or key in out:
             return
         if not named and not fits(row):
-            older[0] += 1
+            older.add(key)
             return
         if len(out) < SEARCH_LIMIT:
             out[key] = row
@@ -372,7 +372,10 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
             try:
                 for c in app.client.account_courses(
                         account["id"], q, by=by, ends_after=ends_after,
-                        limit=SEARCH_LIMIT if term in (TERM_CURRENT, TERM_ALL) else SEARCH_LIMIT * 4):
+                        # More than will be shown when a term is being kept to: Canvas's
+                        # own term dates are often a year off, so last year's sections
+                        # come back too and must not use up the places.
+                        limit=SEARCH_LIMIT if term == TERM_ALL else SEARCH_LIMIT * 4):
                     add(_row(c, f"account:{by}"))
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"{account.get('name') or account['id']}: {str(exc).splitlines()[0][:160]}")
@@ -382,11 +385,11 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
     if term != TERM_ALL and not rows:
         which = "the current or coming terms" if term == TERM_CURRENT else terms.label_for(term)
         notes.insert(0, f"Nothing in {which} matches. Choose All terms to look further back.")
-    elif term != TERM_ALL and older[0]:
-        notes.append(f"{older[0]} from other terms {'is' if older[0] == 1 else 'are'} not shown. "
+    elif term != TERM_ALL and older:
+        notes.append(f"{len(older)} from other terms {'is' if len(older) == 1 else 'are'} not shown. "
                      "Choose All terms to see them.")
     return {"q": q, "courses": rows, "admin": bool(accounts), "notes": notes,
-            "term": term, "terms": term_choices(), "older": older[0]}
+            "term": term, "terms": term_choices(), "older": len(older)}
 
 
 # ----------------------------------------------------------------- access
@@ -397,10 +400,14 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
 ACCESS_TTL_S = 600
 _ACCESS: dict = {}
 
-VIEW_ONLY = ("Canvas says your account can look at this course but cannot change it, so Apply, Upload "
-             "and Put it in Canvas will be refused here. This usually means the course belongs to "
+# Worded as what Canvas reported, not as a certainty: it reports two rights
+# (adding a discussion, adding an announcement), and a role could have those
+# switched off and still edit pages. Nothing is blocked by this warning.
+VIEW_ONLY = ("Canvas says your account can look at this course but may not add to it, so Apply, Upload "
+             "and Put it in Canvas will probably be refused here. This usually means the course belongs to "
              "another campus. You can still check it and prepare fixes on this computer; to send them, "
-             "ask that campus's designer, or have your account added to the course.")
+             "ask that campus's designer, or have your account added to the course. This is a warning "
+             "only: nothing here is blocked.")
 ENDED = ("This course has ended in Canvas and your account cannot change it now. You can still check it "
          "and prepare fixes on this computer, but nothing can be sent until the course is reopened.")
 CLOSED = ("Your Canvas account cannot open this course. Check that it is the right course and that your "

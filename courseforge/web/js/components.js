@@ -372,18 +372,41 @@
     if (v && typeof v === 'object') return Object.values(v).reduce((a, n) => a + (+n || 0), 0);
     return v ? 1 : 0;
   }
+  /* What each check is called on screen. A key not listed here is shown with
+     its underscores taken out. */
+  const CHECK_WORDS = {
+    opens: 'the file opens', text_kept: 'words unchanged', images_same: 'pictures unchanged',
+    slides_same: 'slides unchanged', alts_landed: 'descriptions in place', titles_landed: 'slide titles in place',
+    headings_landed: 'headings in place', tables_same: 'tables unchanged', paragraphs_same: 'paragraphs unchanged',
+  };
+  /* Facts about a verification that are not themselves checks. They used to be
+     drawn as checks: a count of 0 read as "failed" and a count of 1 as passed,
+     and "stale: false" read as a failure on every file. */
+  const VERIFY_META = new Set(['ok', 'checks', 'problems', 'remaining', 'remaining_hard', 'report_only',
+    'stale', 'still_to_fix', 'at', 'hash', 'note', 'held_for_pictures']);
   function verifyChecks(it) {
     const v = it.verify;
     if (!v) return [];
     if (Array.isArray(v.checks)) return v.checks;
-    return Object.entries(v).filter(([k]) => k !== 'ok').map(([k, val]) => ({
-      label: k.replace(/[_-]/g, ' '), ok: !!val && typeof val === 'object' ? val.ok !== false : !!val,
+    // Either {checks: {name: true|false}, problems: [...]} or the checks at the top level.
+    const nested = v.checks && typeof v.checks === 'object';
+    const src = nested ? v.checks : v;
+    const out = Object.entries(src).filter(([k]) => nested || !VERIFY_META.has(k)).map(([k, val]) => ({
+      label: CHECK_WORDS[k] || k.replace(/[_-]/g, ' '),
+      ok: !!val && typeof val === 'object' ? val.ok !== false : !!val,
     }));
+    // What is wrong, in the server's own sentence, said once each.
+    (Array.isArray(v.problems) ? v.problems : []).forEach(p => {
+      if (p) out.push({ label: String(p), ok: false, plain: true });
+    });
+    if (v.stale === true) out.push({ label: 'the file changed since it was checked; check it again', ok: false, plain: true });
+    return out;
   }
   function verifyHtml(it) {
     const checks = verifyChecks(it);
     const failed = it.verify && it.verify.ok === false;
-    const bits = checks.map(c => pill((c.label || 'check') + (c.ok ? '' : (c.detail ? ': ' + clamp(c.detail, 40) : ': failed')),
+    const bits = checks.map(c => pill(c.plain ? clamp(c.label, 110)
+      : (c.label || 'check') + (c.ok ? '' : (c.detail ? ': ' + clamp(c.detail, 40) : ': failed')),
       c.ok ? 'v-pass' : 'v-fail'));
     if (failed) bits.push(pill('will not be sent', 'v-fail'));
     if (!bits.length && it.verify && it.verify.ok === true) bits.push(pill('verified', 'v-pass'));

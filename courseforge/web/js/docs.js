@@ -487,9 +487,12 @@
   function docsAltPane(host, courseId, kind, fid, report) {
     const fixes = report.fixes || {};
     const sources = fixes.sources || {};
-    /* One object for what this file's fixes now are. Every control writes into
-       it and the save sends it whole, because the server replaces each map
-       with what it is given rather than merging key by key. */
+    /* What this file's fixes now are, as the controls see them. Titles,
+       headings and the header-row tick are sent whole. Picture descriptions
+       are sent ONLY for the pictures a person changed here: this pane may
+       have been loaded while a picture was a draft, and sending every picture
+       back would put Claude's draft over what was decided since on the review
+       screen or in the Visit. The server merges key by key. */
     const edit = {
       alts: { ...(fixes.alts || {}) },
       titles: { ...(fixes.titles || {}) },
@@ -497,11 +500,19 @@
       table_headers: fixes.table_headers !== false,
     };
     const alts = edit.alts;
+    let changed = {};
 
     const save = docsDebounce(() => {
-      api(docsBase(courseId, kind.id) + '/fixes', { body: { file_id: fid, fixes: edit } })
+      const send = changed;
+      changed = {};
+      const body = { titles: edit.titles, headings: edit.headings,
+        table_headers: edit.table_headers, alts: send };
+      api(docsBase(courseId, kind.id) + '/fixes', { body: { file_id: fid, fixes: body } })
         .then(() => setStatus('saved here; nothing is uploaded', 'ok'))
-        .catch(err => setStatus('could not save: ' + firstLine(err.message), 'err'));
+        .catch(err => {
+          changed = { ...send, ...changed };       // try those again with the next save
+          setStatus('could not save: ' + firstLine(err.message), 'err');
+        });
     }, 450);
 
     const images = (report.images || []).map(im => ({
@@ -532,6 +543,7 @@
       onChange: (item, patch) => {
         if ('decorative' in patch) alts[item.key] = patch.decorative ? '' : (item.alt || '');
         else alts[item.key] = item.alt || '';
+        changed[item.key] = alts[item.key];
         save();
       },
     });
@@ -819,6 +831,7 @@
         <p class="fetchActs"><button class="btn" type="button" data-fetch-retry>Try again</button></p></div>`;
     }
     const m = o.failed || 0;
+    const r = (o.retry_ids || []).length;   // gone-from-course files have nothing to retry
     const groups = o.groups || [];
     let body;
     if (o.all_network) {
@@ -837,7 +850,7 @@
       <p class="fetchHead"><b>${esc(o.headline)}</b>${o.downloaded || o.kept
         ? ' The ones that came down stay on this computer and are not downloaded again.' : ''}</p>
       ${body}
-      <p class="fetchActs"><button class="btn" type="button" data-fetch-retry>${m === 1 ? 'Try that file again' : 'Try the ' + m + ' again'}</button></p>
+      ${r ? `<p class="fetchActs"><button class="btn" type="button" data-fetch-retry>${r === 1 ? 'Try that file again' : 'Try the ' + r + ' again'}</button></p>` : ''}
     </div>`;
   }
 
@@ -936,10 +949,10 @@
     function boxValue(it) {
       if (Object.prototype.hasOwnProperty.call(R.edits, it.id)) return R.edits[it.id];
       if (RV_DONE.indexOf(it.state) >= 0) return it.text || '';
-      return it.draft && (it.state === 'draft' || it.state === 'skipped') ? it.draft : '';
+      return it.has_draft ? (it.draft || '') : '';
     }
     const baseline = it => (RV_DONE.indexOf(it.state) >= 0 ? (it.text || '')
-      : (it.state === 'draft' || it.state === 'skipped') ? (it.draft || '') : '');
+      : it.has_draft ? (it.draft || '') : '');
     const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
 
     function paint(focusHead) {
@@ -981,7 +994,7 @@
       const st = RV_STATE[it.state] || [it.state, 'v-unknown'];
       const value = boxValue(it);
       const where = [it.file, it.where].filter(Boolean).join(' · ');
-      const who = it.draft
+      const who = (it.has_draft || it.draft)
         ? 'Claude wrote the draft' + (it.model ? ' (' + it.model + ')' : '')
           + (it.drafted_at ? ', ' + (typeof fmtDate === 'function' ? fmtDate(it.drafted_at) : it.drafted_at) : '') + '.'
         : '';
@@ -989,8 +1002,16 @@
         ? `<img src="${esc(it.picture)}" alt="The picture to describe, from ${esc(where)}">`
         : '<p class="rvNoPic">No preview of this picture could be made on this computer. Read the text around it, '
           + 'or open the file to see it.</p>';
-      const label = (it.state === 'draft' || it.state === 'skipped') ? 'Claude’s draft (you can change it)'
-        : RV_DONE.indexOf(it.state) >= 0 ? 'The description in the file' : 'Your description';
+      // Claude's draft can be "": Claude says the picture is decoration, and
+      // Accept confirms that. A PDF says whether the words are in the file yet.
+      const claudeDeco = it.has_draft && !it.draft;
+      const label = claudeDeco ? 'Claude says this is decoration (nothing for a screen reader to read). '
+          + 'Accept to agree, or type what it shows'
+        : it.has_draft ? 'Claude’s draft (you can change it)'
+        : RV_DONE.indexOf(it.state) >= 0
+          ? (it.in_file === false ? 'The description: it goes into the file at the next Upload check'
+            : 'The description that goes into the file')
+          : 'Your description';
       host.innerHTML = `<section class="rv" aria-label="Review picture descriptions">${head}
         <div class="rvNav">
           <button type="button" class="btn" data-rv-nav="-1"${i <= 0 ? ' disabled' : ''}>Previous</button>
@@ -1063,21 +1084,22 @@
         count.classList.toggle('over', over);
       }
       const changed = v !== norm(baseline(it));
-      const isDraft = it.state === 'draft' || it.state === 'skipped';
+      const isDraft = !!it.has_draft;
+      const knownDraft = !!(it.has_draft || it.known_draft || it.draft);
       const set = (act, on, why) => {
         const b = host.querySelector('[data-rv-act="' + act + '"]');
         if (!b) return;
         b.disabled = !on || R.busy;
         b.title = on ? '' : (why || '');
       };
-      set('accept', isDraft && !!it.draft && !changed,
-        !it.draft ? 'There is no draft from Claude to accept here.'
+      set('accept', isDraft && !changed,
+        !isDraft ? 'There is no draft from Claude to accept here.'
           : changed ? 'You changed the words: use Save my edit.' : 'This one is already decided.');
       set('edit', changed && !!v, !v ? 'Type a description first.' : 'Change the words first.');
       set('decoration', it.state !== 'decoration', 'It is already marked as decoration.');
       set('skip', RV_DONE.indexOf(it.state) < 0 && it.state !== 'skipped',
         it.state === 'skipped' ? 'Already skipped.' : 'This one is already done.');
-      set('report', !!it.draft, 'There is no draft from Claude to report.');
+      set('report', knownDraft, 'There is no draft from Claude to report.');
       set('report-save', true);
       set('report-cancel', true);
     }

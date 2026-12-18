@@ -26,7 +26,9 @@ def card(**over):
 
 
 LIVE = {"started_at": "2026-12-14T15:00:00+00:00", "ended_at": None, "instructor": "Avery Chen"}
-ENDED = dict(LIVE, ended_at="2026-12-14T16:00:00+00:00")
+# Ended an hour ago: still "what is next". (A visit that ended long ago is history; see LongOver.)
+from datetime import datetime, timedelta, timezone  # noqa: E402
+ENDED = dict(LIVE, ended_at=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds"))
 FOUND = [{"id": "pptx", "label": "PowerPoint", "findings": [{"text": "a", "severity": 3}, {"text": "b", "severity": 2}]}]
 NOTHING_WAITING = {"waiting_total": 0, "covered": False, "not_covered": [], "latest": None}
 
@@ -216,6 +218,97 @@ class AVisitThatBuildsTheCourse(unittest.TestCase):
             self.assertEqual(core.start_session(app, 7, "", "nonsense")["purpose"], "")
             core.end_session(app, 7)
             self.assertEqual(core.set_purpose(app, 7, "build")["purpose"], "")             # not after it ended
+
+
+class WhatTheLastSendLeftOut(unittest.TestCase):
+    """A piece the send leaves out on purpose (the syllabus that was kept) stays
+    'written'. Counted as still waiting, the path said 'put it in' for ever while
+    the Canvas screen said there was nothing to put in."""
+
+    def state(self, items, sends, slots):
+        from unittest import mock
+        from courseforge.visit import routes
+        st = {"plan": {"items": slots}, "items": items,
+              "counts": {"written": sum(1 for i in items if i["state"] == "written"),
+                         "in_canvas": sum(1 for i in items if i["state"] == "in_canvas")}}
+        app = mock.Mock()
+        with mock.patch("courseforge.content.buildout.status", return_value=st), \
+                mock.patch("courseforge.content.unsend.sends", return_value=sends), \
+                mock.patch("courseforge.content.paths.BuildDir", return_value=object()):
+            return routes.build_state(app, "7")
+
+    ITEMS = [{"key": "syllabus", "state": "written"}, {"key": "w1-page", "state": "in_canvas"}]
+    SLOTS = {"syllabus": {"written_at": "2026-12-18T10:00:00+00:00"},
+             "w1-page": {"written_at": "2026-12-18T10:01:00+00:00"}}
+
+    def test_a_piece_written_before_the_last_send_and_not_sent_is_not_waiting(self):
+        b = self.state(self.ITEMS, [{"id": "s1", "at": "2026-12-18T10:30:00+00:00"}], self.SLOTS)
+        self.assertEqual((b["written"], b["left_out"], b["total"]), (0, 1, 1))
+        g = core.guide_from(card(session=BUILD), NOTHING_WAITING, b)
+        self.assertEqual(g["next"]["step"], "wrap")
+        self.assertIn("1 piece was left out of Canvas by the last send", g["next"]["text"])
+
+    def test_a_piece_written_after_the_last_send_is_still_waiting(self):
+        slots = dict(self.SLOTS, syllabus={"written_at": "2026-12-18T11:00:00+00:00"})
+        b = self.state(self.ITEMS, [{"id": "s1", "at": "2026-12-18T10:30:00+00:00"}], slots)
+        self.assertEqual((b["written"], b["left_out"]), (1, 0))
+
+    def test_an_undone_or_half_finished_send_does_not_count(self):
+        for send in ({"id": "s1", "at": "2026-12-18T10:30:00+00:00", "undone_at": "2026-12-18T10:40:00+00:00"},
+                     {"id": "s1", "at": "2026-12-18T10:30:00+00:00", "partial": True}):
+            b = self.state(self.ITEMS, [send], self.SLOTS)
+            self.assertEqual((b["written"], b["left_out"]), (1, 0), send)
+
+    def test_nothing_sent_yet_changes_nothing(self):
+        b = self.state(self.ITEMS, [], self.SLOTS)
+        self.assertEqual((b["written"], b["left_out"], b["total"]), (1, 0, 2))
+
+
+class TheStripInOtherAreas(unittest.TestCase):
+    """A build visit is spent in Build. Its strip there must keep up with the work."""
+    JS = (REPO / "courseforge/web/js/visit.js").read_text(encoding="utf-8")
+    PY = (REPO / "courseforge/visit/routes.py").read_text(encoding="utf-8")
+
+    def test_it_asks_the_light_path_and_looks_again_while_it_is_up(self):
+        self.assertIn("'/guide?light=1'", self.JS)
+        self.assertIn("setInterval(", self.JS)
+        self.assertIn("document.hidden", self.JS)                       # not while the window is away
+        self.assertIn("el.dataset.html !== html", self.JS)              # nothing redrawn when nothing changed
+
+    def test_the_light_path_builds_no_report_card(self):
+        at = self.PY.index('if req.flag("light"):')
+        light = self.PY[at:self.PY.index("return core.guide(req.app, cid, signoff", at)]
+        self.assertNotIn("core.card(", light)
+        self.assertIn("core.guide_from(", light)
+
+    def test_switching_what_an_ended_visit_is_for_is_refused_out_loud(self):
+        self.assertIn('if rec.get("purpose") != want:', self.PY)
+        self.assertIn("no visit is in progress", self.PY)
+
+
+class LongOver(unittest.TestCase):
+    """Opening a course days after its last visit must offer the next visit,
+    not point back at the old summary for ever."""
+
+    def test_a_visit_that_ended_days_ago_is_history(self):
+        old = dict(LIVE, ended_at="2026-12-14T16:00:00+00:00")
+        now = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
+        g = core.guide_from(card(session=old, questions={"open": 2, "total": 2}), NOTHING_WAITING, now=now)
+        self.assertEqual((g["next"]["action"], g["next"]["label"]), ("start", "Start the visit"))
+        self.assertEqual({s["id"]: s["state"] for s in g["steps"]}["wrap"], "todo")
+        self.assertFalse(g["visit"]["live"])
+        self.assertTrue(g["visit"]["ended_at"])                       # still said on the bar: "the last visit ended ..."
+
+    def test_one_that_ended_an_hour_ago_still_leads_to_its_summary(self):
+        now = datetime(2026, 12, 14, 17, 0, tzinfo=timezone.utc)
+        g = core.guide_from(card(session=dict(LIVE, ended_at="2026-12-14T16:00:00+00:00")), NOTHING_WAITING, now=now)
+        self.assertEqual(g["next"]["label"], "Open the summary")
+
+    def test_a_course_not_looked_at_since_goes_to_getting_ready(self):
+        old = dict(LIVE, ended_at="2026-12-14T16:00:00+00:00")
+        now = datetime(2026, 12, 18, 15, 0, tzinfo=timezone.utc)
+        g = core.guide_from(card(session=old, needs_prep=True), NOTHING_WAITING, now=now)
+        self.assertEqual(g["next"]["action"], "prep")
 
 
 class OddInput(unittest.TestCase):

@@ -246,7 +246,7 @@ class TheSearch(Base):
             one = hub.search_courses(self.app, "Rivers", term="202530")
         self.assertEqual([c["id"] for c in one["courses"]], [902])
         self.assertTrue(any("not shown" in n for n in one["notes"]))            # and says others exist
-        self.assertEqual(one["older"], 4)
+        self.assertEqual(one["older"], 4)                                      # each course left out is counted once
 
     def test_nothing_in_the_current_terms_points_at_all_terms(self):
         with self.at(2028, 3, 1):
@@ -322,7 +322,8 @@ class CanIChangeThisCourse(Base):
             "create_discussion_topic": False, "create_announcement": False}}
         got = hub.course_access(self.app, 202)
         self.assertEqual((got["can_edit"], got["kind"]), (False, "view_only"))
-        self.assertIn("cannot change it", got["sentence"])
+        self.assertIn("may not add to it", got["sentence"])
+        self.assertIn("warning only", got["sentence"])               # nothing is blocked by it
         self.assertIn("another campus", got["sentence"])
         self.assertIn("prepare fixes on this computer", got["sentence"])        # what still works
 
@@ -371,7 +372,8 @@ class CanIChangeThisCourse(Base):
             canvas_policy.check_scope("content", "GET", "/api/v1/courses/101?include[]=students")
         src = (Path(hub.__file__).parent.parent / "canvas.py").read_text(encoding="utf-8")
         at = src.index("def course_access")
-        self.assertIn('include=["permissions", "concluded", "term"]', src[at:at + 500])
+        self.assertIn('include=["permissions", "concluded", "term"]', src[at:at + 700])
+        self.assertIn("attempts=1, timeout=8", src[at:at + 700])      # asked once, briefly: it must not hold a page up
 
     def test_adding_a_course_from_search_says_so_at_once(self):
         self.app.client.access["777"] = {"id": 777, "permissions": {
@@ -380,6 +382,14 @@ class CanIChangeThisCourse(Base):
         out = hub.course_search_open(SimpleNamespace(app=self.app, body={"id": 777, "name": "BIO 1134"}))
         self.assertTrue(out["ok"])
         self.assertEqual(out["access"]["kind"], "view_only")
+
+    def test_check_again_has_three_answers_and_the_strip_belongs_to_one_course(self):
+        js = (Path(__file__).resolve().parent.parent / "courseforge/web/js/hub.js").read_text(encoding="utf-8")
+        self.assertIn("fresh.can_edit === true", js)                    # "could not find out" is not "yes"
+        self.assertIn("fresh.can_edit === false", js)
+        self.assertIn("Canvas could not be asked just now", js)
+        self.assertNotIn("const ok = fresh.can_edit !== false", js)
+        self.assertIn("shown.dataset.cid !== cid", js)                  # course A's warning never sits on course B
 
 
 class OnThePage(unittest.TestCase):

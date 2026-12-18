@@ -521,7 +521,10 @@ def answer(app, cid, item_id: str, text: str = "", decorative: bool = False,
                 raise ValueError("Type what the picture shows, or mark it decorative.")
             words = clip(text)
             was = docs_review.draft_text(fixes, key)
-            is_draft = docs_review.item_state(fixes, key) in ("draft", "skipped")
+            # A draft that was turned down is not waiting to be accepted: the same
+            # words typed by the instructor are their own words, saved as an edit.
+            is_draft = (docs_review.item_state(fixes, key) in ("draft", "skipped")
+                        and not docs_review.is_rejected(fixes, key))
             action = ("decoration" if decorative
                       else "accept" if is_draft and was and words == docs_review.clip(was) else "edit")
             docs_review.office_decide(app, cid, kind, fid, key, action, "" if decorative else words)
@@ -617,6 +620,22 @@ def _not_before(a, b) -> bool:
         return str(a) >= str(b)
 
 
+# A visit that ended this long ago is history, not "what is next". Opening the
+# course for the next visit should offer to start one, not point back at the
+# summary of the last.
+OVER_AFTER_H = 12
+
+
+def _long_over(ended_at, now: datetime | None = None) -> bool:
+    try:
+        then = datetime.fromisoformat(str(ended_at))
+    except (TypeError, ValueError):
+        return False
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return ((now or datetime.now(timezone.utc)) - then).total_seconds() > OVER_AFTER_H * 3600
+
+
 PATH = (("ready", "Get ready"), ("ask", "Ask the instructor"), ("fix", "Fix it"),
         ("signoff", "Sign off"), ("wrap", "Wrap up"))
 
@@ -637,6 +656,7 @@ def _build_guide(c: dict, signoff: dict | None, build: dict | None) -> dict:
     total, planned, failed = _int(b.get("total")), _int(b.get("planned")), _int(b.get("failed"))
     to_fix, written = _int(b.get("to_fix")), _int(b.get("written"))
     in_canvas, changed = _int(b.get("in_canvas")), _int(b.get("changed"))
+    left_out = _int(b.get("left_out"))                # written, and left out by the last send on purpose
     to_write = planned + failed
     waiting = written + changed                       # written here, not (or not yet again) in Canvas
     so = signoff if isinstance(signoff, dict) else {}
@@ -694,15 +714,19 @@ def _build_guide(c: dict, signoff: dict | None, build: dict | None) -> dict:
                  + " written and not in Canvas yet. Check what would happen, then put "
                  + ("it" if waiting == 1 else "them") + " in.", "Put it in Canvas")
     else:
-        nx = nxt("wrap", "That is everything for this visit. End it to open the summary for the instructor.",
-                 "End the visit", "end")
+        kept = (" " + _n(left_out, "piece") + (" was" if left_out == 1 else " were") + " left out of Canvas by "
+                "the last send (for example a syllabus that was kept) and " + ("is" if left_out == 1 else "are")
+                + " still written here.") if left_out else ""
+        nx = nxt("wrap", "That is everything for this visit." + kept
+                 + " End it to open the summary for the instructor.", "End the visit", "end")
     return {"course_id": cid, "course": c.get("course") or "", "purpose": "build",
             "visit": {"live": True, "started_at": sess.get("started_at"), "ended_at": sess.get("ended_at"),
                       "instructor": sess.get("instructor") or "", "purpose": "build"},
             "needs_prep": bool(c.get("needs_prep")), "steps": steps, "next": nx}
 
 
-def guide_from(c: dict, signoff: dict | None = None, build: dict | None = None) -> dict:
+def guide_from(c: dict, signoff: dict | None = None, build: dict | None = None,
+               now: datetime | None = None) -> dict:
     sess0 = c.get("session") or {}
     if sess0.get("purpose") == "build" and sess0.get("started_at") and not sess0.get("ended_at"):
         return _build_guide(c, signoff, build)
@@ -711,6 +735,8 @@ def guide_from(c: dict, signoff: dict | None = None, build: dict | None = None) 
     sess = c.get("session") or {}
     started, ended = bool(sess.get("started_at")), bool(sess.get("ended_at"))
     live = started and not ended
+    if ended and _long_over(sess.get("ended_at"), now):
+        started = ended = False                   # the last visit is history: the next one has not begun
     needs = bool(c.get("needs_prep"))
     q = c.get("questions") or {}
     open_q, total_q = _int(q.get("open")), _int(q.get("total"))

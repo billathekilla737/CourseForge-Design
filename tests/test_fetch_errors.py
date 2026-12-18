@@ -120,7 +120,8 @@ class EachClassHasItsSentence(unittest.TestCase):
         no_jargon(self, f["sentence"])
 
     def test_not_allowed_on_one_file_names_the_file(self):
-        for exc in (http_error(403), http_error(401), CanvasError(401, "https://canvas.example.edu/files/9")):
+        # (A CanvasError 401 is the app's token, not the file: see test_2 below.)
+        for exc in (http_error(403), http_error(401), CanvasError(403, "https://canvas.example.edu/files/9")):
             f = classify_failure(exc, "file")
             self.assertEqual(f["cls"], "denied", exc)
             self.assertIn("download this file", f["sentence"])
@@ -427,6 +428,96 @@ class OfficeFetch(unittest.TestCase):
         self.canvas.downloads.clear()
         self.gw.fetch(self.app, "101", self.kind)
         self.assertEqual(self.canvas.downloads, [])
+
+
+# ------------------------------------------------ review findings, one test each
+
+class ReviewFindings(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cf-review-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.url = "https://files.example.edu/1?verifier=SECRET"
+
+    def test_1_sign_in_page_is_caught_even_with_the_real_expected_size(self):
+        """Both real callers pass expect_size; the page is always shorter."""
+        page = b"<!DOCTYPE html><html><title>Log In to Canvas</title></html>"
+        dest = self.tmp / "original.pdf"
+        with self.assertRaises(DownloadError) as cm:
+            StubFiles(page).download_file(self.url, dest, expect_size=300000)
+        self.assertEqual((cm.exception.cls, cm.exception.reason), ("denied", "login_page"))
+        self.assertFalse(dest.exists())
+        # A genuinely short PDF is still "cut short".
+        with self.assertRaises(DownloadError) as cm:
+            StubFiles(PDF_BYTES).download_file(self.url, dest, expect_size=300000)
+        self.assertEqual(cm.exception.reason, "short")
+
+    def test_2_a_401_says_set_the_canvas_token_again(self):
+        f = classify_failure(CanvasError(401, "https://canvas.example.edu/api/v1/courses/1/files",
+                                         '{"errors":[{"message":"Invalid access token."}]}'), "list")
+        self.assertEqual((f["cls"], f["reason"]), ("denied", "token"))
+        self.assertIn("Canvas token", f["sentence"])
+        self.assertNotIn("Canvas admin", f["sentence"])
+        no_jargon(self, f["sentence"])
+        self.assertIn("Files area", classify_failure(CanvasError(403, "u"), "list")["sentence"])
+
+    def test_4_a_password_protected_office_file_says_so(self):
+        dest = self.tmp / "original.docx"
+        with self.assertRaises(DownloadError) as cm:
+            StubFiles(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 60).download_file(self.url, dest)
+        self.assertEqual((cm.exception.cls, cm.exception.reason), ("file", "password"))
+        f = classify_failure(cm.exception, "file", ".docx")
+        self.assertIn("password-protected", f["sentence"])
+        self.assertNotIn("not really", f["sentence"])
+
+
+class ReviewFindingsPdf(PdfFetch):
+    def test_3_retrying_files_gone_from_the_course_says_so(self):
+        self.canvas.fail[self.url[4]] = http_error(403, self.url[4])
+        self.core.fetch(self.app, "101")
+        self.files[:] = [f for f in self.files if f["id"] != 4]      # deleted in Canvas since
+        self.canvas.fail.clear()
+        out = self.core.fetch(self.app, "101", file_ids=["4"])
+        o = out["outcome"]
+        self.assertFalse(o["ok"], "a retry that ran nothing was reported as all well")
+        [f] = o["failures"]
+        self.assertEqual((f["id"], f["cls"], f["reason"]), ("4", "file", "gone_from_course"))
+        self.assertEqual(f["name"], "Locked quiz key.pdf")
+        self.assertEqual(o["retry_ids"], [], "nothing to try again for a file that is gone")
+
+    def test_3_a_partial_run_keeps_the_other_failures(self):
+        self.canvas.fail[self.url[2]] = CanvasError(503, "u")
+        self.canvas.fail[self.url[4]] = http_error(403, self.url[4])
+        self.core.fetch(self.app, "101")
+        del self.canvas.fail[self.url[2]]
+        o = self.core.fetch(self.app, "101", file_ids=["2"])["outcome"]
+        self.assertEqual(o["retry_ids"], ["4"], "fetching one file wiped the record of the other")
+        self.assertEqual(self.core.state(self.app, "101")["last_fetch"]["retry_ids"], ["4"])
+
+
+class ReviewFindingsOffice(OfficeFetch):
+    def test_5_a_scan_failure_is_not_a_download_failure(self):
+        from unittest import mock
+        self.gw.fetch(self.app, "101", self.kind)                  # all three come down
+        with mock.patch.object(self.gw, "scan_item",
+                               side_effect=PermissionError(13, "Permission denied")):
+            out = self.gw.fetch(self.app, "101", self.kind, file_ids=["12"])
+        [f] = out["failures"]
+        self.assertEqual((f["stage"], f["reason"]), ("scan", "scan_in_use"))
+        self.assertIn("downloaded, but could not be read on this computer", f["sentence"])
+        self.assertIn("Close it in Word or PowerPoint", f["sentence"])
+        self.assertNotIn("disk", f["sentence"])
+        h = out["outcome"]["headline"]
+        self.assertNotIn("could not be.", h, h)
+        self.assertIn("came down but could not be read", h)
+
+    def test_3_retrying_a_deck_gone_from_the_course(self):
+        self.canvas.fail[self.url[13]] = CanvasError(429, "u")
+        self.gw.fetch(self.app, "101", self.kind)
+        self.files[:] = [f for f in self.files if f["id"] != 13]
+        self.canvas.fail.clear()
+        o = self.gw.fetch(self.app, "101", self.kind, file_ids=["13"])["outcome"]
+        self.assertEqual([f["reason"] for f in o["failures"]], ["gone_from_course"])
+        self.assertFalse(o["ok"])
 
 
 if __name__ == "__main__":

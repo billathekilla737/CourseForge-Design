@@ -18,7 +18,7 @@ import shutil
 from pathlib import Path
 
 from . import restyle
-from .workdir import (kind_label, load_manifest, now_iso, save_listing,
+from .workdir import (kind_label, load_listing, load_manifest, now_iso, save_listing,
                       save_manifest, strip_theme, write_text)
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -48,12 +48,15 @@ def is_test_assignment(a: dict) -> bool:
                 or "online_quiz" in (a.get("submission_types") or []))
 
 
-def _test_keys(client, course_id) -> set:
+def _test_keys(client, course_id):
+    """The keys of New Quizzes assignments, or None when Canvas could not be
+    asked (the caller then says so and treats every assignment as a
+    possible test, rather than letting one through)."""
     try:
         return {"assignment_%s" % a["id"] for a in client.assignments_content(course_id)
                 if is_test_assignment(a)}
     except Exception:  # noqa: BLE001 - a listing failure must not stop the fetch
-        return set()
+        return None
 
 
 def list_items(client, course_id, wd, log=None) -> dict:
@@ -141,11 +144,26 @@ def dump(client, course_id, wd, log=None, course_label: str = "",
                 len(items), None)
     # Bodies of items that no longer exist would otherwise linger and confuse
     # the review pane; the styled files and the report described old bodies.
+    tests_unknown = False
     if any(it["kind"] == "assignment" for it in items):
         tests = _test_keys(client, course_id)
+        if tests is None:
+            listed = load_listing(wd) or {}
+            if listed.get("items"):
+                tests = {r["key"] for r in listed["items"] if r.get("test")}
+                if log:
+                    log("could not ask Canvas which assignments are New Quizzes; used the "
+                        "list from %s instead" % (listed.get("listed_at") or "the last List"))
+        if tests is None:
+            tests_unknown = True
+            if log:
+                log("could not ask Canvas which assignments are New Quizzes, so every "
+                    "assignment is treated as a possible test when quizzes and tests are left out")
         for it in items:
-            if it["key"] in tests:
+            if tests is not None and it["key"] in tests:
                 it["test"] = True
+            elif tests is None and it["kind"] == "assignment":
+                it["test_unknown"] = True
     keep = {Path(it["file"]).name for it in items}
     for stale in bodies.glob("*.html"):
         if stale.name not in keep:
@@ -158,6 +176,7 @@ def dump(client, course_id, wd, log=None, course_label: str = "",
         "course_label": course_label or previous.get("course_label") or "Course %s" % course_id,
         "dumped_at": when,
         "look": previous.get("look"),
+        "tests_unknown": tests_unknown,
         "items": items,
     }
     save_manifest(wd, manifest)

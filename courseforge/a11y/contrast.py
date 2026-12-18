@@ -15,6 +15,7 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 from . import restyle
@@ -63,6 +64,235 @@ def check_pairs(lines) -> list[dict]:
         need = float(parts[2]) if len(parts) > 2 else 4.5
         label = parts[3] if len(parts) > 3 else None
         out.append(check_pair(fg, bg, need, label))
+    return out
+
+
+# ------------------------------------------------- colours as pages write them
+
+# The named colours course pages actually use. A name not here is "unknown",
+# and unknown is never measured: nothing is reported or recoloured on a guess.
+NAMED = {
+    "black": "#000000", "white": "#ffffff", "red": "#ff0000", "green": "#008000",
+    "blue": "#0000ff", "navy": "#000080", "maroon": "#800000", "purple": "#800080",
+    "teal": "#008080", "olive": "#808000", "gray": "#808080", "grey": "#808080",
+    "silver": "#c0c0c0", "lime": "#00ff00", "aqua": "#00ffff", "cyan": "#00ffff",
+    "fuchsia": "#ff00ff", "magenta": "#ff00ff", "yellow": "#ffff00", "orange": "#ffa500",
+    "darkblue": "#00008b", "darkred": "#8b0000", "darkgreen": "#006400",
+    "darkgray": "#a9a9a9", "darkgrey": "#a9a9a9", "dimgray": "#696969", "dimgrey": "#696969",
+    "lightgray": "#d3d3d3", "lightgrey": "#d3d3d3", "gainsboro": "#dcdcdc",
+    "whitesmoke": "#f5f5f5", "lightblue": "#add8e6", "lightyellow": "#ffffe0",
+    "lightgreen": "#90ee90", "midnightblue": "#191970", "royalblue": "#4169e1",
+    "steelblue": "#4682b4", "darkslategray": "#2f4f4f", "darkslategrey": "#2f4f4f",
+    "slategray": "#708090", "slategrey": "#708090", "crimson": "#dc143c",
+    "firebrick": "#b22222", "goldenrod": "#daa520", "gold": "#ffd700", "beige": "#f5f5dc",
+    "ivory": "#fffff0", "linen": "#faf0e6", "brown": "#a52a2a", "indigo": "#4b0082",
+    "darkorange": "#ff8c00", "tomato": "#ff6347", "pink": "#ffc0cb", "skyblue": "#87ceeb",
+    "forestgreen": "#228b22", "seagreen": "#2e8b57", "darkcyan": "#008b8b",
+    "aliceblue": "#f0f8ff", "lavender": "#e6e6fa", "honeydew": "#f0fff0",
+}
+_NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)"
+
+
+def _channel(tok: str, scale: float) -> float | None:
+    tok = tok.strip()
+    try:
+        if tok.endswith("%"):
+            return max(0.0, min(1.0, float(tok[:-1]) / 100.0))
+        return max(0.0, min(1.0, float(tok) / scale))
+    except ValueError:
+        return None
+
+
+def _opaque(tok) -> bool:
+    if tok is None:
+        return True
+    v = _channel(tok, 1.0)
+    return v is not None and v >= 0.999
+
+
+def parse_color(value) -> str | None:
+    """'#abc', '#aabbcc', 'navy', 'rgb(0,0,0)', 'rgba(..., 1)', 'hsl(...)' ->
+    '#rrggbb'. Anything see-through or unrecognised -> None (unknown)."""
+    v = (value or "").strip().lower().replace("!important", "").strip()
+    if not v:
+        return None
+    if v in NAMED:
+        return NAMED[v]
+    m = re.fullmatch(r"#([0-9a-f]{3,8})", v)
+    if m:
+        h = m.group(1)
+        if len(h) in (3, 4):
+            if len(h) == 4 and h[3] != "f":
+                return None
+            return "#" + "".join(c * 2 for c in h[:3])
+        if len(h) == 6:
+            return "#" + h
+        if len(h) == 8:
+            return "#" + h[:6] if h[6:] == "ff" else None
+        return None
+    m = re.fullmatch(r"(rgba?|hsla?)\((.*)\)", v)
+    if not m:
+        return None
+    parts = [p for p in re.split(r"[\s,/]+", m.group(2).strip()) if p]
+    if len(parts) not in (3, 4) or not _opaque(parts[3] if len(parts) == 4 else None):
+        return None
+    if m.group(1).startswith("rgb"):
+        ch = [_channel(p, 255.0) for p in parts[:3]]
+        if None in ch:
+            return None
+        return "#%02x%02x%02x" % tuple(int(round(c * 255)) for c in ch)
+    import colorsys
+    try:
+        hue = float(parts[0].replace("deg", "")) % 360 / 360.0
+    except ValueError:
+        return None
+    sat, light = _channel(parts[1], 100.0), _channel(parts[2], 100.0)
+    if sat is None or light is None:
+        return None
+    r, g, b = colorsys.hls_to_rgb(hue, light, sat)
+    return "#%02x%02x%02x" % (int(round(r * 255)), int(round(g * 255)), int(round(b * 255)))
+
+
+def declarations(style: str) -> list[tuple[str, str]]:
+    """[(property, value)] in the order written; later ones win, as in CSS."""
+    out = []
+    for part in re.split(r";(?![^(]*\))", style or ""):
+        if ":" not in part:
+            continue
+        prop, val = part.split(":", 1)
+        prop = prop.strip().lower()
+        if prop:
+            out.append((prop, val.strip()))
+    return out
+
+
+_BG_KEYWORDS = {"none", "transparent", "repeat", "no-repeat", "repeat-x", "repeat-y",
+                "center", "top", "bottom", "left", "right", "fixed", "scroll", "local",
+                "cover", "contain", "auto", "initial", "inherit", "unset", "border-box",
+                "padding-box", "content-box"}
+_IMAGE = re.compile(r"url\s*\(|gradient\s*\(|image-set\s*\(|image\s*\(|element\s*\(|cross-fade", re.I)
+
+
+def resolve(style: str, fg, bg, parent_bg=None):
+    """The colour pair an element's text is drawn in, after its own style.
+
+    fg / bg are the inherited ones (None = unknown). Returns
+    (fg, bg, sets_fg, sets_any). A background image, gradient or any value
+    that cannot be read makes the background unknown (None)."""
+    parent_bg = bg if parent_bg is None else parent_bg
+    sets_fg = sets_any = False
+    # The colour and the picture are tracked apart, as CSS layers them: a
+    # background-color after a background-image still sits under the picture.
+    image, col, touched = False, None, False
+    for prop, val in declarations(style):
+        low = val.lower().replace("!important", "").strip()
+        if prop == "color":
+            sets_fg = sets_any = True
+            fg = fg if low in ("inherit", "currentcolor") else parse_color(low)
+        elif prop == "background-image":
+            sets_any = touched = True
+            image = low not in ("none", "initial", "unset")
+        elif prop in ("background", "background-color"):
+            sets_any = touched = True
+            if prop == "background":
+                image = bool(_IMAGE.search(low))      # the shorthand resets the picture
+            elif _IMAGE.search(low):
+                image = True
+                continue
+            if low in ("transparent", "none", "inherit", "initial", "unset"):
+                col = "parent"
+                continue
+            if prop == "background-color":
+                col = parse_color(low) or "unknown"
+                continue
+            found, unknown = None, False
+            for tok in re.findall(r"[a-z-]+\([^)]*\)|[^\s]+", low):
+                c = parse_color(tok)
+                if c:
+                    found = c
+                elif _IMAGE.search(tok):
+                    continue
+                elif tok not in _BG_KEYWORDS and not re.fullmatch(_NUM + r"(px|%|em|rem)?", tok) \
+                        and tok != "/":
+                    unknown = True
+            col = found or ("unknown" if unknown else "parent")
+    if touched:
+        if image or col == "unknown":
+            bg = None
+        elif col and col != "parent":
+            bg = col
+        else:
+            bg = parent_bg
+    return fg, bg, sets_fg, sets_any
+
+
+_STYLE_ATTR = re.compile(r"""\bstyle\s*=\s*("([^"]*)"|'([^']*)')""", re.I)
+_CR_TOKEN = re.compile(r"<!--.*?-->|<(script|style)\b.*?</\1\s*>|<(/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>",
+                       re.I | re.S)
+_CR_VOID = {"br", "hr", "img", "input", "meta", "link", "wbr", "area", "base", "col",
+            "embed", "source", "track", "param"}
+CANVAS_TEXT = "#2d3b45"           # Canvas's own body text colour on its white page
+
+
+def char_ratios(h: str, root_fg=CANVAS_TEXT, root_bg="#ffffff") -> list:
+    """One entry per visible non-space character, in reading order:
+    (ratio or None, owner_start, owner_open_end, bg). The owner is the
+    innermost element that sets a colour or background (None at the root)."""
+    import html as _html
+    out = []
+    stack = []        # [tag, fg, bg, owner]
+    pos = 0
+
+    def text(chunk):
+        if not chunk:
+            return
+        top = stack[-1] if stack else ["", root_fg, root_bg, None]
+        _tag, fg, bg, owner = top
+        r = ratio(fg, bg) if fg and bg else None
+        for ch in _html.unescape(chunk):
+            if not ch.isspace():
+                out.append((r, owner[0] if owner else None, owner[1] if owner else None, bg))
+    for m in _CR_TOKEN.finditer(h or ""):
+        if m.start() > pos:
+            text(h[pos:m.start()])
+        pos = m.end()
+        if m.group(3) is None:
+            continue                      # a comment, script or style block
+        closing, tag, raw = m.group(2), m.group(3).lower(), m.group(4)
+        if closing:
+            if any(e[0] == tag for e in stack):
+                while stack:
+                    if stack.pop()[0] == tag:
+                        break
+            continue
+        top = stack[-1] if stack else ["", root_fg, root_bg, None]
+        sm = _STYLE_ATTR.search(raw)
+        style = _html.unescape((sm.group(2) if sm.group(2) is not None else sm.group(3)) if sm else "")
+        fg, bg, _sf, sets = resolve(style, top[1], top[2])
+        if re.search(r"\bdata-cf-bg\s*=", raw, re.I):
+            bg, sets = None, True
+        owner = (m.start(), m.end()) if sets else top[3]
+        if tag not in _CR_VOID and not m.group(0).endswith("/>"):
+            stack.append([tag, fg, bg, owner])
+    if pos < len(h or ""):
+        text(h[pos:])
+    return out
+
+
+def regressions(orig: str, new: str, wrapped: bool = False, need: float = 4.5) -> list:
+    """Characters that read worse after an edit and now fall below `need`.
+
+    The text is the same before and after (the text gate proves it), so the
+    characters line up one for one; a wrapper only adds text in front."""
+    a, b = char_ratios(orig), char_ratios(new)
+    if wrapped and len(b) >= len(a):
+        b = b[len(b) - len(a):]
+    if len(a) != len(b):
+        return []
+    out = []
+    for (ra, *_), rb in zip(a, b):
+        if rb[0] is not None and rb[0] < need and (ra is None or rb[0] < ra - 0.05):
+            out.append(rb)
     return out
 
 

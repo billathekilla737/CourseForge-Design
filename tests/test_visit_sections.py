@@ -347,11 +347,13 @@ class CarryingPdfDescriptions(Base):
     def test_descriptions_carry_with_who_wrote_them_and_the_write_in_step_is_offered(self):
         out = sections.carry(self.app, "101", ["102"])
         c = out["courses"][0]
-        self.assertEqual(c["carried"].get("PDF picture description"), 2)
+        self.assertEqual(c["carried"].get("PDF picture description"), 1)
         there = course_pdfs.workdir(self.app, "102")
         alt, src = course_pdfs.load_alt(there), course_pdfs.load_alt_sources(there)
         self.assertEqual((alt["aaa"], src["aaa"]), ("A bar chart of lab results", "human"))
-        self.assertEqual((alt["bbb"], src["bbb"]), ("Claude's description", "claude"))
+        # Claude's draft nobody here accepted is not carried: drafts are
+        # reviewed where they are used (docs/review.py).
+        self.assertNotIn("bbb", alt)
         self.assertEqual(alt["ccc"], "Their own words", "a person's answer was overwritten")
         self.assertNotIn("ddd", alt, "carried to a file that is not the same")
         self.assertTrue(any("a person already answered" in l["text"] for l in c["left"]))

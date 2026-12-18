@@ -248,7 +248,11 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
         """The course with what Canvas says this token may do in it
         (`permissions`) and whether it has ended (`concluded`). About the
         course and the caller only; nobody in the course is read."""
-        return self.get(f"/courses/{course_id}", include=["permissions", "concluded", "term"])
+        # One try and a short wait: this is asked while a course is being opened
+        # or added to a list, and a slow Canvas must not hold that up. The
+        # caller treats "could not find out" as no warning.
+        return self.get(f"/courses/{course_id}", attempts=1, timeout=8,
+                        include=["permissions", "concluded", "term"])
 
     def account_courses(self, account_id, search: str, by: str = "course",
                         limit: int = 25, ends_after: str | None = None) -> list[dict]:

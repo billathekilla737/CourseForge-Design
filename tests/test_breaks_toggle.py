@@ -327,5 +327,197 @@ class DueDates(unittest.TestCase):
         self.assertNotIn("2026-09-07", [r["due_date"] for r in p["table"]])
 
 
+
+# ======================================================= review fixes
+class Finals(Base):
+    """The final exam and the final study guide follow finals week wherever
+    the term puts it, and a module of the tool's own is never left doubling a week."""
+    TOPICS = "\n".join(f"Topic {i}" for i in range(1, 20))
+
+    def setUp(self):
+        super().setUp()
+        self.canvas = self.app.content = Canvas()
+
+    def lay(self, follow):
+        self.plan(format_id="f2f-full", start="", end="", level="full", follow_breaks=follow, topics=self.TOPICS)
+        self.write()
+
+    def send(self):
+        self.gated = None
+        dry = buildout.send_plan(self.app, 101, self.canvas)
+        buildout.send(self.app, 101, self.gate, None, client=self.canvas)
+        self.assertEqual(self.gated[0], dry["fingerprint"])
+        return dry
+
+    def module(self, starts):
+        return [m for m in self.canvas.modules(101, include_items=True) if m["name"].startswith(starts)]
+
+    def held(self, m):
+        return {(i["type"], str(i.get("page_url") or i.get("content_id"))) for i in m["items"]}
+
+    def test_flipping_breaks_moves_the_final_with_finals_week(self):
+        self.lay(True)
+        self.send()
+        final_id = statemod.load(self.build)["quizzes"]["w16-quiz"]
+        self.lay(False)
+        plan = buildout.load(self.build)
+        self.assertNotEqual((plan["items"].get("w16-quiz") or {}).get("draft_id"),
+                            plan["items"]["w17-quiz"]["draft_id"])
+        dry = self.send()
+        self.assertEqual(sorted(mv["title"] for mv in dry["moves"]), ["Final Exam", "Final Exam Study Guide"])
+        self.assertIn("move 2 items", dry["sentence"])
+        st = statemod.load(self.build)
+        self.assertEqual(st["quizzes"]["w17-quiz"], final_id)
+        self.assertNotEqual(st["quizzes"]["w16-quiz"], final_id, "week 16 gets its own quiz")
+        row = next(r for r in dry["rows"] if r["key"] == "w16-quiz")
+        self.assertEqual(row["action"], "create")
+        self.assertTrue(row["title"].startswith("Week 16 Quiz"))
+        w16, = self.module("Week 16 (")
+        w17, = self.module("Week 17 (")
+        self.assertNotIn(("Quiz", str(final_id)), self.held(w16))
+        self.assertNotIn(("Page", "final-exam-study-guide"), self.held(w16))
+        self.assertIn(("Quiz", str(final_id)), self.held(w17))
+        self.assertIn(("Page", "final-exam-study-guide"), self.held(w17))
+        sent = buildout.load(self.build)["sent"]
+        self.assertNotEqual(sent.get("w16-quiz", {}).get("hash"), sent["w17-quiz"]["hash"])
+
+    def test_a_move_is_written_down_and_the_take_back_says_it_stays(self):
+        """Every change is recorded. Taking a send back deletes what it made and
+        moves nothing, so it must say the moved items stay where they are."""
+        from courseforge.content import unsend
+        self.lay(True)
+        self.send()
+        self.lay(False)
+        self.send()
+        entry = unsend.sends(self.build)[-1]
+        self.assertEqual(sorted(m["title"] for m in entry["moved"]), ["Final Exam", "Final Exam Study Guide"])
+        self.assertTrue(all(m["from"] and m["to"] and m["from"] != m["to"] for m in entry["moved"]))
+        first = unsend.sends(self.build)[0]
+        self.assertNotIn("moved", first)                      # nothing moved the first time
+        plan = unsend.unsend_plan(self.app, 101, entry["id"], self.canvas)
+        self.assertIn("2 items it moved to another module stay where they are now", plan["sentence"])
+        self.assertIn("'Final Exam' (was in 'Week 16", plan["sentence"])
+
+    def test_on_off_on_leaves_no_week_doubled_and_names_what_is_left(self):
+        self.lay(True)
+        self.send()
+        final_id = statemod.load(self.build)["quizzes"]["w16-quiz"]
+        self.lay(False)
+        self.send()
+        self.lay(True)
+        dry = self.send()
+        left = [x for x in dry["stale"] if x["action"] == "left"]
+        self.assertEqual([x["key"] for x in left], ["w17"])
+        self.assertIn("Week 17 (Dec 7 - 11)", dry["sentence"])
+        self.assertIn("still holds 2 items", dry["sentence"])
+        self.assertEqual(statemod.load(self.build)["quizzes"]["w16-quiz"], final_id)
+        w16, = self.module("Week 16 (")
+        self.assertIn(("Quiz", str(final_id)), self.held(w16))
+        w17, = self.module("Week 17 (")
+        self.assertNotIn(("Quiz", str(final_id)), self.held(w17))
+        self.assertNotIn(("Page", "final-exam-study-guide"), self.held(w17))
+        self.assertEqual(len(self.held(w17)), 2)                     # its own two pages, named above
+        holders = [m for m in self.canvas.modules(101, include_items=True) if ("Quiz", str(final_id)) in self.held(m)]
+        self.assertEqual(len(holders), 1, "the final is in one module")
+
+    def test_an_emptied_module_of_ours_is_removed(self):
+        # Skeleton: finals week's module is empty but for nothing; a stale
+        # module that only held moved items is removed after the move.
+        self.plan(format_id="online-aug-15wk", start="", end="", level="outline", follow_breaks=True,
+                  topics=self.TOPICS)
+        self.write()
+        self.send()
+        self.plan(format_id="online-aug-15wk", start="", end="", level="outline", follow_breaks=False,
+                  topics=self.TOPICS)
+        self.write()
+        dry = self.send()
+        self.assertFalse([x for x in dry["stale"] if x["action"] == "left"])
+        names = [m["name"] for m in self.canvas.modules(101)]
+        self.assertFalse([n for n in names if "no class" in n])
+
+
+class ChoiceLabelsOnly(unittest.TestCase):
+    def test_a_title_that_starts_with_choice_is_not_choice(self):
+        for course in ({"name": "202630 PSY 2513 Choice Theory and Counseling", "course_format": "online"},
+                       {"name": "202630 PSY 2513 Choice Theory and Counseling"},
+                       {"name": "202630 ECO 2113 C01 Choice Architecture"},
+                       {"name": "202630 PSY 1513 - Choice Theory"},
+                       {"name": "Marketing", "course_code": "MKT 2213 01 - Consumer Choice", "course_format": "online"},
+                       {"name": "Marketing", "course_code": "MKT 2213 01 - Consumer Choice"},
+                       {"name": "202630 ENG 1113 001 Composition (Choice Theory)"}):
+            self.assertNotEqual(buildout.format_of(course)[0], "Choice", course)
+        self.assertEqual(buildout.format_of({"name": "202630 PSY 2513 Choice Theory and Counseling",
+                                             "course_format": "online"}), ("Online", "its Canvas settings"))
+
+    def test_a_name_guess_never_overrides_the_canvas_setting(self):
+        self.assertEqual(buildout.format_of({"name": "202630 HIS 1163 002 World Civ I - Choice",
+                                             "course_format": "online"}), ("Online", "its Canvas settings"))
+        self.assertEqual(buildout.format_of({"name": "202630 ENG 1113 001 Choice"}), ("Choice", "its name"))
+
+
+class TermFollowsHowItMeets(Base):
+    def test_the_page_gets_a_suggestion_for_each_way_of_meeting(self):
+        from types import SimpleNamespace
+        from courseforge.content import buildout_routes
+        req = SimpleNamespace(app=self.app, params={"cid": "101"}, flag=lambda k: False)
+        out = buildout_routes.get_state(req)
+        by = out["format_suggested_by"]
+        self.assertEqual(set(by), {"", "Online", "In person", "Hybrid", "Choice"})
+        self.assertEqual(by["Choice"], by["In person"])
+        self.assertTrue(by["Online"] and by["In person"])
+        self.assertNotEqual(by["Online"], by["In person"])
+        js = (Path(__file__).resolve().parents[1] / "courseforge" / "web" / "js" / "buildout.js").read_text(encoding="utf-8")
+        self.assertIn("format_suggested_by", js)
+        self.assertIn("termAuto", js)
+        self.assertIn("These dates were kept", js)
+
+
+class DueDatesFinalsAndFormats(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def app(self, start, weeks, name="202630 IMT 1213 001 Game Design (Online)", extra=None):
+        mods = [{"id": i, "name": f"Week {i}", "position": i, "items": []} for i in range(1, weeks + 1)]
+        mods += extra or []
+        client = FakeContent(course={"id": 101, "name": name, "course_code": "IMT 1213",
+                                     "start_at": start + "T05:00:00Z"}, modules=mods)
+        return FakeApp(client, self.tmp.name)
+
+    def test_the_final_is_due_on_the_formats_last_day(self):
+        for start, weeks, end in (("2026-08-24", 8, "2026-10-15"), ("2026-08-24", 15, "2026-12-03"),
+                                  ("2026-10-19", 8, "2026-12-10")):
+            p = due_dates.plan(self.app(start, weeks), 101)
+            self.assertEqual(p["facts"]["finals_end"], end, (start, weeks))
+            self.assertIn("format in the academic calendar", p["facts"]["sources"]["finals_end"])
+            self.assertEqual(p["table"][-1]["due_date"], end)
+
+    def test_the_build_plan_wins_and_the_full_term_is_the_last_resort(self):
+        app = self.app("2026-08-24", 8)
+        build = buildout.BuildDir(app.course_dir(101), 101)
+        build.write_json(buildout.plan_path(build), {"weeks": [], "follow_breaks": False,
+                                                    "info": {"start": "2026-08-24", "end": "2026-10-16"}})
+        f = due_dates.plan(app, 101)["facts"]
+        self.assertEqual(f["finals_end"], "2026-10-16")
+        self.assertIn("build plan", f["sources"]["finals_end"])
+        other = self.app("2026-08-26", 15, name="Test course")          # no format starts that day
+        f = due_dates.plan(other, 101)["facts"]
+        self.assertEqual(f["finals_end"], "2026-12-11")
+        self.assertIn("full term", f["sources"]["finals_end"])
+
+    def test_the_finals_week_module_is_the_last_week(self):
+        final = {"id": 99, "name": "Finals Week (Dec 7 - 11)", "position": 99,
+                 "items": [{"type": "Quiz", "content_id": 500, "title": "Final Exam"}]}
+        app = self.app("2026-08-20", 15, name="202630 ENG 1113 001 English (In person)", extra=[final])
+        app.content.state["quizzes"] = [{"id": 500, "title": "Final Exam", "due_at": None}]
+        p = due_dates.plan(app, 101)
+        self.assertEqual(p["facts"]["weeks"], 16)
+        row = next(r for r in p["rows"] if r["module"].startswith("Finals Week"))
+        self.assertEqual(row["week"], 16)
+        self.assertEqual(row["due_local"][:10], p["facts"]["finals_end"])
+        self.assertEqual([x["id"] for x in row["items"]], ["500"])
+        week15 = next(r for r in p["rows"] if r["week"] == 15)
+        self.assertNotEqual(week15["due_local"][:10], p["facts"]["finals_end"])
+
 if __name__ == "__main__":
     unittest.main()

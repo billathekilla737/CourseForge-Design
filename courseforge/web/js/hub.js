@@ -42,6 +42,7 @@
     if (!a || a.can_edit !== false) { if (cur) cur.remove(); return; }
     const el = cur || document.createElement('div');
     el.id = 'accessStrip';
+    el.dataset.cid = String(cid);
     el.className = 'banner warn accessStrip';
     el.setAttribute('role', 'region');
     el.setAttribute('aria-label', 'This course cannot be changed from this account');
@@ -54,11 +55,21 @@
       setStatus('asking Canvas again…');
       try {
         const fresh = await api('/courses/' + encodeURIComponent(cid) + '/access?fresh=1');
-        S.access[String(cid)] = fresh;
-        if (S.route && String(S.route.courseId) === String(cid)) paintAccess(cid, fresh);
-        const ok = fresh.can_edit !== false;
-        setStatus(ok ? 'Canvas says your account can change this course' : 'still view only', ok ? 'ok' : 'err');
-        announce(ok ? 'Canvas says your account can change this course now.' : 'Still view only. ' + (fresh.sentence || ''));
+        if (fresh.can_edit != null) {             // not known leaves what was known in place
+          S.access[String(cid)] = fresh;
+          if (S.route && String(S.route.courseId) === String(cid)) paintAccess(cid, fresh);
+        }
+        // Three answers, not two: "could not find out" is not "yes".
+        if (fresh.can_edit === true) {
+          setStatus('Canvas says your account can change this course', 'ok');
+          announce('Canvas says your account can change this course now.');
+        } else if (fresh.can_edit === false) {
+          setStatus('still view only', 'err');
+          announce('Still view only. ' + (fresh.sentence || ''));
+        } else {
+          setStatus('Canvas could not be asked just now; the warning stays until it can', 'err');
+          announce('Canvas could not be asked just now. The warning stays until it can.');
+        }
       } catch (err) { setStatus(firstLine(err.message), 'err'); }
     };
     if (!cur) announce('View only. ' + (a.sentence || ''));      // said once, when it first appears
@@ -70,6 +81,9 @@
     const cid = r.courseId && (d.view === 'hub' || d.view === 'area') ? String(r.courseId) : '';
     if (!cid) { paintAccess('', null); return; }
     let a = S.access[cid];
+    // Another course's warning must not sit on this one while Canvas is asked.
+    const shown = document.getElementById('accessStrip');
+    if (shown && shown.dataset.cid !== cid) shown.remove();
     if (!a || a.can_edit == null) {
       try { a = await api('/courses/' + encodeURIComponent(cid) + '/access'); } catch (err) { a = null; }
       if (a) S.access[cid] = a;

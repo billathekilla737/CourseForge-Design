@@ -245,12 +245,14 @@
     const t = (st && st.tests) || {};
     const n = t.count || 0;
     const word = n === 1 ? 'quiz or test' : 'quizzes and tests';
+    const unsure = t.unknown ? ' Canvas could not say which assignments are New Quizzes, '
+      + 'so every assignment is counted as a possible test. Fetch again to check.' : '';
     if (st && st.leave_out_tests) {
-      return n ? n + ' ' + word + ' left out of the list, the restyle and Apply.'
-        : 'None found yet. Any that List or Fetch finds will be left out.';
+      return (n ? n + ' ' + word + ' left out of the list, the restyle and Apply.'
+        : 'None found yet. Any that List or Fetch finds will be left out.') + unsure;
     }
-    return n ? n + ' ' + word + ' in this course, included.' : (st && (st.listed || st.fetched)
-      ? 'No quizzes or tests in this course.' : 'List or Fetch to count them.');
+    return (n ? n + ' ' + word + ' in this course, included.' : (st && (st.listed || st.fetched)
+      ? 'No quizzes or tests in this course.' : 'List or Fetch to count them.')) + unsure;
   }
 
   async function renderTestsToggle(cid) {

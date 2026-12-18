@@ -36,6 +36,7 @@ text / links / images gate the looks use.
 from __future__ import annotations
 
 import colorsys
+import functools
 import html as _html
 import re
 from collections import Counter
@@ -82,7 +83,8 @@ NOTHING = re.compile(r"^(?:\s|&nbsp;|&#160;|&#xa0;|<br\s*/?>|</?(?:span|strong|b
 # ------------------------------------------------------------ small helpers
 
 def attrs_of(open_tag: str) -> dict:
-    """Attributes of an opening tag, lower-cased names, unquoted values."""
+    """Attributes of an opening tag: lower-cased names, values unquoted and
+    unescaped (so writing one back escapes it exactly once)."""
     m = re.match(r"<\s*[a-zA-Z][a-zA-Z0-9]*", open_tag)
     rest = open_tag[m.end():] if m else open_tag
     rest = rest.rstrip(">").rstrip("/")
@@ -90,11 +92,12 @@ def attrs_of(open_tag: str) -> dict:
     for name, val in ATTR.findall(rest):
         if val[:1] in ("'", '"'):
             val = val[1:-1]
-        out[name.lower()] = val
+        out[name.lower()] = _html.unescape(val)
     return out
 
 
 def style_of(open_tag: str) -> str:
+    """The style attribute's text, unescaped (&quot;Lato&quot; reads "Lato")."""
     m = STYLE.search(open_tag)
     if not m:
         return ""
@@ -102,8 +105,9 @@ def style_of(open_tag: str) -> str:
 
 
 def with_style(open_tag: str, style: str) -> str:
-    """The opening tag with its style attribute set to `style`."""
-    style = style.strip().strip(";").strip()
+    """The opening tag with its style attribute set to `style`, escaped on the
+    way out, so a quoted font name cannot end the attribute early."""
+    style = _html.escape(style.strip().strip(";").strip(), quote=True)
     m = STYLE.search(open_tag)
     if m:
         return open_tag[:m.start()] + 'style="%s"' % style + open_tag[m.end():]
@@ -142,21 +146,30 @@ def ratio(fg: str, bg: str) -> float:
     return contrast.ratio(_expand(fg), _expand(bg))
 
 
+@functools.lru_cache(maxsize=4096)
 def nearest_passing(fg: str, bg: str, need: float = NEED):
     """The shade of `fg`'s own hue, lightened or darkened as little as
-    possible, that reads at `need`:1 on `bg`. None if no shade does."""
+    possible, that reads at `need`:1 on `bg`. (None, 0) if no shade does.
+
+    Luminance moves one way with lightness, so each direction is a bisection
+    (cached per colour pair: a course repeats the same few greys)."""
     h, l, s = colorsys.rgb_to_hls(*_rgb(fg))
     best = None
-    for direction in (-1, 1):
-        for step in range(1, 202):
-            l2 = min(1.0, max(0.0, l + direction * step * 0.005))
-            cand = _hex(colorsys.hls_to_rgb(h, l2, s))
-            if ratio(cand, bg) >= need:
-                if best is None or step < best[0]:
-                    best = (step, cand, direction)
-                break
-            if l2 in (0.0, 1.0):
-                break
+    for direction, end in ((-1, 0.0), (1, 1.0)):
+        if ratio(_hex(colorsys.hls_to_rgb(h, end, s)), bg) < need:
+            continue                                   # not even the far end passes
+        lo, hi = l, end                                # lo fails, hi passes
+        for _ in range(24):
+            mid = (lo + hi) / 2
+            if ratio(_hex(colorsys.hls_to_rgb(h, mid, s)), bg) >= need:
+                hi = mid
+            else:
+                lo = mid
+        cand = _hex(colorsys.hls_to_rgb(h, hi, s))
+        if ratio(cand, bg) < need:                     # rounding: one nudge further
+            cand = _hex(colorsys.hls_to_rgb(h, min(1.0, max(0.0, hi + direction * 0.004)), s))
+        if ratio(cand, bg) >= need and (best is None or abs(hi - l) < best[0]):
+            best = (abs(hi - l), cand, direction)
     return (best[1], best[2]) if best else (None, 0)
 
 
@@ -171,6 +184,7 @@ def colour_name(hexcolor: str) -> str:
         base = "grey"
     else:
         deg = h * 360
+        base = "red"
         for edge, word in ((15, "red"), (40, "orange"), (65, "yellow"), (170, "green"),
                            (200, "teal"), (255, "blue"), (290, "purple"), (335, "pink"),
                            (361, "red")):
@@ -191,8 +205,16 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
 
 
 def is_test(item: dict) -> bool:
-    """A quiz or test, for the "Leave quizzes and tests out" toggle."""
-    return str(item.get("kind") or "").lower() in TEST_KINDS or bool(item.get("test"))
+    """A quiz or test, for the "Leave quizzes and tests out" toggle. An
+    assignment whose kind could not be checked counts as one (`test_unknown`):
+    leaving one out by mistake is safer than letting a test through."""
+    return (str(item.get("kind") or "").lower() in TEST_KINDS or bool(item.get("test"))
+            or bool(item.get("test_unknown")))
+
+
+# Reader-facing attributes: a change to any of these changes what a screen
+# reader announces, so the gate allows none that Fixes only did not report.
+READER_ATTR = re.compile(r"^(?:aria-[\w-]+|title|hidden|role|alt|lang|tabindex)$", re.I)
 
 
 # ----------------------------------------------------------------- walking
@@ -234,6 +256,39 @@ def _words(fragment: str) -> str:
     return restyle.visible_text(fragment)
 
 
+# Comments, scripts, styles and preformatted code are never repaired: they are
+# swapped for placeholders before any repair looks at the page and put back
+# after, so "<!-- <h5>old</h5> -->" is not "Corrected 1 heading".
+_MASK = re.compile(r"<!--.*?-->|<(script|style|pre|code|textarea)\b.*?</\1\s*>", re.I | re.S)
+_TOKEN_RX = re.compile("\ue000(\\d+)\ue001")
+
+
+def _mask(h: str):
+    saved = []
+
+    def keep(m):
+        saved.append(m.group(0))
+        return "\ue000%d\ue001" % (len(saved) - 1)
+    return _MASK.sub(keep, h), saved
+
+
+def _unmask(h: str, saved: list) -> str:
+    return _TOKEN_RX.sub(lambda m: saved[int(m.group(1))], h)
+
+
+_SPACE_BEFORE = re.compile(r"(?:>|\s|&nbsp;|&#160;|&#xa0;)$", re.I)
+_SPACE_AFTER = re.compile(r"^(?:<|\s|&nbsp;|&#160;|&#xa0;|$)", re.I)
+
+
+def _joins_words(h: str, start: int, end: int) -> bool:
+    """Would cutting h[start:end] out run two words together? Looked at
+    locally: only the characters either side matter."""
+    if start == 0 or end >= len(h):
+        return False
+    return not (_SPACE_BEFORE.search(h[max(0, start - 8):start])
+                or _SPACE_AFTER.match(h[end:end + 8]))
+
+
 # ------------------------------------------------------------- the repairs
 
 def _deprecated(h: str, made: Counter, kept: list) -> str:
@@ -259,38 +314,35 @@ def _deprecated(h: str, made: Counter, kept: list) -> str:
         others = "".join(' %s="%s"' % (k, _html.escape(v, quote=True))
                          for k, v in a.items() if k not in ("color", "size", "face", "style"))
         made["font"] += 1
-        return "<span%s%s>" % (others, ' style="%s"' % "; ".join(decls) if decls else "")
+        style = ' style="%s"' % _html.escape("; ".join(decls), quote=True) if decls else ""
+        return "<span%s%s>" % (others, style)
     h = re.sub(r"<font\b[^>]*>", font, h, flags=re.I)
     h = re.sub(r"</font\s*>", "</span>", h, flags=re.I)
 
-    # <center>, innermost first so a nested pair is handled one at a time
+    # <center>, innermost first: each pass converts every innermost pair it
+    # can, and stops when a pass changes nothing (no cap to run out).
     pat = re.compile(r"<center\b([^>]*)>((?:(?!<center\b).)*?)</center\s*>", re.I | re.S)
     sized = re.compile(r"<table\b|<(?:div|p|blockquote|ul|ol|section|figure)\b[^>]*\bwidth\b", re.I)
-    guard = 0
-    while guard < 50:
-        guard += 1
-        changed = False
-        for m in pat.finditer(h):
-            if sized.search(m.group(2)):
-                continue
+    while True:
+        hits = [m for m in pat.finditer(h) if not sized.search(m.group(2))]
+        if not hits:
+            break
+        for m in reversed(hits):
             open_tag = with_style("<div%s>" % m.group(1),
                                   ("text-align: center; " + style_of("<x%s>" % m.group(1))).strip())
             h = h[:m.start()] + open_tag + m.group(2) + "</div>" + h[m.end():]
             made["center"] += 1
-            changed = True
-            break
-        if not changed:
-            break
     left = len(re.findall(r"<center\b", h, re.I))
     if left:
-        kept.append({"text": "%s around a table or a sized box" % _plural(left, "<center> tag"),
-                     "why": "Inline centring would not centre a table or a box with a width, "
-                            "so changing it would move it on the page. Left as it is."})
+        kept.append({"text": "%s left as they are" % _plural(left, "<center> tag"),
+                     "why": "Each holds a table or a box with a width (or another <center> "
+                            "that does). Inline centring would not centre those, so changing "
+                            "it would move them on the page."})
     return h
 
 
 _LINK = re.compile(r"<a\b([^>]*)>(.*?)</a\s*>", re.I | re.S)
-_LINK_OK_ATTR = re.compile(r"^(href|target|rel|title|data-[\w-]+)$", re.I)
+_LINK_OK_ATTR = re.compile(r"^(href|target|rel|data-[\w-]+)$", re.I)
 _BOX = re.compile(r"background|border|padding|width|height|display|content", re.I)
 
 
@@ -301,15 +353,17 @@ def _empty_links(h: str, made: Counter, kept: list) -> str:
         inner = m.group(2)
         if "href" not in a or not NOTHING.match(inner):
             continue
+        if "title" in a:
+            keep_reasons["it has a title, which is its name for a screen reader"] += 1
+            continue
         if any(not _LINK_OK_ATTR.match(k) for k in a if k != "style") or \
                 _BOX.search(a.get("style", "")):
             keep_reasons["it has a label, class or box that may show an icon"] += 1
             continue
-        cand = h[:m.start()] + h[m.end():]
-        if restyle.visible_text(cand) != restyle.visible_text(h):
+        if _joins_words(h, m.start(), m.end()):
             keep_reasons["it sits between two words, and removing it would join them"] += 1
             continue
-        h = cand
+        h = h[:m.start()] + h[m.end():]
         made["empty_link"] += 1
     for why, n in keep_reasons.items():
         kept.append({"text": "%s kept" % _plural(n, "empty link"),
@@ -326,20 +380,17 @@ def _empty_headings(h: str, made: Counter, kept: list) -> str:
         if not NOTHING.match(m.group(3)):
             continue
         a = attrs_of("<h%s%s>" % (m.group(1), m.group(2)))
-        if "id" in a or "name" in a or re.search(r"background|border|height|padding",
-                                                 a.get("style", ""), re.I):
+        if "id" in a or "name" in a or any(READER_ATTR.match(k) for k in a) or \
+                re.search(r"background|border|height|padding", a.get("style", ""), re.I) or \
+                _joins_words(h, m.start(), m.end()):
             n_kept += 1
             continue
-        cand = h[:m.start()] + h[m.end():]
-        if restyle.visible_text(cand) != restyle.visible_text(h):
-            n_kept += 1
-            continue
-        h = cand
+        h = h[:m.start()] + h[m.end():]
         made["empty_heading"] += 1
     if n_kept:
         kept.append({"text": "%s kept" % _plural(n_kept, "empty heading"),
-                     "why": "It carries an id other links may point at, or draws a line on "
-                            "the page, so removing it would change the page. Fix it by hand."})
+                     "why": "It carries an id or a label, or draws a line on the page, so "
+                            "removing it would change the page. Fix it by hand."})
     return h
 
 
@@ -389,10 +440,11 @@ def _heading_levels(h: str, made: Counter) -> str:
 
 
 _TABLE = re.compile(r"<table\b[^>]*>(?:(?!<table\b).)*?</table\s*>", re.I | re.S)
-_ROW = re.compile(r"<tr\b[^>]*>(.*?)</tr\s*>", re.I | re.S)
+_ROW = re.compile(r"<tr\b([^>]*)>(.*?)</tr\s*>", re.I | re.S)
 _CELL = re.compile(r"<(td|th)\b([^>]*)>(.*?)</\1\s*>", re.I | re.S)
 _WHOLLY_BOLD = re.compile(r"^\s*(?:<p\b[^>]*>\s*)?<(strong|b)\b[^>]*>(.*)</\1\s*>\s*(?:</p\s*>\s*)?$",
                           re.I | re.S)
+_NUMERIC = re.compile(r"^[\s$\u20ac\u00a3\u00a5%#.,:()+\-\u2013\d]+$")
 
 
 def _cell_is_bold(open_attrs: str, inner: str) -> bool:
@@ -402,11 +454,21 @@ def _cell_is_bold(open_attrs: str, inner: str) -> bool:
     return bool(_WHOLLY_BOLD.match(inner))
 
 
-def _fix_table(t: str, made: Counter) -> tuple[str, int]:
-    """(table, unresolved th count)."""
+def _alignment(open_attrs: str) -> str | None:
+    """The text alignment an element sets: its style or its align attribute."""
+    st = style_of("<x%s>" % open_attrs)
+    m = re.search(r"(?:^|;)\s*text-align\s*:\s*([a-z-]+)", st, re.I)
+    if m:
+        return m.group(1).lower()
+    a = attrs_of("<x%s>" % open_attrs).get("align")
+    return a.lower() if a and a.lower() in ("left", "right", "center", "justify") else None
+
+
+def _fix_table(t: str, made: Counter) -> tuple[str, int, int]:
+    """(table, unresolved th count, 1 if it may have a header row a person should mark)."""
     rows = list(_ROW.finditer(t))
     if not rows:
-        return t, 0
+        return t, 0, 0
     thead_end = None
     th_m = re.search(r"</thead\s*>", t, re.I)
     if th_m:
@@ -431,28 +493,44 @@ def _fix_table(t: str, made: Counter) -> tuple[str, int]:
                 pos = at + len("<th%s>" % c.group(2))
                 made["scope"] += 1
         out.append(t[pos:])
-        return "".join(out), unresolved
+        return "".join(out), unresolved, 0
     first = rows[0]
     cells = list(_CELL.finditer(first.group(0)))
     in_thead = thead_end is not None and first.start() < thead_end
-    if len(cells) < 1:
-        return t, 0
+    if not cells:
+        return t, 0, 0
+    worded = [c for c in cells if _words(c.group(3))]
     if not in_thead:
         if len(rows) < 2 or len(cells) < 2:
-            return t, 0
-        if re.search(r"<a\b|<img\b", first.group(1), re.I):
-            return t, 0                            # a row of links is a layout, not a header
-        worded = [c for c in cells if _words(c.group(3))]
+            return t, 0, 0
+        if re.search(r"<a\b|<img\b", first.group(2), re.I):
+            return t, 0, 0                         # a row of links is a layout, not a header
         if not worded or not all(_cell_is_bold(c.group(2), c.group(3)) for c in worded):
-            return t, 0
+            return t, 0, 0
+        # Bold alone is not enough. The rows below must not be bold too (a
+        # bold "Total $50" row above "Tax $5" is data), and a header names
+        # things: a row of numbers or prices is not one.
+        below_bold = any(all(_cell_is_bold(c.group(2), c.group(3))
+                             for c in _CELL.finditer(r.group(0)) if _words(c.group(3)))
+                         and any(_words(c.group(3)) for c in _CELL.finditer(r.group(0)))
+                         for r in rows[1:])
+        numeric = any(_NUMERIC.match(_words(c.group(3))) for c in worded)
+        if below_bold or numeric:
+            return t, 0, 1
+    table_open = re.match(r"<table\b([^>]*)>", t, re.I).group(1)
+    inherited = _alignment(first.group(1)) or _alignment(table_open) or "left"
     row = first.group(0)
     new_row, pos = [], 0
     for c in cells:
         new_row.append(row[pos:c.start()])
+        if not _words(c.group(3)) and not re.search(r"<img\b", c.group(3), re.I):
+            new_row.append(c.group(0))             # an empty corner stays a data cell
+            pos = c.end()
+            continue
         open_tag = "<th%s>" % c.group(2)
         st = style_of(open_tag)
         if not has_prop(st, "text-align") and "align" not in attrs_of(open_tag):
-            open_tag = add_decl(open_tag, "text-align", "left")
+            open_tag = add_decl(open_tag, "text-align", inherited)
         if not _cell_is_bold(c.group(2), c.group(3)) and not has_prop(st, "font-weight"):
             open_tag = add_decl(open_tag, "font-weight", "normal")
         open_tag = open_tag[:-1] + ' scope="col">'
@@ -460,15 +538,16 @@ def _fix_table(t: str, made: Counter) -> tuple[str, int]:
         pos = c.end()
     new_row.append(row[pos:])
     made["header_row"] += 1
-    return t[:first.start()] + "".join(new_row) + t[first.end():], 0
+    return t[:first.start()] + "".join(new_row) + t[first.end():], 0, 0
 
 
 def _tables(h: str, made: Counter, kept: list) -> str:
-    unresolved = 0
+    unresolved = maybe = 0
     out, pos = [], 0
     for m in _TABLE.finditer(h):
-        new, u = _fix_table(m.group(0), made)
+        new, u, q = _fix_table(m.group(0), made)
         unresolved += u
+        maybe += q
         out.append(h[pos:m.start()])
         out.append(new)
         pos = m.end()
@@ -476,17 +555,26 @@ def _tables(h: str, made: Counter, kept: list) -> str:
     if unresolved:
         kept.append({"text": "%s in the middle of a row" % _plural(unresolved, "header cell"),
                      "why": "Whether it heads its row or its column is the author's call."})
+    if maybe:
+        kept.append({"text": "%s whose bold first row may or may not be a header"
+                     % _plural(maybe, "table"),
+                     "why": "The rows below are bold too, or the first row holds numbers or "
+                            "prices, so it could be data. Mark the header cells in Canvas if "
+                            "it is a header."})
     return "".join(out)
 
 
 class _C:
-    __slots__ = ("tag", "start", "open_end", "fg", "bg", "known", "own_fg", "sets", "own_text")
+    __slots__ = ("tag", "start", "open_end", "fg", "bg", "own_fg", "sets", "own_text")
 
 
 def _colour_walk(h: str) -> list:
     """Each element's colour pair and the text drawn in it (the same reading
     as locate.py: text inside a descendant that sets its own colour or
-    background belongs to that descendant)."""
+    background belongs to that descendant). The last declaration wins;
+    named, rgb() and hsl() colours are read; a background picture, gradient
+    or unreadable value makes the background unknown (bg None)."""
+    from . import contrast
     out, stack, pos = [], [], 0
 
     def share(chunk):
@@ -508,22 +596,8 @@ def _colour_walk(h: str) -> list:
         parent = stack[-1] if stack else None
         el = _C()
         el.tag, el.start, el.open_end, el.own_text = tag, m.start(), m.end(), []
-        el.fg, el.bg, el.known = (parent.fg, parent.bg, parent.known) if parent else ("", "#ffffff", True)
-        el.own_fg = False
-        st = style_of(m.group(0))
-        el.sets = bool(re.search(r"(?:^|;)\s*(?:color|background(?:-color)?)\s*:", st, re.I))
-        cm = COLOR_DECL.search(st)
-        if cm:
-            val = cm.group(1).strip().lower().replace("!important", "").strip()
-            el.own_fg = bool(HEX.match(val))
-            el.fg = val if HEX.match(val) else ""
-        bm = BG_DECL.search(st)
-        if bm:
-            val = bm.group(1).strip().lower().replace("!important", "").strip()
-            if HEX.match(val):
-                el.bg, el.known = val, True
-            elif val not in ("transparent", "none", "inherit", "initial", "unset"):
-                el.known = False
+        pfg, pbg = (parent.fg, parent.bg) if parent else (None, "#ffffff")
+        el.fg, el.bg, el.own_fg, el.sets = contrast.resolve(style_of(m.group(0)), pfg, pbg)
         out.append(el)
         if tag not in VOID and not m.group(0).endswith("/>"):
             stack.append(el)
@@ -536,19 +610,24 @@ def _contrast(h: str, made: list, kept: list) -> str:
     """Move failing text colours to the nearest passing shade of their hue.
 
     Only an element that sets a colour or background of its own, and has text
-    drawn in that pair, is looked at; anything that already passes is left."""
-    unfixable = 0
+    drawn in that pair, is looked at. Text over a background that cannot be
+    read (a picture, a gradient) is never recoloured: it is listed instead.
+    Every change is measured again against the real background, and one that
+    would not raise the contrast is refused."""
+    unfixable = unknown = 0
     for _round in range(8):
         edits = []
         for el in _colour_walk(h):
-            if not el.sets or not el.fg or not el.known:
+            if not el.sets or not restyle.visible_text("".join(el.own_text)):
                 continue
-            if not restyle.visible_text("".join(el.own_text)):
+            if el.bg is None:
+                if _round == 0 and el.own_fg:
+                    unknown += 1
                 continue
-            if ratio(el.fg, el.bg) >= NEED:
+            if not el.fg or ratio(el.fg, el.bg) >= NEED:
                 continue
             new, direction = nearest_passing(el.fg, el.bg)
-            if not new:
+            if not new or ratio(new, el.bg) < NEED or ratio(new, el.bg) <= ratio(el.fg, el.bg):
                 if _round == 0:
                     unfixable += 1
                 continue
@@ -557,18 +636,21 @@ def _contrast(h: str, made: list, kept: list) -> str:
             break
         for el, new, direction in sorted(edits, key=lambda e: -e[0].start):
             tag = h[el.start:el.open_end]
+            st = style_of(tag)
             if el.own_fg:
-                st2 = re.sub(r"((?:^|;)\s*color\s*:\s*)[^;]+", lambda m: m.group(1) + new,
-                             style_of(tag), count=1, flags=re.I)
-                tag2 = with_style(tag, st2)
-            else:
-                tag2 = add_decl(tag, "color", new)
+                # every colour declaration goes; the passing one is written last
+                st = re.sub(r"(?:^|;)\s*color\s*:[^;]*", "", st, flags=re.I).strip().strip(";")
+            tag2 = with_style(tag, (st + "; " if st.strip() else "") + "color: " + new)
             h = h[:el.start] + tag2 + h[el.open_end:]
             made.append((el.fg, new, direction))
     if unfixable:
         kept.append({"text": "%s on a middle-tone background" % _plural(unfixable, "faint text colour"),
                      "why": "No shade of the same colour reads at 4.5:1 on that background, so "
                             "the colour needs a person to choose it."})
+    if unknown:
+        kept.append({"text": "%s over a picture or gradient" % _plural(unknown, "text colour"),
+                     "why": "The background is a picture, a gradient or a colour this tool cannot "
+                            "read, so it cannot measure the contrast. Check it by eye."})
     return h
 
 
@@ -581,14 +663,16 @@ def repair(h: str) -> tuple[str, list[str], list[dict]]:
     made: Counter = Counter()
     kept: list[dict] = []
     colours: list = []
-    out = h or ""
+    out, saved = _mask(h or "")
     out = _deprecated(out, made, kept)
     out = _empty_links(out, made, kept)
     out = _empty_headings(out, made, kept)
     out = _heading_levels(out, made)
     out = _tables(out, made, kept)
     out = _contrast(out, colours, kept)
-    return out, describe(made, colours), kept
+    out = _unmask(out, saved)
+    lines = describe(made, colours)
+    return (out if lines else (h or "")), lines, kept
 
 
 def describe(made: Counter, colours: list) -> list[str]:
@@ -717,9 +801,61 @@ def _empty_link_hrefs(h: str) -> Counter:
         inner = m.group(2)
         if restyle.visible_text(inner) or re.search(r"<img\b", inner, re.I):
             continue
-        href = attrs_of("<a%s>" % m.group(1)).get("href")
-        if href is not None:
-            out[href] += 1
+        # the raw value, as restyle.attr_set reads it
+        href = re.search(r'href\s*=\s*"([^"]*)"', m.group(1), re.I)
+        if href:
+            out[href.group(1)] += 1
+    return out
+
+
+# Declarations Fixes only may add or change: colour (contrast), alignment and
+# weight (header cells, <center>), size (headings, <font>), font (<font face>).
+_MAY_CHANGE = {"color", "text-align", "font-weight", "font-size", "font-family"}
+_ZERO_SIZE = re.compile(r"^0*(?:\.0+)?(?:px|em|rem|pt|%)?$", re.I)
+_PATH_NAME = {"font": "span", "center": "div", "th": "cell", "td": "cell",
+              "h1": "h", "h2": "h", "h3": "h", "h4": "h", "h5": "h", "h6": "h"}
+
+
+def _styles(h: str):
+    from . import contrast
+    fixed, fonts, zero = Counter(), Counter(), 0
+    for m in TOKEN.finditer(h or ""):
+        if m.group(1):
+            continue
+        for prop, val in contrast.declarations(style_of(m.group(0))):
+            val = re.sub(r"\s+", " ", val.strip().lower())
+            if prop == "font-family":
+                fonts[val] += 1
+            elif prop == "font-size" and _ZERO_SIZE.match(val):
+                zero += 1
+            elif prop not in _MAY_CHANGE:
+                fixed[(prop, val)] += 1
+    return fixed, fonts, zero
+
+
+def _reader_attrs(h: str) -> Counter:
+    out = Counter()
+    for m in TOKEN.finditer(h or ""):
+        if m.group(1):
+            continue
+        for k, v in attrs_of(m.group(0)).items():
+            if READER_ATTR.match(k):
+                out[(k, v)] += 1
+    return out
+
+
+def _image_places(h: str) -> list:
+    """Each picture with the elements around it, renamed tags folded together."""
+    els = elements(h or "")
+    out = []
+    for el in els:
+        if el.tag != "img":
+            continue
+        path, p = [], el.parent
+        while p is not None:
+            path.append(_PATH_NAME.get(els[p].tag, els[p].tag))
+            p = els[p].parent
+        out.append(tuple(path))
     return out
 
 
@@ -753,4 +889,18 @@ def verify_fixes(orig: str, new: str) -> list[str]:
         added.append("heading")
     if added:
         issues.append("template structure added (%s)" % ", ".join(added))
+    # Nothing hidden, renamed or restyled beyond the edits it reports: the
+    # declarations it never touches are identical, every font is kept, no
+    # text is shrunk to nothing, and what a screen reader announces is the same.
+    o_fixed, o_fonts, o_zero = _styles(orig)
+    n_fixed, n_fonts, n_zero = _styles(new)
+    if o_fixed != n_fixed or o_fonts - n_fonts or n_zero > o_zero:
+        issues.append("styling changed beyond the reported fixes")
+    if _reader_attrs(orig) != _reader_attrs(new):
+        issues.append("what a screen reader announces changed (aria, title, alt, role, hidden)")
+    if _image_places(restyle.asciify(orig)) != _image_places(new):
+        issues.append("a picture moved")
+    from . import contrast
+    if contrast.regressions(orig, new):
+        issues.append("text made harder to read")
     return issues

@@ -252,5 +252,63 @@ class AnEmptyDescriptionStaysEmpty(unittest.TestCase):
         self.assertNotIn("None", out)
 
 
+class ColoursAsPagesWriteThem(unittest.TestCase):
+    """Review item 6: named, rgb() and hsl() colours are read, and text over
+    a background picture is not measured against a background that is not there."""
+
+    LONG = "White words on a dark band. " * 3
+
+    def test_named_and_functional_colours_are_not_reported_as_one_to_one(self):
+        for bg in ("navy", "rgb(0,0,0)", "rgb(0 0 0)", "hsl(220, 80%, 15%)", "#000"):
+            with self.subTest(bg=bg):
+                finds, _ = run('<p style="background-color:%s; color:#ffffff">%s</p>' % (bg, self.LONG))
+                self.assertFalse([f for f in finds if f["text"].startswith("Low contrast")], finds)
+
+    def test_a_background_picture_is_unknown_and_its_colour_survives_the_preview(self):
+        raw = '<div style="background:#061e3f url(hero.jpg); color:#ffffff"><p>%s</p></div>' % self.LONG
+        finds, html = run(raw)
+        self.assertFalse([f for f in finds if f["text"].startswith("Low contrast")], finds)
+        self.assertIn("background-color:#061e3f", html)
+        self.assertIn("color:#ffffff", html)
+
+    def test_a_real_failure_is_still_reported(self):
+        finds, _ = run('<p style="background-color:white; color:rgb(200,200,200)">%s</p>' % self.LONG)
+        self.assertTrue([f for f in finds if f["text"].startswith("Low contrast")])
+
+
+class ThePreviewKeepsAStyleOneDeclarationAtATime(unittest.TestCase):
+    """Review item 5: nothing in a course page's style can lift it out of the
+    preview, however it is spelled, and a bad declaration costs only itself."""
+
+    BAD = ("position:/**/fixed;top:0;left:0;width:100vw;height:100vh",
+           "position:\\66ixed;inset:0",
+           "position:relative;top:-500px;z-index:99999",
+           "transform:translate(-50vw,-80vh) scale(5)",
+           "margin:-2000px 0 0 0;width:100vw",
+           "background:u\\rl(https://evil.example/x.png)",
+           "background:u\\72 l(https://evil.example/x.png)",
+           'background:image-set("https://evil.example/x.png" 1x)',
+           "width:calc(100vw + 10px)", "width:99999px")
+
+    def test_every_escape_route_is_closed(self):
+        for bad in self.BAD:
+            with self.subTest(bad=bad):
+                out = htmlclean.clean('<a href="https://example.org/s" style="%s">x</a>'
+                                      % bad.replace('"', "&quot;"), "https://example.org/")
+                low = out.lower()
+                for word in ("position", "fixed", "z-index", "transform", "inset", "top:",
+                             "left:", "vw", "vh", "url", "image-set", "-2000", "calc", "99999"):
+                    self.assertNotIn(word, low, (bad, out))
+
+    def test_good_declarations_beside_a_bad_one_are_kept(self):
+        out = htmlclean.clean('<a href="https://example.org/s" style="position:fixed; background:#7a3b00; '
+                              'color:#ffffff; padding:8px 14px; border-radius:6px; '
+                              'font-family:&quot;Lato&quot;, sans-serif">x</a>', "https://example.org/")
+        for keep in ("background:#7a3b00", "color:#ffffff", "padding:8px 14px",
+                     "border-radius:6px", "font-family:&quot;Lato&quot;, sans-serif"):
+            self.assertIn(keep, out)
+        self.assertNotIn("position", out)
+
+
 if __name__ == "__main__":
     unittest.main()

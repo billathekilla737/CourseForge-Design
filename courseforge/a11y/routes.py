@@ -230,6 +230,9 @@ def build_state(app, cid: str) -> dict:
         # so nothing disappears from the list without a count saying so.
         "leave_out_tests": tests_out,
         "tests": {"count": len(tests), "left_out": len(tests) if tests_out else 0,
+                  # Canvas could not say which assignments are New Quizzes, so
+                  # every assignment counts as a possible test
+                  "unknown": bool((manifest or {}).get("tests_unknown")),
                   "titles": sorted(t for t in tests.values() if t)[:50]},
         "fetched": bool(manifest), "listed": bool(listing), "busy": busy,
         "dumped_at": (manifest or {}).get("dumped_at"),

@@ -127,11 +127,27 @@ def item_state(fixes: dict | None, key) -> str:
         if val == "":
             return "decoration"
         return "accepted" if sources.get(key) == ACCEPTED else "written"
-    if rec.get("state") == "rejected":
-        return "rejected"
     if rec.get("state") == "skipped":
-        return "skipped"
+        return "skipped"                  # decided later; a rejection still stands
+    if rec.get("state") == "rejected" or rec.get("rejected"):
+        return "rejected"
     return "missing"
+
+
+def is_rejected(fixes: dict | None, key) -> bool:
+    """A person turned Claude's draft for this picture down. Remembered apart
+    from the screen's state, so skipping it later never offers it to Claude
+    again."""
+    rec = ((fixes or {}).get("review") or {}).get(str(key)) or {}
+    return bool(rec.get("rejected")) or rec.get("state") == "rejected"
+
+
+def has_live_draft(fixes: dict | None, key) -> bool:
+    """Claude's words are waiting for this picture (a draft, maybe skipped)."""
+    fixes = fixes or {}
+    key = str(key)
+    return (fixes.get("alts") or {}).get(key) is not None and \
+        (fixes.get("sources") or {}).get(key) == DRAFT
 
 
 def merge_drafts(fixes: dict | None, drafts: dict, model: str | None = None,
@@ -151,7 +167,7 @@ def merge_drafts(fixes: dict | None, drafts: dict, model: str | None = None,
         if is_final(sources, alts, key):
             continue
         rec = review.get(key) or {}
-        if rec.get("state") == "rejected":
+        if rec.get("state") == "rejected" or rec.get("rejected"):
             continue                      # a person said no; it is theirs to write now
         alts[key] = text
         sources[key] = DRAFT
@@ -174,6 +190,8 @@ def migrate_fixes(fixes: dict, uploaded: bool, at: str | None = None) -> dict:
     person's own description stays a person's.
     """
     out = dict(fixes or {})
+    if out.get("review_version") == REVIEW_VERSION:
+        return out                        # already read once
     alts = dict(out.get("alts") or {})
     sources = dict(out.get("sources") or {})
     review = {k: dict(v) for k, v in (out.get("review") or {}).items()}
@@ -215,7 +233,9 @@ def decide(fixes: dict | None, key, action: str, text: str = "") -> dict:
     state = item_state(out, key)
     at = now_iso()
     if action == "accept":
-        if not draft or state not in ("draft", "skipped"):
+        # Claude's draft may be "" (Claude says the picture is decoration):
+        # accepting confirms that.
+        if draft is None or not has_live_draft(out, key):
             raise ValueError("There is no draft from Claude waiting here to accept. "
                              "Type a description and choose Save my edit.")
         alts[key] = clip(draft)
@@ -226,7 +246,7 @@ def decide(fixes: dict | None, key, action: str, text: str = "") -> dict:
         if not words:
             raise ValueError("Type what the picture shows, or choose It is only decoration.")
         alts[key] = words
-        if draft and words == clip(draft) and state in ("draft", "skipped"):
+        if draft and words == clip(draft) and has_live_draft(out, key):
             sources[key] = ACCEPTED
             rec.update(state="accepted", at=at)
         else:
@@ -259,17 +279,23 @@ def decide(fixes: dict | None, key, action: str, text: str = "") -> dict:
     return out
 
 
-def counts_for(states: list[str]) -> dict:
+def counts_for(states: list[str], drafts: list[bool] | None = None) -> dict:
+    """Counts for the screen and the hub. `drafts` says, per state, whether
+    Claude's words are waiting: a picture skipped with no draft has no
+    description, and is never counted as a draft."""
     c = {s: 0 for s in ("draft", "skipped", "accepted", "written", "decoration",
                         "rejected", "missing")}
-    for s in states:
+    empty_skips = 0
+    for n, s in enumerate(states):
         c[s] = c.get(s, 0) + 1
+        if s == "skipped" and drafts is not None and not drafts[n]:
+            empty_skips += 1
     total = len(states)
     reviewed = sum(c[s] for s in REVIEWED)
     return {**c, "total": total, "reviewed": reviewed,
             "to_review": c["draft"] + c["missing"] + c["rejected"],
-            "drafts": c["draft"] + c["skipped"],
-            "no_description": c["missing"] + c["rejected"],
+            "drafts": c["draft"] + c["skipped"] - empty_skips,
+            "no_description": c["missing"] + c["rejected"] + empty_skips,
             "described": reviewed}
 
 
@@ -282,7 +308,7 @@ def picture_counts(fixes: dict | None, keys) -> dict:
     drafts = none = done = 0
     for key in keys:
         s = item_state(fixes, key)
-        if s in ("draft", "skipped"):
+        if s in ("draft", "skipped") and has_live_draft(fixes, key):
             drafts += 1
         elif s in REVIEWED:
             done += 1
@@ -343,6 +369,8 @@ def office_items(app, cid, kind) -> list[dict]:
                 "context": im.get("slide_context") or "",
                 "current": im.get("current_alt") or "",
                 "draft": draft or "",
+                # Claude's words are waiting (they may be "": Claude says decoration)
+                "has_draft": has_live_draft(fixes, key),
                 "text": val if (isinstance(val, str) and state in REVIEWED) else "",
                 "state": state,
                 "model": rec.get("model") or "",
@@ -356,7 +384,7 @@ def office_items(app, cid, kind) -> list[dict]:
 
 def office_review(app, cid, kind, filter_: str | None = None) -> dict:
     items = office_items(app, cid, kind)
-    c = counts_for([i["state"] for i in items])
+    c = counts_for([i["state"] for i in items], [i["has_draft"] for i in items])
     if filter_ in FILTERS:
         shown = [i for i in items if i["state"] in FILTERS[filter_]]
     else:
@@ -382,7 +410,7 @@ def office_decide(app, cid, kind, file_id, key, action: str, text: str = "",
         before = it.fixes or {}
         draft = draft_text(before, key)
         if action == "report":
-            if not draft:
+            if draft is None:
                 raise ValueError("There is no description from Claude here to report.")
             fixes = decide(before, key, "reject")
             words = clip(text)

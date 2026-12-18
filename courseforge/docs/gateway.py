@@ -630,19 +630,25 @@ class Item:
                 return
             old_sha = sha_of(fresh)
             push = self.push or {}
-            uploaded = bool(push) and push.get("fixes_sha") == old_sha
-            migrated = review.migrate_fixes(fresh, uploaded)
+            # Uploaded as it stands, by either fingerprint: the old one, or the
+            # new one if a run stopped after re-keying the records below but
+            # before saving fixes.json (the records are written first, so a
+            # crash between the two can never make an uploaded file look new).
+            as_uploaded = review.migrate_fixes(fresh, True)
+            sha_if_uploaded = sha_of(review.applied(as_uploaded))
+            uploaded = bool(push) and push.get("fixes_sha") in (old_sha, sha_if_uploaded)
+            migrated = as_uploaded if uploaded else review.migrate_fixes(fresh, False)
+            drafts = any(s == review.DRAFT for s in (migrated.get("sources") or {}).values())
+            new_sha = sha_of(review.applied(migrated)) if migrated else sha_of({})
+            # Re-key only when what goes into the file is unchanged: a fixed
+            # copy built with Claude's words in it must be built again.
+            if not drafts and new_sha != old_sha:
+                for name, rec in (("push.json", self.push), ("verify.json", self.verify)):
+                    if rec and rec.get("fixes_sha") == old_sha:
+                        rec["fixes_sha"] = new_sha
+                        write_json(self.dir / name, rec)
             write_json(self.fixes_path, migrated)
             self.fixes = migrated
-            new_sha = self.fixes_sha
-            # Only when what goes into the file is unchanged: a fixed copy built
-            # with Claude's words in it must be built again before it can go up.
-            if any(s == review.DRAFT for s in (migrated.get("sources") or {}).values()):
-                return
-            for name, rec in (("push.json", self.push), ("verify.json", self.verify)):
-                if rec and rec.get("fixes_sha") == old_sha and new_sha != old_sha:
-                    rec["fixes_sha"] = new_sha
-                    write_json(self.dir / name, rec)
 
     @property
     def converts(self) -> bool:
@@ -924,6 +930,20 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
         write_json(kind_dir(app, cid, kind) / "pattern.json", {"pattern": pattern, "at": now_iso()})
     options = {"pattern": current_pattern(app, cid, kind)} if kind.needs_pattern else {}
     todo = [it for it in items(app, cid, kind, file_ids) if not it.extra.get("missing_on_canvas")]
+    # A run over a few files (Try again, or ticked ones) keeps the earlier
+    # failures of the files it did not try, and names any it was asked for
+    # that the course no longer has, rather than saying all is well.
+    previous = last_fetch(app, cid, kind)
+    partial = bool(file_ids)
+    gone: list[dict] = []
+    if partial:
+        present = {it.id for it in todo}
+        names = {str(f.get("id")): f.get("name")
+                 for f in canvas_files._earlier_failures(previous)}
+        gone = [canvas_files.gone_entry(x, names.get(str(x)))
+                for x in file_ids if str(x) not in present]
+        for f in gone:
+            _log_failure(log, f)
     fetched = scanned = skipped = converted = 0
     unsupported: list[str] = []
     failures: list[dict] = []
@@ -939,6 +959,7 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
                 f"{'.pptx' if it.ext == '.ppt' else '.docx' if it.ext == '.doc' else '.xlsx'} first",
                 n, total)
             continue
+        stage = "download"
         try:
             if it.original.is_file() and it.extra.get("canvas_changed"):
                 _archive_round(it, log)
@@ -952,6 +973,9 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
                 it.dir.mkdir(parents=True, exist_ok=True)
                 app.content.download_file(it.meta["url"], it.original, it.meta.get("size"))
                 fetched += 1
+            # From here on the file is on this computer: a failure is reading
+            # it here (open in Word, damaged), never a download problem.
+            stage = "scan"
             write_json(it.dir / "file.json", {**_saved_meta(it.meta), "fetched_at": now_iso()})
             if it.converts and not it.converted.is_file():
                 from . import convert
@@ -970,12 +994,13 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
             scanned += 1
             log.item(name, "done", "", finished=True)
         except Exception as exc:  # noqa: BLE001
-            f = canvas_files.failure_entry(exc, it.id, name, it.ext, it.meta)
+            f = canvas_files.failure_entry(exc, it.id, name, it.ext, it.meta, stage=stage)
             failures.append(f)
             _log_failure(log, f, n, total)
             log.item(name, "error", f["label"].lower(), finished=True)
     if kind.report_only:
         write_triage(app, cid, kind)
+    failures = canvas_files.merged_failures(previous, file_ids, failures + gone, partial)
     outcome = canvas_files.fetch_outcome(downloaded=fetched, kept=skipped, failures=failures,
                                          scanned=scanned, at=now_iso())
     write_json(kind_dir(app, cid, kind) / LAST_FETCH, outcome)
@@ -1038,13 +1063,17 @@ def _merge_human(current: dict, incoming: dict) -> dict:
     """A person's edits, key by key.
 
     Keys the page did not send are kept, so a page opened before a describe
-    run cannot wipe the drafts that run added. A picture's text that is the
-    same as Claude's draft for it is NOT a person's: the page sends every
-    picture back, drafts included, and an untouched draft must stay a draft.
-    Accepting Claude's words is its own action on the review screen.
+    run cannot wipe the drafts that run added (the picture grid now sends only
+    the keys a person changed). A picture's text that is the same as
+    Claude's draft for it is NEVER taken as a person's words, whatever the
+    picture's state: a page loaded while it was a draft would otherwise put
+    the draft back over what a person decided since. Accepting Claude's words
+    is its own action (review screen, or `accept_keys` in the request).
+    A `null` for a picture with a draft gives it back its draft.
     """
     from . import review
     out = dict(current)
+    accept_keys = {str(k) for k in (incoming.get("accept_keys") or [])}
     for field_name, src_name in (("alts", "sources"), ("titles", "title_sources")):
         new = incoming.get(field_name)
         if new is None:
@@ -1056,16 +1085,28 @@ def _merge_human(current: dict, incoming: dict) -> dict:
             if field_name == "alts" else {}
         for k, v in new.items():
             k = str(k)
+            draft = review.draft_text(current, k) if field_name == "alts" else None
             if v is None:
-                merged.pop(k, None)
-                sources.pop(k, None)
+                if draft is not None and not review.is_rejected(current, k) and \
+                        sources.get(k) not in review.FINAL:
+                    merged[k] = draft      # back to Claude's draft, still a draft
+                    sources[k] = review.DRAFT
+                    rec = recs.get(k) or {}
+                    rec.update(state="draft")
+                    recs[k] = rec
+                else:
+                    merged.pop(k, None)
+                    sources.pop(k, None)
                 continue
-            if field_name == "alts":
-                draft = review.draft_text(current, k)
-                state = review.item_state(current, k)
-                if draft is not None and isinstance(v, str) and \
-                        review.clip(v) == review.clip(draft) and state not in review.REVIEWED:
-                    continue              # Claude's words sent back untouched
+            if field_name == "alts" and draft is not None and isinstance(v, str) and \
+                    review.clip(v) == review.clip(draft):
+                if k in accept_keys and review.has_live_draft(current, k):
+                    merged[k] = review.clip(draft)
+                    sources[k] = review.ACCEPTED
+                    rec = recs.get(k) or {}
+                    rec.update(state="accepted", at=now_iso())
+                    recs[k] = rec
+                continue                  # Claude's words: never a person's by accident
             if k not in old or old.get(k) != v:
                 merged[k] = v
                 sources[k] = "human"
@@ -1186,7 +1227,7 @@ def plan(app, cid, kind: Kind, file_ids=None, options: dict | None = None, log=Q
                 # accepted (or is marked decoration). Claude's drafts do not count.
                 row["held_for_pictures"] = True
                 row["problems"] = [_held_sentence(pics)] + [
-                    p for p in row["problems"] if "hard Ally issue" not in str(p)]
+                    p for p in row["problems"] if "still in the file" not in str(p)]
         if it.converts:
             r = refs.get(it.id)
             row["still_to_fix"] = res.get("still_to_fix") or 0
@@ -1234,7 +1275,13 @@ def _held_files_sentence(u: dict) -> str:
         bits.append(review._plural(u["held_drafts"], "picture") + " with only a draft from Claude")
     if u.get("held_none"):
         bits.append(review._plural(u["held_none"], "picture") + " with no description")
-    return (f"{review._plural(n, 'file')} {'is' if n == 1 else 'are'} held back and not uploaded: "
+    # Named, so the designer knows which file to open: "1 file is held back"
+    # on its own sends them looking through the list.
+    names = [str(h.get("name") or "") for h in (u.get("held") or []) if h.get("name")]
+    which = ""
+    if names:
+        which = " (" + ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "") + ")"
+    return (f"{review._plural(n, 'file')}{which} {'is' if n == 1 else 'are'} held back and not uploaded: "
             + " and ".join(bits) + ". Claude's drafts are never uploaded; review the pictures, "
             "then upload.")
 

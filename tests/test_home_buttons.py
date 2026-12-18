@@ -288,5 +288,33 @@ class ThePreviewShowsThemAsButtons(unittest.TestCase):
             self.assertNotIn("style=", out, bad)
 
 
+class ReviewButtonRegressions(unittest.TestCase):
+    def test_3_a_link_bar_on_a_stripped_fill_is_not_left_white_on_white(self):
+        page = ('<div style="max-width: 980px"><div style="background:#236192;padding:10px">'
+                '<a href="/m" style="color:#fff">Modules</a> | '
+                '<a href="/g" style="color:#ffffff">Grades</a></div></div>')
+        out, issues = run_look(page, "clean")
+        self.assertEqual(issues, [])
+        for href in ("/m", "/g"):
+            tag = re.search(r'<a href="%s"[^>]*>' % href, out).group(0)
+            fg = colour(re.search(r'style="([^"]*)"', tag).group(1), "color")
+            self.assertGreaterEqual(contrast.ratio(fg, "#ffffff"), 4.5, tag)
+
+    def test_3_verify_refuses_white_links_on_a_page_made_white(self):
+        page = ('<div style="max-width: 980px"><div style="background:#236192;padding:10px">'
+                '<a href="/m" style="color:#ffffff">Modules</a></div></div>')
+        stripped, _n = restyle.strip_fills(page)
+        issues, _ = restyle.verify_item(page, stripped, "styled", "clean")
+        self.assertIn("text made harder to read", issues)
+
+    def test_13_border_none_does_not_block_the_outline(self):
+        page = ('<p><a href="/m" style="background:#236192; color:#ffffff; padding:8px; '
+                'border-radius:4px; border:none">Modules</a></p>')
+        out = restyle.outline_buttons(page)
+        self.assertIn("border: 2px solid #236192", out)
+        self.assertNotIn("border:none", out)
+        self.assertNotIn("background", out)
+
+
 if __name__ == "__main__":
     unittest.main()
