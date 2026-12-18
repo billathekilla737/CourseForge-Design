@@ -9,7 +9,9 @@
    - All of it sits inside @media screen, so printing produces exactly what it
      always did.
    - Size and visibility only. Colours come from the tokens in style.css, so
-     light and dark keep the contrast they already pass.
+     light and dark keep the contrast they already pass. The light theme
+     itself is not set here: presenter.js asks theme.js for data-theme="light"
+     on <html> while the view is on.
    - Nothing hidden here is a button the designer needs, a confirmation, an
      error, or the Stop button. What is hidden is display:none, gone for
      everyone alike, so a screen reader never hears something a sighted person
@@ -75,8 +77,11 @@
      - the gateway's "Shift-click selects a range" tip.
      - folder paths on this computer: Build's manifest and rubric lines, the
        Record's "On this PC at ..." line, the Tools export folder (its Open
-       folder button stays), and the Assistant's working folder. */
+       folder button stays), and the Assistant's working folder.
+     - the Theme select: presenter view is always the light theme (theme.js),
+       so the choice would change nothing until the view is left. */
   body.presenting .presentHide,
+  body.presenting #themePick,
   body.presenting > header .modelPick,
   body.presenting #btnToken,
   body.presenting #storageBar,

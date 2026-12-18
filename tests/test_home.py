@@ -22,6 +22,8 @@ class FakeClient:
     def __init__(self, admin=True):
         self.admin = admin
         self.calls = []
+        self.ends_after = []
+        self.access = {}
 
     def course(self, cid):
         self.calls.append(("course", cid))
@@ -34,8 +36,31 @@ class FakeClient:
         self.calls.append(("accounts",))
         return [{"id": 1, "name": "Gulf Coast"}] if self.admin else []
 
-    def account_courses(self, account_id, search, by="course", limit=25):
+    def course_access(self, cid):
+        """The course with what Canvas says this account may do in it."""
+        self.calls.append(("course_access", str(cid)))
+        if str(cid) in self.access:
+            got = self.access[str(cid)]
+            if isinstance(got, Exception):
+                raise got
+            return got
+        return {"id": int(cid), "name": "A course", "concluded": False,
+                "permissions": {"create_discussion_topic": True, "create_announcement": True}}
+
+    def account_courses(self, account_id, search, by="course", limit=25, ends_after=None):
         self.calls.append(("account_courses", account_id, search, by))
+        self.ends_after.append(ends_after)
+        if search.lower() == "rivers":                 # an instructor with years of sections
+            if by != "teacher":
+                return []
+            rows = [{"id": 900 + i, "name": f"{code} CPT 1113 0{i} Intro to Programming", "course_code": "CPT 1113",
+                     "teachers": [{"display_name": "Sam Rivers"}], "_first": first}
+                    for i, (code, first) in enumerate([("202430", "2024-08-01"), ("202510", "2025-01-01"),
+                                                       ("202530", "2025-08-01"), ("202610", "2026-01-01"),
+                                                       ("202630", "2026-08-01"), ("202710", "2027-01-01")])]
+            rows.append({"id": 990, "name": "Sandbox for Sam Rivers", "course_code": "SBX", "teachers": []})
+            # Canvas leaves out what ended before the date it is given.
+            return [r for r in rows if not ends_after or not r.get("_first") or r["_first"] >= ends_after]
         if by == "teacher" and search.lower() == "garcia":
             return [{"id": 777, "name": "BIO 1134 Biology I", "course_code": "BIO 1134",
                      "teachers": [{"display_name": "Ana Garcia"}]}]
@@ -185,7 +210,8 @@ class TheSearch(Base):
         row = out["courses"][0]
         self.assertEqual((row["id"], row["term_label"], row["term"]), (202, "Fall 2026", "Fall 2026"))
         self.assertEqual(row["teachers"], ["Avery Chen"])            # a saved row's teachers are kept
-        self.assertEqual([c["id"] for c in hub.search_courses(self.app, "sandbox")["courses"]], [203, 204])
+        # (Within a term, results now come back by name.)
+        self.assertEqual([c["id"] for c in hub.search_courses(self.app, "sandbox")["courses"]], [204, 203])
 
     def test_a_term_is_read_whether_canvas_sent_it_or_this_app_saved_it(self):
         from courseforge import terms
@@ -194,6 +220,64 @@ class TheSearch(Base):
             self.assertEqual(got["label"], terms.term_of({"name": "202630 X"})["label"], term)
         for odd in (None, "", "Default Term", 7, ["x"]):
             terms.term_of({"name": "No code here", "term": odd})      # never raises
+
+    # ---- the term filter (the demo: an instructor's name brought back years of old sections)
+    def at(self, y, m, d):
+        from datetime import date
+        from unittest import mock
+        from courseforge import terms
+        real = terms.current_code
+        return mock.patch.object(terms, "current_code", lambda today=None: real(today or date(y, m, d)))
+
+    def test_a_name_brings_back_this_term_and_the_coming_ones_by_default(self):
+        with self.at(2026, 12, 18):
+            out = hub.search_courses(self.app, "Rivers")
+        self.assertEqual(out["term"], "current")
+        self.assertEqual([c["term_label"] for c in out["courses"]][:2], ["Spring 2027", "Fall 2026"])   # newest first
+        self.assertEqual([c["id"] for c in out["courses"]], [905, 904, 990])      # and the undated sandbox, last
+        # Canvas itself was asked to leave out what ended before this term began.
+        self.assertEqual(set(self.app.client.ends_after), {"2026-08-01"})
+
+    def test_all_terms_and_one_named_term(self):
+        with self.at(2026, 12, 18):
+            every = hub.search_courses(self.app, "Rivers", term="all")
+            self.assertEqual(len(every["courses"]), 7)
+            self.assertEqual(set(self.app.client.ends_after[-2:]), {None})
+            one = hub.search_courses(self.app, "Rivers", term="202530")
+        self.assertEqual([c["id"] for c in one["courses"]], [902])
+        self.assertTrue(any("not shown" in n for n in one["notes"]))            # and says others exist
+        self.assertEqual(one["older"], 4)
+
+    def test_nothing_in_the_current_terms_points_at_all_terms(self):
+        with self.at(2028, 3, 1):
+            out = hub.search_courses(self.app, "Rivers")
+        self.assertEqual([c["id"] for c in out["courses"]], [990])               # only the sandbox is left
+        with self.at(2026, 12, 18):
+            out = hub.search_courses(self.app, "zzzz")
+        self.assertEqual(out["courses"], [])
+        self.assertIn("All terms", out["notes"][0])
+
+    def test_the_term_box_offers_current_then_recent_terms_then_all(self):
+        with self.at(2026, 12, 18):
+            choices = hub.search_courses(self.app, "Rivers")["terms"]
+        self.assertEqual(choices[0], {"value": "current", "label": "Current and upcoming terms"})
+        self.assertEqual([c["label"] for c in choices[1:4]], ["Spring 2027", "Fall 2026", "Summer 2026"])
+        self.assertEqual(choices[-1], {"value": "all", "label": "All terms"})
+
+    def test_a_course_id_or_a_link_is_never_filtered_by_term(self):
+        with self.at(2030, 1, 15):                                               # long after Fall 2026
+            out = hub.search_courses(self.app, "555")
+        self.assertEqual([c["id"] for c in out["courses"]], [555])
+
+    def test_an_odd_term_value_falls_back_to_current(self):
+        with self.at(2026, 12, 18):
+            self.assertEqual(hub.search_courses(self.app, "Rivers", term="'; drop")["term"], "current")
+
+    def test_stepping_through_terms(self):
+        from courseforge import terms
+        self.assertEqual([terms.step("202630", k) for k in (1, 0, -1, -2, -3)],
+                         ["202710", "202630", "202620", "202610", "202530"])
+        self.assertEqual(terms.first_day("202630").isoformat(), "2026-08-01")
 
     def test_an_admin_searches_by_teacher(self):
         out = hub.search_courses(self.app, "Garcia")
@@ -219,6 +303,116 @@ class TheSearch(Base):
         for want in (("GET", "/api/course-search"), ("POST", "/api/course-search/open"),
                      ("POST", "/api/picker/refresh"), ("GET", "/api/picker")):
             self.assertIn(want, seen)
+
+
+class CanIChangeThisCourse(Base):
+    """The demo: "Apply to Canvas" failed on a course the designer could not
+    edit, after the work was done. Canvas is asked when the course is opened."""
+
+    def setUp(self):
+        super().setUp()
+        hub._ACCESS.clear()
+
+    def test_a_course_the_account_can_change(self):
+        got = hub.course_access(self.app, 101)
+        self.assertEqual((got["can_edit"], got["kind"], got["sentence"]), (True, "ok", ""))
+
+    def test_a_course_on_another_campus_is_view_only_and_says_what_to_do(self):
+        self.app.client.access["202"] = {"id": 202, "concluded": False, "permissions": {
+            "create_discussion_topic": False, "create_announcement": False}}
+        got = hub.course_access(self.app, 202)
+        self.assertEqual((got["can_edit"], got["kind"]), (False, "view_only"))
+        self.assertIn("cannot change it", got["sentence"])
+        self.assertIn("another campus", got["sentence"])
+        self.assertIn("prepare fixes on this computer", got["sentence"])        # what still works
+
+    def test_a_course_that_has_ended(self):
+        self.app.client.access["203"] = {"id": 203, "concluded": True, "permissions": {
+            "create_discussion_topic": False, "create_announcement": False}}
+        self.assertEqual(hub.course_access(self.app, 203)["kind"], "ended")
+        # An ended course the account can still change (an admin) is not warned about.
+        self.app.client.access["204"] = {"id": 204, "concluded": True, "permissions": {
+            "create_discussion_topic": True, "create_announcement": False}}
+        self.assertTrue(hub.course_access(self.app, 204)["can_edit"])
+
+    def test_a_course_that_cannot_be_opened_at_all(self):
+        from courseforge.canvas import CanvasError
+        self.app.client.access["205"] = CanvasError(403, "/api/v1/courses/205", "unauthorized")
+        got = hub.course_access(self.app, 205)
+        self.assertEqual((got["can_edit"], got["kind"]), (False, "closed"))
+
+    def test_when_it_cannot_be_found_out_nothing_is_claimed_or_remembered(self):
+        self.app.client.access["206"] = TimeoutError("timed out")
+        got = hub.course_access(self.app, 206)
+        self.assertEqual((got["can_edit"], got["sentence"]), (None, ""))
+        self.app.client.access["207"] = {"id": 207}                              # Canvas did not say
+        self.assertIsNone(hub.course_access(self.app, 207)["can_edit"])
+        from courseforge.canvas import CanvasError
+        self.app.client.access["208"] = CanvasError(403, "/x", "403 Forbidden (Rate Limit Exceeded)")
+        self.assertIsNone(hub.course_access(self.app, 208)["can_edit"])          # busy is not "not allowed"
+        del self.app.client.access["206"]
+        self.assertTrue(hub.course_access(self.app, 206)["can_edit"])            # asked again, not cached
+
+    def test_the_answer_is_remembered_for_a_while_and_can_be_asked_again(self):
+        hub.course_access(self.app, 101)
+        hub.course_access(self.app, 101)
+        self.assertEqual(self.app.client.calls.count(("course_access", "101")), 1)
+        hub.course_access(self.app, 101, fresh=True)
+        self.assertEqual(self.app.client.calls.count(("course_access", "101")), 2)
+
+    def test_it_reads_the_course_only_and_passes_the_content_policy(self):
+        from courseforge import canvas_policy
+        canvas_policy.check_scope("content", "GET",
+                                  "/api/v1/courses/101?include[]=permissions&include[]=concluded&include[]=term")
+        canvas_policy.check_scope("content", "GET",
+                                  "/api/v1/accounts/1/courses?search_term=rivers&search_by=teacher"
+                                  "&include[]=term&include[]=teachers&per_page=25&ends_after=2026-08-01")
+        with self.assertRaises(canvas_policy.PolicyDenied):
+            canvas_policy.check_scope("content", "GET", "/api/v1/courses/101?include[]=students")
+        src = (Path(hub.__file__).parent.parent / "canvas.py").read_text(encoding="utf-8")
+        at = src.index("def course_access")
+        self.assertIn('include=["permissions", "concluded", "term"]', src[at:at + 500])
+
+    def test_adding_a_course_from_search_says_so_at_once(self):
+        self.app.client.access["777"] = {"id": 777, "permissions": {
+            "create_discussion_topic": False, "create_announcement": False}}
+        from types import SimpleNamespace
+        out = hub.course_search_open(SimpleNamespace(app=self.app, body={"id": 777, "name": "BIO 1134"}))
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["access"]["kind"], "view_only")
+
+
+class OnThePage(unittest.TestCase):
+    WEB = Path(hub.__file__).parent.parent / "web"
+
+    def src(self, name):
+        return (self.WEB / "js" / name).read_text(encoding="utf-8")
+
+    def test_both_searches_have_the_term_box_and_send_it(self):
+        home, visit = self.src("home.js"), self.src("visit.js")
+        self.assertIn("termSelectHtml('homeSearchTerm', S.searchTerm)", home)
+        self.assertIn("'&term=' + encodeURIComponent(S.searchTerm || 'current')", home)
+        self.assertIn("termSelectHtml('prepSearchTerm', S.visit.prepTerm)", visit)
+        self.assertIn("'&term=' + encodeURIComponent(S.visit.prepTerm || 'current')", visit)
+        self.assertIn('aria-label="Which terms to search"', home)      # a box with a name
+
+    def test_the_term_choices_have_their_own_route(self):
+        from courseforge.routing import ROUTER
+        have = {(r.method, r.pattern) for r in ROUTER.routes}
+        self.assertIn(("GET", "/api/course-search/terms"), have)
+        self.assertIn(("GET", "/api/courses/{cid}/access"), have)
+
+    def test_every_screen_of_a_course_says_when_it_cannot_be_changed(self):
+        hub_js = self.src("hub.js")
+        self.assertIn("document.addEventListener('studio:view'", hub_js)
+        self.assertIn("'/access'", hub_js)
+        self.assertIn("<b>View only.</b>", hub_js)
+        self.assertIn("a.can_edit !== false", hub_js)                 # not known is not a warning
+        self.assertIn("id=\"accessAgain\"", hub_js)
+        # And as a course is added to the list of courses to get ready.
+        visit = self.src("visit.js")
+        self.assertIn("noteAccess(row, got)", visit)
+        self.assertIn("pill('view only', 'v-warn')", visit)
 
 
 class TheHub(Base):

@@ -130,7 +130,8 @@ class _Cleaner(HTMLParser):
                 value = _safe_style(value or "")
                 if not value:
                     continue
-            kept.append(f'{name}="{escape(str(value), quote=True)}"')
+            # An attribute written with no value (<img alt>) is an empty one, not the word "None".
+            kept.append(f'{name}="{escape(str(value if value is not None else ""), quote=True)}"')
         if tag == "a":
             kept.append('target="_blank"')
             kept.append('rel="noopener noreferrer"')

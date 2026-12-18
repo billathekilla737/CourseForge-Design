@@ -293,11 +293,15 @@ function hideBanner(id) {
   renderBanners();
 }
 
-function banner(kind, html) {
+/* `host` defaults to #banners, which renderBanners empties and redraws. The
+   update banner lives in its own host beside it, so a Canvas or Claude
+   redraw never takes it away. */
+function banner(kind, html, host) {
   const div = document.createElement('div');
   div.className = 'banner ' + kind;
   div.innerHTML = html;
-  $('#banners').appendChild(div);
+  (host || $('#banners')).appendChild(div);
+  return div;
 }
 let CLAUDE_CHECKING = false;
 function recheckClaude(asked) {
@@ -389,6 +393,305 @@ function renderBanners() {
     recheckClaude(false);
   }
 }
+
+/* ------------------------------------------------ this copy's version */
+/* A laptop at a demo was far behind and nothing on screen said so: every
+   reason the update at launch could not run was reported, if at all, in the
+   small launcher window nobody looks at once this page is open. So the version
+   is always in the header, and when this copy is behind, or could not find out,
+   a banner says so on every screen, in one plain sentence with what to do and
+   the technical line underneath for a screenshot. The server asks GitHub on a
+   thread (hourly, sooner after a failure); this only reads its answer, so a
+   slow or blocked network never holds the page. */
+const VER = { info: null, started: false, key: '', awayAt: 0, soon: null,
+  restartBoot: '', restartTimer: null, changedShown: false, changedGone: false,
+  pending: '' };
+const VER_POLL_MS = 5 * 60 * 1000;      // read the server's answer
+const VER_AWAY_MS = 30 * 60 * 1000;     // back after this long: ask GitHub now
+
+function verStyle() {
+  if ($('#verStyle')) return;
+  // style.css belongs to the shell's other owners; these few rules ride along
+  // with the elements this file creates. Colours are the existing tokens only.
+  const st = document.createElement('style');
+  st.id = 'verStyle';
+  st.textContent = `
+.verLine{display:block;background:none;border:0;padding:0;margin-top:1px;font:inherit;
+  font-size:11px;font-weight:400;color:var(--muted);cursor:pointer;text-align:left;
+  text-decoration:underline dotted;text-underline-offset:3px}
+.verLine:hover{color:var(--ink)}
+.verLine .verNew{color:var(--warn);font-weight:600}
+#updateBanner .banner.info{background:var(--edit-soft);color:var(--ink);border-bottom:1px solid var(--edit)}
+#updateBanner .bannerText{flex:1 1 420px;min-width:0;line-height:1.55}
+#updateBanner .bannerText .bannerDetail{opacity:.95}
+#updateBanner .btn{border-color:currentColor;color:inherit}
+#updateBanner :focus-visible{outline:2px solid currentColor;outline-offset:2px}
+#updateBanner .verChanges{margin:6px 0 0;padding-left:20px}
+.aboutCopy dl{display:grid;grid-template-columns:max-content 1fr;gap:7px 16px;font-size:12.5px;margin:12px 0}
+.aboutCopy dt{color:var(--muted)}
+.aboutCopy dd{margin:0;overflow-wrap:anywhere}
+.aboutCopy code{font:12px var(--mono)}`;
+  document.head.appendChild(st);
+}
+
+function versionLine() {
+  let el = $('#verLine');
+  if (el) return el;
+  const brand = document.querySelector('body>header .brand');
+  if (!brand) return null;
+  verStyle();
+  el = document.createElement('button');
+  el.type = 'button';
+  el.id = 'verLine';
+  el.className = 'verLine';
+  el.setAttribute('aria-haspopup', 'dialog');
+  el.onclick = openAboutCopy;
+  brand.appendChild(el);
+  return el;
+}
+
+function updateHost() {
+  let host = $('#updateBanner');
+  if (host) return host;
+  const banners = $('#banners');
+  if (!banners || !banners.parentNode) return null;
+  verStyle();
+  host = document.createElement('div');
+  host.id = 'updateBanner';
+  host.hidden = true;
+  banners.parentNode.insertBefore(host, banners);
+  return host;
+}
+
+async function loadVersion(refresh) {
+  let info;
+  try { info = await api('/version' + (refresh ? '?refresh=1' : '')); }
+  catch (_) { return null; }                 // a down server has its own bar
+  VER.info = info;
+  paintVersion();
+  // A check under way answers in seconds; look again shortly, once.
+  if ((info.checking || info.updating) && !VER.soon) {
+    VER.soon = setTimeout(() => { VER.soon = null; loadVersion(false); },
+      info.updating ? 1500 : 6000);
+  }
+  return info;
+}
+
+function verWhen(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return isNaN(d) ? '' : `${fmtDay(d)} at ${fmtTime(d)}`;
+}
+
+function paintVersion() {
+  const info = VER.info;
+  if (!info) return;
+  const c = info.check || {};
+  const line = versionLine();
+  if (line) {
+    const note = info.stale_server ? 'older copy running'
+      : c.state === 'behind' ? 'update available'
+        : c.state === 'problem' || c.state === 'off' ? 'not checked' : '';
+    line.innerHTML = esc(info.label || ('Version ' + (info.version || ''))) +
+      (note ? ` · <span class="verNew">${esc(note)}</span>` : '') +
+      '<span class="srOnly"> (about this copy)</span>';
+    line.title = 'About this copy';
+  }
+  renderUpdateBanner();
+}
+
+/* The update banner: an older copy running, then "behind", then "could not
+   check", then "what changed". One at a time, the most urgent first. */
+function renderUpdateBanner() {
+  const host = updateHost();
+  const info = VER.info;
+  if (!host || !info) return;
+  host.innerHTML = '';
+  const c = info.check || {};
+  const detail = t => t ? `<span class="bannerDetail">${esc(t)}</span>` : '';
+  const checked = c.at ? 'checked ' + verWhen(c.at) : '';
+  let key = '', said = '';
+
+  if (info.stale_server) {
+    key = 'stale';
+    said = 'This window is showing an older copy of CourseForge Design.';
+    banner('err', `<div class="bannerText"><b>${esc(said)}</b> A newer version is on this
+      computer, but the copy that is running started before it. Close CourseForge Design
+      completely (press Quit in its small window) and open it again.
+      ${detail(`running ${info.revision || '?'} · on disk ${info.disk_revision || '?'}`)}</div>`, host);
+  } else if (info.updating || VER.pending) {
+    key = 'updating';
+    said = 'Installing the new version of CourseForge Design…';
+    banner('warn', `<div class="bannerText"><b>${esc(said)}</b> Keep this page open; it reloads
+      by itself when the app has restarted. ${detail(info.update_log || VER.pending)}</div>`, host);
+  } else if (info.update_result && info.update_result.restarting) {
+    key = 'restarting';
+    said = 'Installed. CourseForge Design is restarting; this page reloads by itself.';
+    banner('warn', `<div class="bannerText"><b>${esc(said)}</b></div>`, host);
+    waitForRestart(info.boot);
+  } else if (info.update_result && info.update_result.ok) {
+    key = 'installed';
+    said = info.update_result.message || 'Installed.';
+    banner('warn', `<div class="bannerText"><b>${esc(said)}</b></div>`, host);
+  } else if (c.state === 'behind' || c.state === 'problem' || c.state === 'off') {
+    key = c.state + ':' + (c.reason || '');
+    said = c.title || '';
+    const failed = info.update_result && info.update_result.ok === false
+      ? `<b>The update did not install:</b> ${esc(info.update_result.message || '')} ` : '';
+    const div = banner('warn', `<div class="bannerText">
+        ${failed}<b>${esc(c.title || '')}</b> ${esc(c.why || '')} ${esc(c.todo || '')}
+        ${detail([c.detail, checked].filter(Boolean).join(' · '))}</div>
+      ${c.state === 'behind' && c.can_update
+        ? '<button class="btn sm" type="button" data-ver="update">Update</button>' : ''}
+      ${c.state !== 'off'
+        ? '<button class="btn sm" type="button" data-ver="again">Check again</button>' : ''}
+      <button class="btn sm" type="button" data-ver="about">About this copy</button>`, host);
+    wireVersionButtons(div);
+  } else if (info.changed && !VER.changedGone) {
+    key = 'changed';
+    const ch = info.changed;
+    said = 'CourseForge Design was updated.';
+    const items = Array.isArray(ch.items) ? ch.items : null;
+    const list = items === null ? '<span class="bannerHint">Fetching the list of changes…</span>'
+      : items.length ? `<ul class="verChanges">${items.map(t => `<li>${esc(t)}</li>`).join('')}
+          ${ch.more ? `<li>and ${esc(ch.more)} more</li>` : ''}</ul>`
+        : '<span class="bannerHint">The list of changes could not be fetched.</span>';
+    const div = banner('info', `<div class="bannerText"><b>What changed in this update</b>
+        ${list}${detail(`from ${ch.from_short || '?'} to ${ch.to_short || '?'}`)}</div>
+      <button class="btn sm" type="button" data-ver="gotit">Got it</button>`, host);
+    wireVersionButtons(div);
+    if (!VER.changedShown) {
+      VER.changedShown = true;
+      api('/version/seen', { body: { dismissed: false } }).catch(() => {});
+    }
+  }
+  host.hidden = !host.firstElementChild;
+  // Said aloud when it changes, not on every redraw. The first paint is
+  // already in reading order at the top of the page.
+  if (key !== VER.key) {
+    if (VER.key && said) announce(said);
+    VER.key = key;
+  }
+}
+
+function wireVersionButtons(root) {
+  root.querySelectorAll('[data-ver]').forEach(btn => {
+    btn.onclick = () => {
+      const what = btn.dataset.ver;
+      if (what === 'update') startUpdate(btn);
+      else if (what === 'again') {
+        btn.disabled = true;
+        btn.textContent = 'Checking…';
+        loadVersion(true);
+      } else if (what === 'about') openAboutCopy();
+      else if (what === 'gotit') {
+        VER.changedGone = true;
+        api('/version/seen', { body: { dismissed: true } }).catch(() => {});
+        renderUpdateBanner();
+      }
+    };
+  });
+}
+
+async function startUpdate(btn) {
+  if (btn) btn.disabled = true;
+  VER.pending = 'starting…';
+  renderUpdateBanner();
+  try {
+    await api('/version/update', { body: {} });
+  } catch (err) {
+    VER.pending = '';
+    if (VER.info) {
+      VER.info.update_result = { ok: false, message: (err.body && err.body.message) || err.message };
+    }
+    renderUpdateBanner();
+    return;
+  }
+  VER.pending = '';
+  loadVersion(false);
+}
+
+/* After the restart the old page key is gone, so ask the one open endpoint
+   until a different server answers, then reload into it. */
+function waitForRestart(boot) {
+  if (VER.restartTimer) return;
+  VER.restartBoot = boot || '';
+  const until = Date.now() + 90000;
+  const tick = async () => {
+    try {
+      const res = await fetch('/api/version', { cache: 'no-store' });
+      if (res.ok) {
+        const info = await res.json();
+        if (info && info.boot && info.boot !== VER.restartBoot) { location.reload(); return; }
+      }
+    } catch (_) { /* restarting: nothing answers for a moment */ }
+    if (Date.now() < until) { VER.restartTimer = setTimeout(tick, 1500); return; }
+    VER.restartTimer = null;
+    const host = updateHost();
+    if (host) {
+      host.innerHTML = '';
+      banner('err', '<div class="bannerText"><b>CourseForge Design has not come back yet.</b> '
+        + 'Open it again from its shortcut, then reload this page.</div>', host);
+      host.hidden = false;
+      announce('CourseForge Design has not come back yet. Open it again from its shortcut.');
+    }
+  };
+  VER.restartTimer = setTimeout(tick, 1500);
+}
+
+function openAboutCopy() {
+  const info = VER.info || {};
+  const c = info.check || {};
+  const row = (k, v) => v ? `<dt>${esc(k)}</dt><dd>${v}</dd>` : '';
+  const answer = c.title || (info.checking ? 'Checking now…' : 'Not checked yet');
+  openModal(`<div class="aboutCopy">
+      <h3>About this copy</h3>
+      <dl>
+        ${row('Version', esc(info.label || ('Version ' + (info.version || '?'))))}
+        ${row('Revision', `<code>${esc(info.revision_full || info.revision || 'unknown')}</code>`)}
+        ${row('Installed in', esc(info.install_dir || ''))}
+        ${row('Automatic updates', info.check_updates === false ? 'Off: update checks are turned off'
+          : info.auto_update === false ? 'Off: it checks, and Update installs' : 'On, at every launch')}
+        ${row('Last update check', esc([verWhen(c.at) || 'not yet', answer].join(': ')))}
+        ${row('Newest on GitHub', c.latest ? `<code>${esc(c.latest)}</code>` +
+          (c.newest_date ? ' from ' + esc(verWhen(c.newest_date)) : '') : '')}
+        ${row('Technical detail', c.detail ? `<code>${esc(c.detail)}</code>` : '')}
+        ${row('git', info.git_issue ? esc(info.git_issue.replace('_', ' ')) : '')}
+      </dl>
+      <div class="foot"><span class="spacer"></span>
+        <button class="btn" type="button" id="abCheck">Check now</button>
+        <button class="btn" type="button" id="abClose">Close</button></div>
+    </div>`, { label: 'About this copy of CourseForge Design', cls: 'narrow' });
+  $('#abClose').onclick = closeModal;
+  $('#abCheck').onclick = async () => {
+    const b = $('#abCheck');
+    b.disabled = true; b.textContent = 'Checking…';
+    await loadVersion(true);
+    // The answer comes from a thread on the server; give it a few seconds.
+    for (let i = 0; i < 10 && VER.info && VER.info.checking; i++) {
+      await new Promise(r => setTimeout(r, 1500));
+      await loadVersion(false);
+    }
+    if ($('#abCheck')) openAboutCopy();
+  };
+}
+
+function startVersionWatch() {
+  if (VER.started) return;
+  VER.started = true;
+  loadVersion(false);
+  setInterval(() => loadVersion(false), VER_POLL_MS);
+  const back = () => {
+    if (VER.awayAt && Date.now() - VER.awayAt > VER_AWAY_MS) loadVersion(true);
+    VER.awayAt = 0;
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) VER.awayAt = Date.now(); else back();
+  });
+  window.addEventListener('blur', () => { if (!VER.awayAt) VER.awayAt = Date.now(); });
+  window.addEventListener('focus', back);
+}
+document.addEventListener('studio:booted', startVersionWatch);
 
 /* ----------------------------------------------------------------- router */
 /* #/                      the course list and course search (home.js)

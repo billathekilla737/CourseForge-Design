@@ -623,6 +623,8 @@
       return `<tr><td class="gwPick"><input type="checkbox" data-prep="${esc(c.id)}"
           ${picked.has(String(c.id)) ? 'checked' : ''} aria-label="Get ${esc(prepName(c))} ready"></td>
         <td><b>${esc(prepName(c))}</b>
+          ${((S.access || {})[String(c.id)] || {}).can_edit === false
+            ? pill('view only', 'v-warn') + '<span class="srOnly"> Your account can look at this course but not change it.</span>' : ''}
           <span class="vsPrepWho">${esc([c.code, who, c.term_label].filter(Boolean).join(' · '))}</span></td>
         <td>${r.prepared_at ? esc(when(r.prepared_at)) + ((r.errors || []).length
           ? ' ' + pill(n1(r.errors.length, 'problem'), 'v-warn') : '')
@@ -649,6 +651,7 @@
           <input type="search" id="prepSearchQ" autocomplete="off" spellcheck="false"
             placeholder="Instructor's name, course name, code like ENG 1113, or paste the course's Canvas link"
             value="${esc(S.visit.prepQ || '')}">
+          ${typeof termSelectHtml === 'function' ? termSelectHtml('prepSearchTerm', S.visit.prepTerm) : ''}
           <button class="btn primary" type="submit" id="prepSearchGo">Search</button>
         </div>
       </form>
@@ -698,14 +701,30 @@
 
     // ---- the search
     const onList = id => theirs.some(c => String(c.id) === String(id));
+    // Canvas is asked, as each course is added, whether this account may change
+    // it: found out here, not at Apply after the work is done.
+    const noteAccess = (row, got) => {
+      const a = got && got.access;
+      if (!a) return false;
+      S.access = S.access || {};
+      S.access[String(row.id)] = a;
+      return a.can_edit === false;
+    };
     const add = async row => {
-      try { await api('/course-search/open', { body: row }); }
+      let got;
+      try { got = await api('/course-search/open', { body: row }); }
       catch (err) { setStatus('could not keep it on the list: ' + firstLine(err.message), 'err'); return; }
       S.courses = (S.courses || []).filter(c => String(c.id) !== String(row.id)).concat([{ ...row, found: true }]);
       S.visit.prepAdded = [String(row.id)].concat(S.visit.prepAdded.filter(x => x !== String(row.id)));
       picked.add(String(row.id));                         // added in order to be got ready
-      setStatus('added: ' + (row.title || row.name || 'the course'), 'ok');
-      announce((row.title || row.name || 'The course') + ' was added to the list and ticked');
+      const name = row.title || row.name || 'the course';
+      if (noteAccess(row, got)) {
+        setStatus('added: ' + name + '. Your account can look at it but not change it', 'err');
+        announce(name + ' was added to the list and ticked. ' + got.access.sentence);
+      } else {
+        setStatus('added: ' + name, 'ok');
+        announce(name + ' was added to the list and ticked');
+      }
       if (location.hash.indexOf('#/prep') === 0) openPrep();
     };
     const paintResults = result => {
@@ -737,13 +756,19 @@
       const allBtn = $('#prepAddAll');
       if (allBtn) allBtn.onclick = async () => {
         allBtn.disabled = true;
+        let viewOnly = 0;
         for (const row of found.filter(c => !onList(c.id))) {
-          try { await api('/course-search/open', { body: row }); } catch (_) { continue; }
+          let got;
+          try { got = await api('/course-search/open', { body: row }); } catch (_) { continue; }
           S.courses = (S.courses || []).filter(c => String(c.id) !== String(row.id)).concat([{ ...row, found: true }]);
           S.visit.prepAdded = [String(row.id)].concat(S.visit.prepAdded.filter(x => x !== String(row.id)));
           picked.add(String(row.id));
+          if (noteAccess(row, got)) viewOnly += 1;
         }
-        setStatus('added to the list and ticked', 'ok');
+        if (viewOnly) {
+          setStatus('added and ticked. Your account can look at ' + n1(viewOnly, 'of them', 'of them')
+            + ' but not change ' + (viewOnly === 1 ? 'it' : 'them'), 'err');
+        } else setStatus('added to the list and ticked', 'ok');
         if (location.hash.indexOf('#/prep') === 0) openPrep();
       };
     };
@@ -757,7 +782,8 @@
       if (out) out.innerHTML = '<p class="hint">Searching Canvas…</p>';
       const seq = (S.visit.prepSeq = (S.visit.prepSeq || 0) + 1);
       try {
-        const result = await api('/course-search?q=' + encodeURIComponent(q));
+        const result = await api('/course-search?q=' + encodeURIComponent(q)
+          + '&term=' + encodeURIComponent(S.visit.prepTerm || 'current'));
         if (seq !== S.visit.prepSeq) return;
         S.visit.prepResult = result;
         // A pasted Canvas link names exactly one course: it goes straight on the list.
@@ -775,6 +801,14 @@
       }
     };
     $('#prepSearchForm').onsubmit = ev => { ev.preventDefault(); search($('#prepSearchQ').value); };
+    const termBox = $('#prepSearchTerm');
+    if (termBox) {
+      termBox.onchange = () => {
+        S.visit.prepTerm = termBox.value;
+        if ($('#prepSearchQ').value.trim()) search($('#prepSearchQ').value);   // the same search, other terms
+      };
+      if (typeof loadSearchTerms === 'function') loadSearchTerms(termBox, S.visit.prepTerm);
+    }
     if (S.visit.prepResult) paintResults(S.visit.prepResult);
     if (!theirs.length && !S.visit.prepResult) $('#prepSearchQ').focus();
   }

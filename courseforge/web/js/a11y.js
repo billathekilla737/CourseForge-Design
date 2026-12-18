@@ -417,14 +417,72 @@
     const q = which => api(base(cid) + '/item/' + encodeURIComponent(key) + '?which=' + which).catch(err => ({ error: err.message }));
     const [before, after] = await Promise.all([q('before'), q('after')]);
     if (S.a11y.selected !== key) return;
-    const pane = (title, r) => '<section><h4>' + esc(title)
+    const pane = (title, r) => '<section data-pane="' + esc(title) + '"><h4>' + esc(title)
       + (r && r.chars != null ? ' <span class="hint">' + esc(fmtSize(r.chars)) + '</span>' : '') + '</h4>'
       + '<div class="paperFrame"><div class="canvasHtml asIs">'
       + (r && !r.error ? (r.html || '<p class="hint">(empty)</p>') : '<p class="hint">' + esc((r && r.error) || 'not available') + '</p>')
       + '</div></div>'
-      + (r && r.issues && r.issues.length ? '<div class="a11yPills">' + r.issues.map(x => pillHtml(x, 'warn')).join('') + '</div>' : '')
+      + findingList(title, r)
       + '</section>';
     panes.innerHTML = pane('Before', before) + pane('After', after);
+    // One delegated handler on the panes box: it survives every repaint of the
+    // list, and it reads the marker from the button clicked, never an index
+    // into a node list that a repaint could have made stale.
+    panes.onclick = e => {
+      const btn = e.target.closest && e.target.closest('.a11yFind');
+      if (btn && panes.contains(btn)) markFinding(panes, btn);
+    };
+  }
+
+  /* The issues on one version of the page. Each is a real button (Enter and
+     Space work, it is in the tab order). A finding with a place carries the id
+     the server wrote onto the element as data-cf-find; one with no single
+     place says so in words on the item itself. */
+  function findingList(title, r) {
+    const finds = (r && !r.error && r.findings) || [];
+    if (!finds.length) return r && !r.error ? '<p class="hint a11yFindNone">No issues found in the ' + esc(title.toLowerCase()) + ' version.</p>' : '';
+    return '<ul class="a11yFinds" aria-label="' + esc(title) + ': issues, select one to mark it in the page">'
+      + finds.map(f => '<li><button type="button" class="a11yFind" aria-current="false"'
+        + ' data-find="' + esc(f.id) + '" data-where="' + esc(f.where) + '" data-count="' + esc(String(f.count || 0)) + '">'
+        + '<span class="a11yFindText">' + esc(f.text) + '</span>'
+        + (f.where === 'page'
+          ? ' <span class="a11yFindWhere">(' + esc(f.note || 'applies to the whole page') + ')</span>'
+          : (f.count > 1 ? ' <span class="a11yFindWhere">(' + esc(String(f.count)) + ' places)</span>' : ''))
+        + '</button></li>').join('')
+      + '</ul>';
+  }
+
+  /* Mark a finding's place in its own pane. Never a toggle: a repeat click
+     marks the same place again and scrolls back to it. The page's words are
+     not touched; only a class goes on the marked elements. */
+  function markFinding(panes, btn) {
+    const sec = btn.closest('section');
+    const frame = sec && sec.querySelector('.paperFrame');
+    const side = (sec && sec.dataset.pane) || '';
+    panes.querySelectorAll('.cfFound').forEach(el => el.classList.remove('cfFound'));
+    panes.querySelectorAll('.a11yFind[aria-current="true"]').forEach(b => b.setAttribute('aria-current', 'false'));
+    btn.setAttribute('aria-current', 'true');
+    const what = (btn.querySelector('.a11yFindText') || btn).textContent;
+    const id = btn.dataset.find;
+    const targets = (frame && btn.dataset.where !== 'page')
+      ? Array.from(frame.querySelectorAll('[data-cf-find]'))
+        .filter(el => (el.getAttribute('data-cf-find') || '').split(/\s+/).indexOf(id) >= 0)
+      : [];
+    if (!targets.length) {
+      const msg = what + ': this applies to the whole ' + side.toLowerCase() + ' page, so there is no one place to mark.';
+      if (has('announce')) announce(msg);
+      setStatus(msg);
+      return;
+    }
+    targets.forEach(el => el.classList.add('cfFound'));
+    // Scroll after the class has painted, inside the preview's own scroll box
+    // (scrollIntoView moves every scrolling ancestor, the frame included).
+    requestAnimationFrame(() => {
+      if (targets[0].isConnected) targets[0].scrollIntoView({ block: 'center', inline: 'nearest' });
+    });
+    const msg = 'Marked in the ' + side + ' page: ' + what
+      + (targets.length > 1 ? ' (' + targets.length + ' places, the first is in view)' : '') + '.';
+    if (has('announce')) announce(msg);
   }
 
   /* ------------------------------------------------------------- restore */

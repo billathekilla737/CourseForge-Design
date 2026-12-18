@@ -11,6 +11,10 @@
   color:var(--ink);background:var(--bg);border:1px solid var(--line);
   border-radius:calc(var(--radius) - 2px)}
 .homeSearchRow input:focus{outline:2px solid var(--accent);outline-offset:1px}
+/* The term box beside the search. Its edge is --muted, which passes 3:1 on the panel. */
+.homeSearchTerm{flex:0 1 15em;min-width:0;padding:8px 10px;font:inherit;font-size:13px;
+  border:1px solid var(--muted);border-radius:var(--radius);background:var(--panel);color:var(--ink)}
+.homeSearchTerm:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
 #homeSearchOut:empty{display:none}
 #homeSearchOut{margin:-6px 0 16px}
@@ -29,4 +33,5 @@
 
 @media (max-width:600px){
   .homeSearchRow{flex-direction:column}
+  .homeSearchTerm{flex:none}
 }

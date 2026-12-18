@@ -9,10 +9,14 @@ Run with pythonw.exe (or the bundled .vbs) so no console appears.
 """
 from __future__ import annotations
 
+import os
 import queue
+import signal
 import socket
+import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -36,14 +40,76 @@ NEW = "#6f9fd8"        # "there is a newer version", which is news, not a fault
 # How long the launch waits for GitHub to say whether there is a newer version.
 # Past this it starts as it is: a slow network is no reason to keep someone out.
 # An install that has already begun is waited for, since stopping it halfway
-# would leave the folder half old and half new.
-AUTO_UPDATE_CHECK_S = 15
+# would leave the folder half old and half new. Two GitHub requests of
+# update.TIMEOUT each, plus git reading the folder, fit inside it.
+AUTO_UPDATE_CHECK_S = 20
+# After restarting into an update, how long to wait for the copy that started
+# us to let go of the port. Without the wait the new launcher found the old
+# server still listening and attached to it: the update was on disk and the
+# window showed the old version.
+PORT_RELEASE_S = 15
 
 
 def port_in_use(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.4)
         return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def parse_netstat_pid(text: str, port: int) -> int | None:
+    """The process listening on 127.0.0.1:port, from `netstat -ano -p tcp`.
+
+    Matched on the addresses rather than the word LISTENING, which Windows
+    translates. Only loopback or all-interfaces listeners count.
+    """
+    for line in str(text or "").splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0].upper() != "TCP":
+            continue
+        local, remote = parts[1], parts[2]
+        host, _, got = local.rpartition(":")
+        if got != str(int(port)) or host not in ("127.0.0.1", "0.0.0.0", "[::]", "[::1]"):
+            continue
+        if remote not in ("0.0.0.0:0", "[::]:0", "*:*"):
+            continue
+        try:
+            return int(parts[-1])
+        except ValueError:
+            continue
+    return None
+
+
+def parse_tasklist_image(text: str) -> str:
+    """'pythonw.exe' from `tasklist /FI "PID eq N" /FO CSV /NH`, else ''."""
+    line = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
+    if not line.startswith('"'):
+        return ""
+    return line.split('","', 1)[0].strip('"').strip()
+
+
+def _quiet_run(args: list, timeout: int = 8) -> str:
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                             errors="replace",
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout or ""
+
+
+def port_owner(port: int) -> int | None:
+    if os.name != "nt":
+        return None
+    return parse_netstat_pid(_quiet_run(["netstat", "-ano", "-p", "tcp"]), port)
+
+
+def is_python_process(pid: int) -> bool:
+    """Only a Python process is ever stopped: the port might belong to anything."""
+    if os.name != "nt":
+        return False
+    image = parse_tasklist_image(_quiet_run(
+        ["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"])).lower()
+    return image.startswith(("python", "pyw", "py.exe"))
 
 
 class Launcher:
@@ -63,6 +129,12 @@ class Launcher:
         self._applying = False
         self._update_lock = threading.Lock()
         self._update_cancel = threading.Event()
+        # The App inside our server, once it is running, and what the launch
+        # found out about updating, handed to its monitor for the page.
+        self.app = None
+        self._launch_note: dict = {}
+        self._port_wait_until = 0.0
+        self._old_copy: dict = {}
 
         self.root = tk.Tk()
         self.root.title("CourseForge Design")
@@ -146,6 +218,12 @@ class Launcher:
                                    bg=CARD, fg=MUTED, anchor="w", justify="left",
                                    wraplength=350)
         self.claude_lbl.pack(anchor="w", padx=12, pady=(1, 9))
+        # Shown only when an older copy is still running in the background.
+        self.replace_btn = tk.Button(
+            card, text="Close the old copy and start this one", font=self.f_body,
+            command=self.replace_old_copy, bg="#333a44", fg=INK,
+            activebackground="#3d4652", activeforeground=INK, relief="flat",
+            cursor="hand2", padx=10, pady=4, borderwidth=0)
 
         foot = tk.Frame(self.root, bg=BG)
         foot.pack(fill="x", side="bottom", pady=(0, 14), **pad)
@@ -162,6 +240,21 @@ class Launcher:
     # ----------------------------------------------------------- first run
     def _first_run(self) -> None:
         """Take a newer version if there is one, then launch."""
+        if port_in_use(self.cfg.port):
+            if self.just_updated:
+                # Restarted by an update: the copy that started us is still
+                # letting go of the port. Wait for it rather than attach to it.
+                if not self._port_wait_until:
+                    self._port_wait_until = time.monotonic() + PORT_RELEASE_S
+                if time.monotonic() < self._port_wait_until:
+                    self._set_state(WARN, "Waiting for the previous copy to close…")
+                    self.root.after(250, self._first_run)
+                    return
+            # Something is already serving. Installing under it would change
+            # the files a running server reads, so find out what it is first.
+            self._launched = True
+            self._attach_or_replace()
+            return
         if not self._auto_update_wanted():
             self._launch()
             return
@@ -210,6 +303,11 @@ class Launcher:
             if self._applying:
                 return          # an install under way is waited for
             self._update_cancel.set()
+        if not self.update_status.checked and not self.update_status.error:
+            # No answer at all yet. Said in the page, not only here.
+            self._launch_note = {
+                "reason": "launch_timeout",
+                "detail": f"no answer from GitHub within {AUTO_UPDATE_CHECK_S} s of opening"}
         self._launch()
 
     def _on_auto(self, what: str, payload) -> None:
@@ -217,21 +315,37 @@ class Launcher:
             self._launch()
         elif what == "say":
             self._set_state(WARN, f"Updating: {payload}"[:60])
+        elif what == "restart":
+            # The Update button in the page installed a version; restart into
+            # it. A moment's pause lets the page read that it is coming.
+            self._set_state(WARN, "Updated. Restarting…")
+            rev = str(payload or "yes")
+            self.root.after(1500, lambda: self.restart(just_updated=rev))
         elif what == "done":
             self._applying = False
             if payload.get("ok") and payload.get("restart"):
                 self._set_state(WARN, "Updated. Restarting…")
                 rev = self.update_status.latest or "yes"
+                self._remember_changes(self.update_status)
                 self.root.after(400, lambda: self.restart(just_updated=rev))
                 return
             if not payload.get("ok"):
-                # The Update button stays, so it can be tried again by hand.
+                # The Update button stays, so it can be tried again by hand,
+                # and the page says the same thing in its banner.
+                self._launch_note = {"reason": "install_failed",
+                                     "detail": str(payload.get("message", ""))[:300]}
                 self.version_lbl.config(
                     text=f"version {__version__} \u00b7 the automatic update "
                          f"did not install", fg=BAD)
                 self.claude_lbl.config(text=str(payload.get("message", ""))[:240],
                                        fg=MUTED)
             self._launch()
+
+    def _remember_changes(self, status) -> None:
+        try:
+            update.remember_changes(update.state_path(self.cfg), status)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _launch(self) -> None:
         """Start the server, then offer the optional tools beside it.
@@ -301,11 +415,7 @@ class Launcher:
     # -------------------------------------------------------------- server
     def _start_server(self) -> None:
         if port_in_use(self.cfg.port):
-            self._set_state(WARN, f"Already running on port {self.cfg.port}")
-            self.open_btn.config(state="normal")
-            self.canvas_lbl.config(text="Another copy of CourseForge Design is already running.\n"
-                                        "This window will just open it.", fg=WARN)
-            self.claude_lbl.config(text="Quit the other window to shut the server down.", fg=MUTED)
+            self._attach_or_replace()
             return
         try:
             self.server, _app = build_server(self.cfg)
@@ -314,6 +424,8 @@ class Launcher:
             self.canvas_lbl.config(text=f"Port {self.cfg.port} is unavailable: {exc}", fg=BAD)
             self.claude_lbl.config(text='Change "port" in config.json and try again.', fg=MUTED)
             return
+        self.app = _app
+        self._hand_to_monitor()
 
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -321,7 +433,120 @@ class Launcher:
         self.open_btn.config(state="normal")
         threading.Thread(target=self._checks, daemon=True).start()
         if getattr(self.cfg, "check_updates", True) and not self._update_checked:
+            mon = self._monitor()
+            if mon is not None:
+                mon.expect(update.TIMEOUT * 2 + 10)
             threading.Thread(target=self._check_update, daemon=True).start()
+
+    def _monitor(self):
+        """The server's update monitor, which the page reads, or None."""
+        return getattr(self.app, "updates", None) if self.app is not None else None
+
+    def _hand_to_monitor(self) -> None:
+        """Tell the page what the launch found: the answer, if there was one,
+        and why it did not install, if it did not. And let the page's Update
+        button restart this window into what it installs."""
+        mon = self._monitor()
+        if mon is None:
+            return
+        try:
+            mon.restart_hook = lambda rev: self.events.put(("auto", "restart", rev))
+            answered = self.update_status.checked or bool(self.update_status.error)
+            mon.record(self.update_status if answered else None,
+                       launch=dict(self._launch_note))
+            if self._update_checked and not answered:
+                # The launch-time check is still out; its answer arrives later.
+                mon.expect(update.TIMEOUT * 2 + 10)
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ------------------------------------------------- a copy already running
+    def _attach_or_replace(self) -> None:
+        """Another server holds the port. Open it only if it is this version."""
+        self._set_state(WARN, f"Already running on port {self.cfg.port}")
+        self.open_btn.config(state="normal")
+        self.canvas_lbl.config(text="Another copy of CourseForge Design is already running.\n"
+                                    "Checking which version it is…", fg=WARN)
+        self.claude_lbl.config(text="Quit the other window to shut the server down.", fg=MUTED)
+        threading.Thread(target=self._probe_running, daemon=True,
+                         name="probe-running").start()
+
+    def _probe_running(self) -> None:
+        """Worker thread: is the running copy the one on disk? Touches no Tk."""
+        try:
+            info = update.probe_running(self.cfg.port)
+            disk = update.identify().get("short", "")
+            verdict = update.compare_running(info, disk)
+            verdict["disk"] = disk
+        except Exception:  # noqa: BLE001
+            verdict = {"state": "same", "running": "", "pid": None}
+        self.events.put(("running", "", verdict))
+
+    def _on_running(self, verdict: dict) -> None:
+        self._old_copy = verdict
+        if verdict.get("state") == "none":
+            # It went away while we looked: start our own after all.
+            self._launched = False
+            self._first_run()
+            return
+        if verdict.get("state") == "same":
+            self.canvas_lbl.config(text="Another copy of CourseForge Design is already running.\n"
+                                        "This window will just open it.", fg=WARN)
+            return
+        rev = verdict.get("running") or "an unknown version"
+        self._set_state(BAD, "An older copy is running")
+        self.version_lbl.config(
+            text=f"version {__version__} ({verdict.get('disk') or '?'}) \u00b7 "
+                 f"an older copy ({rev}) is still running", fg=BAD)
+        self.canvas_lbl.config(
+            text="An older copy of CourseForge Design is still running in the "
+                 "background, so Open would show the old version.", fg=BAD)
+        self.claude_lbl.config(
+            text="If another CourseForge Design window is open, press Quit in it. "
+                 "Otherwise press the button below.", fg=MUTED)
+        self.replace_btn.config(state="normal")
+        self.replace_btn.pack(anchor="w", padx=12, pady=(0, 10))
+
+    def replace_old_copy(self) -> None:
+        """Stop the old background copy (a Python process only), then start."""
+        self.replace_btn.config(state="disabled")
+        self._set_state(WARN, "Closing the old copy…")
+        threading.Thread(target=self._replace_worker, daemon=True,
+                         name="replace-old").start()
+
+    def _replace_worker(self) -> None:
+        port = self.cfg.port
+        pid = self._old_copy.get("pid") or port_owner(port)
+        if not pid or pid == os.getpid() or not is_python_process(pid):
+            self.events.put(("replaced", "", {
+                "ok": False, "message": "The old copy could not be found to close. Restart "
+                                        "the computer, then open CourseForge Design again."}))
+            return
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError as exc:
+            self.events.put(("replaced", "", {
+                "ok": False, "message": f"The old copy would not close ({exc}). Restart "
+                                        "the computer, then open CourseForge Design again."}))
+            return
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and port_in_use(port):
+            time.sleep(0.25)
+        self.events.put(("replaced", "", {"ok": not port_in_use(port), "message":
+                         "The old copy did not let go in time. Restart the computer, "
+                         "then open CourseForge Design again."}))
+
+    def _on_replaced(self, result: dict) -> None:
+        if not result.get("ok"):
+            self._set_state(BAD, "The old copy is still running")
+            self.claude_lbl.config(text=str(result.get("message", ""))[:240], fg=BAD)
+            self.replace_btn.config(state="normal")
+            return
+        self.replace_btn.pack_forget()
+        self.canvas_lbl.config(text="Canvas   checking…", fg=MUTED)
+        self.claude_lbl.config(text="Claude   checking…", fg=MUTED)
+        self._launched = False
+        self._first_run()
 
     def _checks(self) -> None:
         try:
@@ -355,14 +580,22 @@ class Launcher:
 
     def _show_update_badge(self, status) -> None:
         self.update_status = status
+        # The page shows the same answer, with the reason in words, as a banner
+        # on every screen. This window is not where anybody is looking.
+        mon = self._monitor()
+        if mon is not None:
+            try:
+                mon.record(status)
+            except Exception:  # noqa: BLE001
+                pass
         # The revision is shown in every case, failures included: it is what
         # says which build someone is on when they report a problem.
         rev = f" ({status.current})" if status.current else ""
         if status.error:
-            # Offline, or GitHub could not be reached. Not worth a badge; the
-            # version line carries it quietly.
+            # Offline, blocked or refused. Said here in a colour that reads as
+            # "look at this", and in the page with the reason in words.
             self.version_lbl.config(text=f"version {__version__}{rev} \u00b7 "
-                                        f"update check failed", fg=MUTED)
+                                        f"update check failed", fg=WARN)
             return
         if self.just_updated and not status.available:
             self.version_lbl.config(
@@ -386,6 +619,12 @@ class Launcher:
                     continue
                 if which == "auto":
                     self._on_auto(colour, text)
+                    continue
+                if which == "running":
+                    self._on_running(text)
+                    continue
+                if which == "replaced":
+                    self._on_replaced(text)
                     continue
                 if which == "setup":
                     try:
@@ -477,6 +716,7 @@ class Launcher:
                 note.config(text=result.get("message") or "The update failed.", fg=BAD)
                 return
             note.config(text=result["message"], fg=OK)
+            self._remember_changes(status)
             go.config(text="Restart now", command=self.restart,
                       bg="#2f6f4f", state="normal")
 

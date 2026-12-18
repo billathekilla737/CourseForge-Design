@@ -76,6 +76,19 @@ class CanvasError(RuntimeError):
         super().__init__(f"Canvas HTTP {status} on {url}{hint}\n{body[:400]}")
 
 
+class CanvasUnreachable(RuntimeError):
+    """This computer could not reach Canvas: timeout, DNS, refused, reset, TLS
+    or proxy. Kept apart from CanvasError (Canvas answered, and said no) so a
+    screen can tell "the network" from "the permissions"."""
+
+    unreachable = True
+
+    def __init__(self, url: str, cause: BaseException):
+        self.url = url
+        self.cause = cause
+        super().__init__(f"Cannot reach Canvas at {url}: {cause}")
+
+
 class CanvasClient(ContentOps, FilesOps, CourseOps):
     """REST + GraphQL client. `scope` decides which endpoints this instance may
     touch (see canvas_policy). Design opens every client with scope="content",
@@ -132,7 +145,7 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
                 last_error = exc
             except (urllib.error.URLError, TimeoutError) as exc:
                 if attempt == tries:
-                    raise RuntimeError(f"Cannot reach Canvas at {url}: {exc}") from None
+                    raise CanvasUnreachable(url, exc) from None
                 last_error = exc
             time.sleep(min(2 ** attempt, 8))
         raise RuntimeError(f"Canvas request failed: {last_error}")
@@ -231,14 +244,23 @@ class CanvasClient(ContentOps, FilesOps, CourseOps):
         admin, which is how the course search knows to stop at enrollments."""
         return [a for a in self.paged("/accounts") if isinstance(a, dict)]
 
+    def course_access(self, course_id) -> dict:
+        """The course with what Canvas says this token may do in it
+        (`permissions`) and whether it has ended (`concluded`). About the
+        course and the caller only; nobody in the course is read."""
+        return self.get(f"/courses/{course_id}", include=["permissions", "concluded", "term"])
+
     def account_courses(self, account_id, search: str, by: str = "course",
-                        limit: int = 25) -> list[dict]:
+                        limit: int = 25, ends_after: str | None = None) -> list[dict]:
         """Courses in an account whose name, code or (by="teacher") teacher
-        matches `search`. Canvas needs at least two characters."""
+        matches `search`. Canvas needs at least two characters. `ends_after`
+        (a date) leaves out courses whose term ended before it, so a search by
+        an instructor's name is not filled with years of past sections."""
         out = []
+        more = {"ends_after": ends_after} if ends_after else {}
         for course in self.paged(
                 f"/accounts/{account_id}/courses", search_term=search,
-                search_by=by, include=["term", "teachers"], per_page=limit):
+                search_by=by, include=["term", "teachers"], per_page=limit, **more):
             if isinstance(course, dict) and course.get("id"):
                 out.append(course)
                 if len(out) >= limit:

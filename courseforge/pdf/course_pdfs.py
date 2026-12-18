@@ -206,6 +206,9 @@ def _meta(f: dict, folders: dict) -> dict:
         "content_type": f.get("content-type") or f.get("content_type") or "application/pdf",
         "updated_at": f.get("updated_at"),
         "url": f.get("url"),
+        "locked": bool(f.get("locked")),
+        "locked_for_user": bool(f.get("locked_for_user")),
+        "hidden": bool(f.get("hidden")),
     }
 
 
@@ -225,6 +228,9 @@ def list_files(app, cid, log=QUIET) -> dict:
     files.sort(key=lambda m: (m["folder"], m["display_name"].lower()))
     data = {"at": now_iso(), "files": files, "folders": folders, "total_files": len(raw)}
     write_json(wd / "files.json", data)
+    # The list reads again, so a note saying it could not be read is out of date.
+    if (last_fetch(app, cid) or {}).get("list_failed"):
+        (wd / LAST_FETCH).unlink(missing_ok=True)
     log("%s among %d files in the course" % (_plural(len(files), "PDF"), len(raw)))
     return {"listed": len(files), "total": len(raw), "at": data["at"]}
 
@@ -243,6 +249,35 @@ def _wanted(app, cid, file_ids=None) -> list[dict]:
 
 # -------------------------------------------------------------------- fetch
 
+LAST_FETCH = "fetch-last.json"
+
+
+def last_fetch(app, cid) -> dict | None:
+    """What the last download could not do, for the page to show."""
+    return read_json(workdir(app, cid) / LAST_FETCH, None)
+
+
+def _log_failure(log, f: dict) -> None:
+    log("   %s%s" % ("%s: " % f["name"] if f.get("name") else "", f["sentence"]))
+    if f.get("detail"):
+        log("      for IT: %s" % f["detail"])
+
+
+def list_failure(app, cid, exc: BaseException, log=QUIET) -> dict:
+    """The file list could not be read: say which kind of failure, keep every
+    original already backed up, and remember it for the page."""
+    wd = workdir(app, cid)
+    failure = canvas_files.classify_failure(exc, "list")
+    log("The course's file list could not be read.")
+    _log_failure(log, {**failure, "name": ""})
+    kept = sum(1 for m in (listed(app, cid).get("files") or [])
+               if (wd / str(m["id"]) / "original.pdf").is_file())
+    outcome = canvas_files.fetch_outcome(downloaded=0, kept=kept, failures=[],
+                                         list_failed=failure, at=now_iso())
+    write_json(wd / LAST_FETCH, outcome)
+    return outcome
+
+
 def fetch(app, cid, log=QUIET, file_ids=None, refresh: bool = True) -> dict:
     """Download every PDF that is not already backed up, six at a time.
 
@@ -253,11 +288,21 @@ def fetch(app, cid, log=QUIET, file_ids=None, refresh: bool = True) -> dict:
     """
     wd = workdir(app, cid)
     if refresh or not listed(app, cid).get("at"):
-        list_files(app, cid, log)
+        try:
+            list_files(app, cid, log)
+        except Exception as exc:  # noqa: BLE001
+            outcome = list_failure(app, cid, exc, log)
+            # What is already backed up can still be fixed.
+            return {"found": 0, "downloaded": 0, "kept": outcome["kept"],
+                    "have": outcome["kept"], "failures": [],
+                    "list_failed": outcome["list_failed"], "outcome": outcome}
     rows = _wanted(app, cid, file_ids)
     if not rows:
         log("no PDFs in this course")
-        return {"found": 0, "downloaded": 0, "kept": 0, "failures": []}
+        outcome = canvas_files.fetch_outcome(downloaded=0, kept=0, failures=[], at=now_iso())
+        write_json(wd / LAST_FETCH, outcome)
+        return {"found": 0, "downloaded": 0, "kept": 0, "have": 0, "failures": [],
+                "list_failed": None, "outcome": outcome}
 
     todo, kept = [], 0
     for m in rows:
@@ -303,10 +348,10 @@ def fetch(app, cid, log=QUIET, file_ids=None, refresh: bool = True) -> dict:
             write_json(sub / "file.json", {**m, "fetched_at": now_iso()})
             log.item(name, "done", "", finished=True)
         except Exception as exc:  # noqa: BLE001
+            f = canvas_files.failure_entry(exc, m["id"], name, ".pdf", m)
             with lock:
-                failures.append({"id": m["id"], "name": name,
-                                 "error": "%s: %s" % (type(exc).__name__, exc)})
-            log.item(name, "error", str(exc)[:80], finished=True)
+                failures.append(f)
+            log.item(name, "error", f["label"].lower(), finished=True)
         with lock:
             done[0] += 1
             log("downloaded %d of %d" % (done[0], len(todo)), done[0], len(todo))
@@ -316,17 +361,27 @@ def fetch(app, cid, log=QUIET, file_ids=None, refresh: bool = True) -> dict:
             list(pool.map(grab, todo))
     _check(cid)
     have = sum(1 for m in rows if (wd / m["id"] / "original.pdf").is_file())
+    failures.sort(key=lambda f: (f["name"] or "").lower())
+    downloaded = len(todo) - len(failures)
+    outcome = canvas_files.fetch_outcome(downloaded=downloaded, kept=kept,
+                                         failures=failures, at=now_iso())
+    write_json(wd / LAST_FETCH, outcome)
     if failures:
-        log("%s could not be downloaded; nothing else is affected. Run this "
-            "again to retry just those." % _plural(len(failures), "PDF"))
-        for f in failures[:10]:
-            log("   %s: %s" % (f["name"], f["error"][:120]))
+        log("%s could not be downloaded; the others are not affected, and Try "
+            "again fetches just those." % _plural(len(failures), "PDF"))
+        if outcome["all_network"]:
+            # The same cause twenty times is one sentence, not twenty.
+            _log_failure(log, {**failures[0], "name": ""})
+        else:
+            for f in failures[:10]:
+                _log_failure(log, f)
     _stamp_timing(wd, "fetch", time.perf_counter() - t0,
-                  {"found": len(rows), "downloaded": len(todo) - len(failures)})
+                  {"found": len(rows), "downloaded": downloaded})
     log("%s backed up on this computer" % _plural(have, "original"))
     classify_all(app, cid, log)
-    return {"found": len(rows), "downloaded": len(todo) - len(failures),
-            "kept": kept, "have": have, "failures": failures}
+    return {"found": len(rows), "downloaded": downloaded,
+            "kept": kept, "have": have, "failures": failures,
+            "list_failed": None, "outcome": outcome}
 
 
 # ------------------------------------------------------------ what is wrong
@@ -1438,6 +1493,7 @@ def state(app, cid) -> dict:
                   ("files", "processed_now", "cached", "wall_seconds",
                    "per_file_avg_seconds", "jobs", "status_counts", "cancelled")},
         "busy": False,
+        "last_fetch": last_fetch(app, cid),
         "summary": _summary_sentence(counts, ls, alt_summary),
     }
 

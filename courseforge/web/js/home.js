@@ -178,6 +178,32 @@ async function refreshHomeFromCanvas() {
 /* By name, course code, teacher, or Canvas course id. The server tries the id,
    then the enrolled list, then Canvas's account course search when this
    designer's account administers a sub-account. Reads only. */
+/* The term box beside a course search. An instructor's name used to bring back
+   every section they had taught for years; the search now keeps to the current
+   and coming terms unless this says otherwise. Shared with Get courses ready. */
+function searchTerms() {
+  return (S.searchTerms && S.searchTerms.length) ? S.searchTerms
+    : [{ value: 'current', label: 'Current and upcoming terms' }, { value: 'all', label: 'All terms' }];
+}
+function termOptions(value) {
+  const want = value || 'current';
+  return searchTerms().map(t =>
+    `<option value="${esc(t.value)}"${t.value === want ? ' selected' : ''}>${esc(t.label)}</option>`).join('');
+}
+function termSelectHtml(id, value) {
+  return `<select id="${id}" class="homeSearchTerm" aria-label="Which terms to search"
+    title="Which terms to search">${termOptions(value)}</select>`;
+}
+/* The full list of terms comes from the server's calendar, once. `sel` is the
+   box to fill when it arrives. */
+function loadSearchTerms(sel, value) {
+  if (S.searchTerms) return;
+  api('/course-search/terms').then(r => {
+    S.searchTerms = (r && r.terms) || [];
+    if (sel && sel.isConnected) sel.innerHTML = termOptions(sel.value || value);
+  }).catch(() => {});
+}
+
 function renderSearch() {
   const host = $('#pickerSearch');
   if (!host) return;
@@ -188,11 +214,18 @@ function renderSearch() {
         <input type="search" id="homeSearchQ" autocomplete="off" spellcheck="false"
           placeholder="Course name, code like ENG 1113, instructor, or paste the course's Canvas link"
           value="${esc(last.q || '')}">
+        ${termSelectHtml('homeSearchTerm', S.searchTerm)}
         <button class="btn primary" type="submit" id="homeSearchGo">Search</button>
       </div>
     </form>
     <div id="homeSearchOut" aria-live="polite"></div>`;
   $('#homeSearchForm').onsubmit = ev => { ev.preventDefault(); runSearch($('#homeSearchQ').value); };
+  const term = $('#homeSearchTerm');
+  term.onchange = () => {
+    S.searchTerm = term.value;
+    if ($('#homeSearchQ').value.trim()) runSearch($('#homeSearchQ').value);   // the same search, other terms
+  };
+  loadSearchTerms(term, S.searchTerm);
   if (last.result) paintSearch(last.result);
 }
 
@@ -206,7 +239,8 @@ async function runSearch(q) {
   out.innerHTML = '<p class="hint">Searching Canvas…</p>';
   const seq = (S.searchSeq = (S.searchSeq || 0) + 1);
   try {
-    const result = await api('/course-search?q=' + encodeURIComponent(q));
+    const result = await api('/course-search?q=' + encodeURIComponent(q)
+      + '&term=' + encodeURIComponent(S.searchTerm || 'current'));
     if (seq !== S.searchSeq) return;
     S.search = { q, result };
     paintSearch(result);

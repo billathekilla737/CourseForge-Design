@@ -30,7 +30,7 @@ from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs, urlparse
 
 from . import (areas, audit, confirm, coursenames, humanize, llm, machine,
-               routing, statesync, terms)
+               routing, statesync, terms, update)
 from .canvas import CanvasClient, CanvasError
 from . import config
 from .config import Config
@@ -377,6 +377,14 @@ class App:
         self.humanize_refresh = humanize.Refresher(cfg)
         if humanize.auto_update_enabled(cfg):
             self.humanize_refresh.start()
+        # Whether this copy of the app is current, asked of GitHub on a thread
+        # and kept here for the page's version line and banner. A monitor that
+        # cannot be built is no reason to keep the app from starting.
+        try:
+            self.updates = update.Monitor(cfg)
+        except Exception as exc:  # noqa: BLE001
+            log_server_error(exc, getattr(cfg, "data_dir", None))
+            self.updates = None
         # The areas hang their state and routes off the App here.
         self.area_status: dict = {}
         areas.install_all(self)
@@ -447,6 +455,38 @@ class App:
     def check_claude(self) -> dict:
         self._doctor = llm.doctor()
         return self._doctor
+
+    # ------------------------------------------------------- this copy's version
+    def version(self, refresh: bool = False) -> dict:
+        """The version line, the update banner and "what changed". Never raises,
+        never waits on GitHub: a due check starts on a thread and the answer
+        shows on the page's next ask."""
+        if self.updates is None:
+            from . import __version__
+            return {"version": __version__, "label": f"Version {__version__}",
+                    "check": {"state": "problem", "reason": "check_failed",
+                              "title": update.REASONS["check_failed"][0],
+                              "todo": update.REASONS["check_failed"][1], "detail": ""},
+                    "stale_server": False}
+        return self.updates.snapshot(refresh=refresh)
+
+    def start_update(self) -> dict:
+        """The Update button in the page. Refused while work is running, because
+        the restart that follows would end it."""
+        if self.updates is None:
+            return {"ok": False, "message": "Updating is not available in this copy."}
+        running = [j for j in list(getattr(self.jobs, "_jobs", {}).values())
+                   if j.get("state") == "running"]
+        if running:
+            return {"ok": False, "started": False,
+                    "message": "Something is still running. Let it finish (or stop "
+                               "it), then press Update: the app restarts to update."}
+        return self.updates.start_update()
+
+    def version_seen(self, body: dict) -> dict:
+        if self.updates is None:
+            return {"ok": True}
+        return self.updates.mark_changed(dismissed=bool((body or {}).get("dismissed")))
 
     def set_settings(self, changes: dict) -> dict:
         """Change a runtime setting from the page and persist it to config.json.
@@ -710,11 +750,18 @@ def make_handler(app: App):
             is_health = method == "GET" and parts[1:] == ["health"]
             if is_health:
                 return True
+            # Which version this server runs: open without the page key, so a
+            # launcher can ask a copy that is already running, and a page that
+            # is waiting out a restart can see the new copy come up. The Host
+            # check below still applies, so no other website can read it.
+            is_version = method == "GET" and parts[1:] == ["version"]
             if not api_host_allowed(self.headers.get("Host") or "", self._listen_port()):
                 self._json({"error": "This request did not target the CourseForge "
                                      "Design server on this machine, so it was "
                                      "refused."}, 403)
                 return False
+            if is_version:
+                return True
             is_permission = method == "POST" and parts[1:] == ["assistant", "permission"]
             if is_permission and self._hook_secret_ok(body):
                 return True
@@ -914,6 +961,9 @@ def make_handler(app: App):
                 # /api/health
                 if parts[1:] == ["health"]:
                     return self._json(app.health())
+                # /api/version[?refresh=1]
+                if parts[1:] == ["version"]:
+                    return self._json(app.version(refresh))
                 # /api/setup
                 if parts[1:] == ["setup"]:
                     return self._json(app.setup_state())
@@ -972,6 +1022,13 @@ def make_handler(app: App):
             try:
                 if parts[1:] == ["settings"]:
                     return self._json(app.set_settings(body))
+                # /api/version/update   -- the Update button in the banner
+                if parts[1:] == ["version", "update"]:
+                    out = app.start_update()
+                    return self._json(out, 200 if out.get("ok") else 409)
+                # /api/version/seen  {dismissed}   -- "what changed" was read
+                if parts[1:] == ["version", "seen"]:
+                    return self._json(app.version_seen(body))
                 # /api/jobs/<id>/stop   -- Stop on the progress chip
                 if len(parts) == 4 and parts[1] == "jobs" and parts[3] == "stop":
                     out = app.jobs.stop(parts[2])

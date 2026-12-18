@@ -126,8 +126,10 @@
     mem.rest = rest || [];
     mem.stepped = false;
 
+    mem.noteKey = undefined;
     host.innerHTML = `<p class="docsBlurb">${esc(kind.blurb)}</p>
       <div class="docsVerbs" id="docsVerbs"></div>
+      <div id="docsFetchNote"></div>
       <div id="docsGw"></div>`;
     docsEnsureTab(courseId, kindId);
     docsRenderVerbs(courseId, kind);
@@ -691,7 +693,38 @@
           verb: swap ? 'Yes, replace them' : 'Yes, upload them' });
     };
 
+    /* What the last Fetch and scan could not do. The server keeps it
+       (state.last_fetch), so it survives the poll and a reload: which files,
+       grouped by why, and a button that fetches only those again. */
+    const retry = o => {
+      const ids = o.list_failed ? [] : (o.retry_ids || []);
+      const n = ids.length;
+      runJob(n ? 'Trying the ' + n + ' again' : 'Fetching and scanning again',
+        () => api(docsBase(courseId, kind.id) + '/fetch', { body: n ? { file_ids: ids } : {} }),
+        res => {
+          const out = (res && res.outcome) || {};
+          setStatus(firstLine(out.headline || 'fetched'), out.ok ? 'ok' : 'err');
+          if (out.ok) announce(out.headline || 'Fetched');
+          gw.refresh();
+        });
+    };
+    const paintNote = () => {
+      const box = document.getElementById('docsFetchNote');
+      if (!box || !gw.state) return;
+      const o = gw.state.last_fetch || null;
+      const key = o ? [o.at, o.failed, o.list_failed ? 1 : 0].join('|') : '';
+      if (box.dataset.key === key) return;
+      const fresh = mem.noteKey !== undefined && mem.noteKey !== key;
+      mem.noteKey = key;
+      box.dataset.key = key;
+      box.innerHTML = docsFetchNoteHtml(o);
+      const b = box.querySelector('[data-fetch-retry]');
+      if (b) b.onclick = () => retry(o);
+      if (fresh && o && !o.ok) announce(o.headline + (o.all_network ? ' ' + o.network_sentence : ''));
+    };
+
     const polish = () => {
+      paintNote();
       /* The state here carries no step, so the gateway would open at List
          every time even when the scanning is long done. Once, on the first
          state that arrives, pick up where the work actually is. */
@@ -733,6 +766,42 @@
     const watch = new MutationObserver(polish);
     watch.observe(root, { childList: true, subtree: true, characterData: true });
     onLeave(() => watch.disconnect());
+  }
+
+  /* The note after a fetch that could not do everything. One sentence per
+     reason, the files under it, and the technical line for IT in small type
+     under each. A network failure for every file is said once. */
+  function docsFetchNoteHtml(o) {
+    if (!o || o.ok) return '';
+    const tech = d => (d ? `<span class="fetchTech">For IT: ${esc(d)}</span>` : '');
+    if (o.list_failed) {
+      const f = o.list_failed;
+      return `<div class="callout${f.cls === 'denied' ? ' bad' : ''} fetchNote">
+        <p class="fetchHead"><b>${esc(o.headline)}</b></p>
+        <p>${esc(f.sentence)}</p>${tech(f.detail)}
+        <p class="fetchActs"><button class="btn" type="button" data-fetch-retry>Try again</button></p></div>`;
+    }
+    const m = o.failed || 0;
+    const groups = o.groups || [];
+    let body;
+    if (o.all_network) {
+      const all = groups.flatMap(g => g.files || []);
+      body = `<p>${esc(o.network_sentence || '')}</p>${tech(all[0] && all[0].detail)}
+        <details class="fetchWhich"><summary>Which ${m === 1 ? 'file' : m + ' files'}</summary>
+        <ul>${all.map(f => `<li>${esc(f.name)}</li>`).join('')}</ul></details>`;
+    } else {
+      body = groups.map(g => `<div class="fetchGroup">
+        <p class="fetchGroupHead"><b>${esc(g.label)}</b> (${g.count})</p>
+        ${g.sentence ? `<p>${esc(g.sentence)}</p>` : ''}
+        <ul>${(g.files || []).map(f => `<li><b>${esc(f.name)}</b>${g.sentence ? '' : ': ' + esc(f.sentence)}${tech(f.detail)}</li>`).join('')}</ul>
+      </div>`).join('');
+    }
+    return `<div class="callout fetchNote">
+      <p class="fetchHead"><b>${esc(o.headline)}</b>${o.downloaded || o.kept
+        ? ' The ones that came down stay on this computer and are not downloaded again.' : ''}</p>
+      ${body}
+      <p class="fetchActs"><button class="btn" type="button" data-fetch-retry>${m === 1 ? 'Try that file again' : 'Try the ' + m + ' again'}</button></p>
+    </div>`;
   }
 
   /* --------------------------------------------------------------- small */

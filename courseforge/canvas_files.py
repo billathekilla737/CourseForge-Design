@@ -42,6 +42,266 @@ DOC_TYPES = {
 }
 
 
+# --------------------------------------------------------------- why it failed
+# A download or a file list can fail in many ways, and the person at the
+# screen needs to know only which of four it was, because each has a different
+# next step: ask for access, check the Wi-Fi, look at the file, or wait.
+#
+#   denied   Canvas said no: 401/403, or a file locked or hidden from this account
+#   network  this computer could not reach Canvas: timeout, DNS, refused, reset, TLS, proxy
+#   file     the file itself: gone since listed, empty, cut short, not what its name says, too big
+#   busy     Canvas is rate limiting or erroring: 429, 5xx
+#
+# Each failure carries a plain sentence an instructor can read and a `detail`
+# line for IT ("HTTP 403 from /api/v1/courses/12/files"). Neither ever holds a
+# stack trace, a raw exception as the sentence, or a URL's query string (a
+# Canvas download link carries its access verifier there).
+
+DENIED, NETWORK, FILE, BUSY = "denied", "network", "file", "busy"
+FAIL_CLASSES = (DENIED, NETWORK, FILE, BUSY)
+CLASS_LABELS = {
+    DENIED: "Not allowed",
+    NETWORK: "Could not reach Canvas",
+    FILE: "A problem with the file",
+    BUSY: "Canvas is busy",
+}
+# A document bigger than this is not something to scan on a shared screen.
+FILE_LIMIT = 500 * 1024 * 1024
+
+_KIND_WORDS = {".pdf": "PDF", ".pptx": "PowerPoint file", ".docx": "Word document",
+               ".xlsx": "Excel file", ".ppt": "PowerPoint file", ".doc": "Word document",
+               ".xls": "Excel file"}
+
+
+def _sentence(cls: str, reason: str, where: str, ext: str = "") -> str:
+    if cls == DENIED:
+        if where == "list":
+            return ("Canvas would not let this account open the course's Files area, so no "
+                    "files could be listed. Its permissions may have changed: ask the "
+                    "instructor or a Canvas admin to check this account's access to Files "
+                    "in this course.")
+        return ("Canvas would not let this account download this file. It may be locked, "
+                "hidden, or open only on certain dates: check it in the course's Files area.")
+    if cls == NETWORK:
+        return ("This computer could not reach Canvas. The network (Wi-Fi, VPN or a proxy) "
+                "is the likely cause; nothing is wrong with the course or its files.")
+    if cls == BUSY:
+        return "Canvas is busy or having trouble right now. Try again in a minute."
+    what = _KIND_WORDS.get((ext or "").lower(), "document")
+    return {
+        "gone": ("This file is no longer in Canvas: it was moved or deleted after the list "
+                 "was read. Refresh the file list."),
+        "empty": ("Canvas sent an empty file (0 bytes). Open it in Canvas to check it; it "
+                  "may need uploading again."),
+        "short": ("The download stopped before the whole file arrived. Try again; if it "
+                  "keeps happening, the connection is dropping out."),
+        "not_type": (f"This file is not really a {what} inside, even though its name says "
+                     f"it is, so it cannot be scanned. Open it in Canvas to see what it is."),
+        "too_large": "This file is too large to download and scan here.",
+        "local": ("This computer could not save the file. Its disk may be full, or the "
+                  "folder may not be writable."),
+    }.get(reason, "This file downloaded but could not be opened or read. It may be damaged "
+                  "or saved in an unusual way.")
+
+
+def short_url(url: str | None) -> str:
+    """A URL fit for a screenshot: path only, never the query (verifiers)."""
+    if not url:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(str(url))
+    except ValueError:
+        return ""
+    return parts.path or parts.netloc or ""
+
+
+def _host(url: str | None) -> str:
+    try:
+        return urllib.parse.urlsplit(str(url or "")).hostname or ""
+    except ValueError:
+        return ""
+
+
+class DownloadError(RuntimeError):
+    """A download that did not happen, with its class already decided."""
+
+    def __init__(self, cls: str, reason: str, detail: str, name: str = ""):
+        self.cls = cls if cls in FAIL_CLASSES else FILE
+        self.reason = reason
+        self.detail = detail
+        super().__init__(f"could not download {name or 'the file'}: {detail}")
+
+
+def _http_class(status: int, body: str = "") -> tuple[str, str]:
+    if status == 403 and "rate limit" in (body or "").lower():
+        return BUSY, "rate_limited"
+    if status in (401, 403):
+        return DENIED, "http"
+    if status == 404:
+        return FILE, "gone"
+    if status in (407, 408):
+        return NETWORK, "proxy" if status == 407 else "timeout"
+    if status == 429 or status >= 500:
+        return BUSY, "http"
+    if status in (301, 302, 303, 307, 308):
+        # A redirect nobody could follow: Canvas sending an anonymous request
+        # to its login page is the usual one.
+        return DENIED, "redirect"
+    return BUSY, "http"
+
+
+def _network_words(exc: BaseException) -> str:
+    import socket
+    import ssl
+    reason = getattr(exc, "reason", None) or exc
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return "timed out"
+    if isinstance(reason, socket.gaierror):
+        return "the name could not be looked up (DNS)"
+    if isinstance(reason, ConnectionRefusedError):
+        return "the connection was refused"
+    if isinstance(reason, ConnectionResetError):
+        return "the connection was reset"
+    if isinstance(reason, ssl.SSLError):
+        return "the secure connection (TLS) failed"
+    text = str(reason)
+    if "tunnel" in text.lower() or "proxy" in text.lower():
+        return "the proxy refused the connection"
+    return "the connection failed"
+
+
+def classify_failure(exc: BaseException, where: str = "file", ext: str = "",
+                     url: str | None = None) -> dict:
+    """Which of the four classes a failure is, the sentence for it, and a
+    one-line detail for IT. `where` is "list" for the course file list and
+    "file" for one download or scan."""
+    import http.client
+    import socket
+    import ssl
+    from . import canvas_policy as _policy
+
+    cls, reason, detail = FILE, "unreadable", ""
+    status = getattr(exc, "status", None) if not isinstance(exc, urllib.error.HTTPError) else exc.code
+    if isinstance(exc, DownloadError):
+        cls, reason, detail = exc.cls, exc.reason, exc.detail
+    elif isinstance(exc, urllib.error.HTTPError) or (isinstance(status, int) and hasattr(exc, "url")):
+        body = getattr(exc, "body", "") or ""
+        cls, reason = _http_class(int(status), body)
+        where_url = getattr(exc, "url", None) or getattr(exc, "filename", None) or url
+        detail = f"HTTP {status} from {short_url(where_url) or _host(where_url)}"
+    elif isinstance(exc, _policy.PolicyDenied):
+        cls, reason, detail = DENIED, "policy", str(exc).splitlines()[0][:200]
+    elif isinstance(exc, http.client.IncompleteRead):
+        cls, reason = FILE, "short"
+        detail = f"the connection closed after {len(exc.partial)} bytes"
+    elif getattr(exc, "unreachable", False) or isinstance(
+            exc, (urllib.error.URLError, TimeoutError, socket.timeout, ConnectionError,
+                  ssl.SSLError, socket.gaierror, http.client.HTTPException)):
+        cls, reason = NETWORK, "unreachable"
+        target = getattr(exc, "url", None) or url
+        detail = f"{_network_words(getattr(exc, 'cause', None) or exc)} reaching " \
+                 f"{_host(target) or 'Canvas'}"
+    elif isinstance(exc, OSError):
+        cls, reason = FILE, "local"
+        detail = (exc.strerror or str(exc) or type(exc).__name__)[:200]
+    elif isinstance(exc, ValueError) and "url" in str(exc).lower():
+        cls, reason, detail = DENIED, "no_url", "Canvas gave no download link for this file"
+    else:
+        first = (str(exc).strip().splitlines() or [""])[0]
+        detail = (f"{type(exc).__name__}: {first}" if first else type(exc).__name__)[:200]
+    if cls == DENIED and where != "list":
+        where = "file"
+    return {"cls": cls, "label": CLASS_LABELS[cls], "reason": reason,
+            "sentence": _sentence(cls, reason, where, ext), "detail": detail,
+            "where": where}
+
+
+def sniff_problem(path: Path, ext: str) -> tuple[str, str, str] | None:
+    """(class, reason, detail) if the bytes are not what the name says.
+
+    The one that matters most: Canvas answering a download with its own HTML
+    sign-in page, status 200. That is a permission problem dressed as a file.
+    """
+    ext = (ext or "").lower()
+    if ext not in DOC_EXT:
+        return None
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(2048)
+    except OSError:
+        return None
+    lead = head.lstrip()[:512].lower()
+    if lead.startswith(b"<") and (b"<html" in lead or b"<!doctype" in lead):
+        return DENIED, "login_page", "Canvas answered with a web page instead of the file"
+    if ext == ".pdf" and b"%PDF" not in head[:1024]:
+        return FILE, "not_type", "the file does not start like a PDF"
+    if ext in (".pptx", ".docx", ".xlsx") and not head.startswith(b"PK"):
+        return FILE, "not_type", f"the file is not a {ext} (zip) package"
+    return None
+
+
+def failure_entry(exc: BaseException, file_id, name: str, ext: str = "",
+                  meta: dict | None = None) -> dict:
+    """One file that was not downloaded or scanned, as the result carries it."""
+    info = classify_failure(exc, "file", ext)
+    meta = meta or {}
+    if info["cls"] == DENIED and (meta.get("locked") or meta.get("locked_for_user")):
+        info["detail"] = (info["detail"] + "; " if info["detail"] else "") + \
+            "Canvas lists this file as locked"
+    elif info["cls"] == DENIED and meta.get("hidden"):
+        info["detail"] = (info["detail"] + "; " if info["detail"] else "") + \
+            "Canvas lists this file as hidden"
+    return {"id": str(file_id), "name": name, **info,
+            # The old key, for anything that still prints `error`: now the sentence.
+            "error": info["sentence"]}
+
+
+_GROUP_ORDER = (NETWORK, DENIED, BUSY, FILE)
+
+
+def fetch_outcome(*, downloaded: int, kept: int, failures: list[dict],
+                  list_failed: dict | None = None, scanned: int | None = None,
+                  at: str = "") -> dict:
+    """What the page shows after a fetch: a headline, the failures grouped by
+    class, and the ids a "Try again" button sends back."""
+    m = len(failures)
+    files = lambda n: "%d file%s" % (n, "" if n == 1 else "s")  # noqa: E731
+    groups = []
+    for cls in _GROUP_ORDER:
+        mine = [f for f in failures if f.get("cls") == cls]
+        if not mine:
+            continue
+        groups.append({
+            "cls": cls, "label": CLASS_LABELS[cls], "count": len(mine),
+            # One sentence for the group, except "the file", where each file
+            # has its own reason (gone, empty, not what its name says...).
+            "sentence": None if cls == FILE else mine[0]["sentence"],
+            "files": [{k: f.get(k) for k in ("id", "name", "reason", "sentence", "detail")}
+                      for f in mine],
+        })
+    all_network = bool(m) and all(f.get("cls") == NETWORK for f in failures)
+    if list_failed:
+        headline = "The course's file list could not be read, so nothing was downloaded."
+        if kept:
+            headline += " The %s already on this computer %s still here." % (
+                files(kept), "is" if kept == 1 else "are")
+    elif m:
+        headline = "%s downloaded, %d could not be." % (files(downloaded), m)
+        if kept:
+            headline += " %s already on this computer." % files(kept)
+    else:
+        headline = "%s downloaded%s; nothing failed." % (
+            files(downloaded), ", %d already on this computer" % kept if kept else "")
+    return {
+        "at": at, "ok": not m and not list_failed, "headline": headline,
+        "downloaded": downloaded, "kept": kept, "failed": m,
+        "scanned": scanned, "list_failed": list_failed, "groups": groups,
+        "all_network": all_network,
+        "network_sentence": (failures[0]["sentence"] if all_network else None),
+        "retry_ids": [f["id"] for f in failures],
+    }
+
+
 def file_ext(meta: dict) -> str:
     """The extension a Canvas file record really has, by name first, type second."""
     name = (meta.get("display_name") or meta.get("filename") or "").lower()
@@ -123,14 +383,28 @@ class FilesOps:
         Pre-signed URLs (S3/CloudFront) reject a bearer token, so the first try
         is unauthenticated; the token is only attached when the URL is on the
         Canvas host itself.
+
+        Every failure is raised as a DownloadError whose `cls` says which of
+        the four kinds it was (see classify_failure), so the screen can say
+        "not allowed" or "the network" rather than an exception's name.
         """
         dest = Path(dest)
+        ext = dest.suffix.lower()
+        # Only course documents are capped; an export cartridge may be bigger.
+        limit = FILE_LIMIT if ext in DOC_EXT else 0
+        if not url:
+            # Canvas leaves the link out of a file locked or hidden from this account.
+            raise DownloadError(DENIED, "no_url", "Canvas gave no download link for this file "
+                                "(locked or hidden from this account)", dest.name)
+        if limit and expect_size and int(expect_size) > limit:
+            raise DownloadError(FILE, "too_large", f"{int(expect_size)} bytes, over the "
+                                f"{FILE_LIMIT // (1024 * 1024)} MB limit", dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".part")
         if canvas_policy.same_host(self.base, url):
             canvas_policy.check_scope(self.scope, "GET", url)
         attempts = [False] + ([True] if canvas_policy.same_host(self.base, url) else [])
-        errors: list[str] = []
+        last: BaseException | None = None
         for use_token in attempts:
             try:
                 try:
@@ -143,6 +417,9 @@ class FilesOps:
                         raise
                 with resp:
                     declared = resp.headers.get("Content-Length")
+                    if limit and declared and declared.isdigit() and int(declared) > limit:
+                        raise DownloadError(FILE, "too_large", f"{declared} bytes, over the "
+                                            f"{FILE_LIMIT // (1024 * 1024)} MB limit", dest.name)
                     total = 0
                     with open(part, "wb") as fh:
                         while True:
@@ -151,24 +428,40 @@ class FilesOps:
                                 break
                             fh.write(chunk)
                             total += len(chunk)
+                            if limit and total > limit:
+                                raise DownloadError(FILE, "too_large", f"over the "
+                                                    f"{FILE_LIMIT // (1024 * 1024)} MB limit",
+                                                    dest.name)
                 want = expect_size if expect_size else (int(declared) if declared else None)
-                if total == 0 or (want is not None and total != want):
-                    errors.append(f"short download: got {total} bytes, expected {want}")
-                    part.unlink(missing_ok=True)
+                if total == 0:
+                    last = DownloadError(FILE, "empty", "Canvas sent 0 bytes", dest.name)
+                    continue
+                if want is not None and total != int(want):
+                    last = DownloadError(FILE, "short", f"got {total} bytes, expected {want}",
+                                         dest.name)
+                    continue
+                bad = sniff_problem(part, ext)
+                if bad:
+                    last = DownloadError(bad[0], bad[1], bad[2], dest.name)
                     continue
                 os.replace(part, dest)
                 return dest
-            except urllib.error.HTTPError as exc:
-                errors.append(f"HTTP {exc.code}{' with token' if use_token else ''}")
+            except DownloadError as exc:
+                last = exc
+                if exc.reason == "too_large":
+                    break
             except Exception as exc:  # noqa: BLE001
-                errors.append(f"{type(exc).__name__}: {exc}")
+                last = exc
             finally:
                 if part.exists():
                     try:
                         part.unlink()
                     except OSError:
                         pass
-        raise RuntimeError(f"could not download {dest.name} ({'; '.join(errors)})")
+        if isinstance(last, DownloadError):
+            raise last
+        info = classify_failure(last or RuntimeError("no attempt was made"), "file", ext, url)
+        raise DownloadError(info["cls"], info["reason"], info["detail"], dest.name) from last
 
     # -------------------------------------------------------------- upload
     # Canvas takes three steps, and they want different treatment when you are

@@ -60,7 +60,20 @@ def picker_refresh(req):
 def course_search(req):
     """Find a course to work on: `?q=` a name, a course code, a teacher's
     name, or a Canvas course id. Reads only."""
-    return search_courses(req.app, req.q("q") or "")
+    return search_courses(req.app, req.q("q") or "", term=req.q("term") or "current")
+
+
+@route("GET", "/api/course-search/terms", area="hub")
+def course_search_terms(req):  # noqa: ARG001
+    """What the term box beside a course search offers. From the calendar; reads nothing."""
+    return {"terms": term_choices(), "default": TERM_CURRENT}
+
+
+@route("GET", "/api/courses/{cid}/access", area="hub")
+def access(req):
+    """Whether Canvas will take changes to this course from this account. One
+    small read of the course itself; `?fresh=1` asks again."""
+    return course_access(req.app, req.params["cid"], fresh=bool(req.q("fresh")))
 
 
 @route("GET", "/api/courses/{cid}/hub", area="hub")
@@ -264,15 +277,49 @@ def course_from_link(app, q: str) -> dict | None:
     return {"id": cid}
 
 
-def search_courses(app, q: str) -> dict:
+TERM_CURRENT, TERM_ALL = "current", "all"
+
+
+def term_choices() -> list[dict]:
+    """What the term box offers, in the order a person reaches for them."""
+    return ([{"value": TERM_CURRENT, "label": "Current and upcoming terms"}]
+            + [{"value": t["code"], "label": t["label"]} for t in terms.recent()]
+            + [{"value": TERM_ALL, "label": "All terms"}])
+
+
+def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
     """A course id, then the enrolled list, then each administered account's
     own search by course and by teacher. Every step reads only, through the
-    content-scoped client, so a search can never return a roster."""
+    content-scoped client, so a search can never return a roster.
+
+    `term` keeps the answer to the terms a visit is about: "current" (the
+    default) is this term and the ones coming, a code such as "202630" is that
+    term alone, and "all" is everything. Without it an instructor's name
+    brought back every section they had taught for years, and the handful that
+    mattered were somewhere in the pile or cut off the end of it. A course id
+    or a pasted link names one course outright and is never filtered."""
     q = (q or "").strip()
     if len(q) < 2 and not q.isdigit():
         raise HTTPError(400, "Type at least two letters of a course name, code or teacher.")
+    term = (term or TERM_CURRENT).strip().lower()
+    if term not in (TERM_CURRENT, TERM_ALL) and terms.parse_code(term) != term:
+        term = TERM_CURRENT
+    now = terms.current_code()
+    # Asked of Canvas as well as checked here: the limit on how many courses
+    # come back is spent on the ones that can match, not on 2019.
+    ends_after = None if term == TERM_ALL else terms.first_day(now if term == TERM_CURRENT else term).isoformat()
     out: dict[str, dict] = {}
     notes: list[str] = []
+    older = [0]
+
+    def fits(row) -> bool:
+        if term == TERM_ALL:
+            return True
+        code = row.get("term_code")
+        if term == TERM_CURRENT:
+            # No code at all is a sandbox or an undated shell: kept, there are few.
+            return not code or int(code) >= int(now)
+        return code == term
 
     # A link copied from the browser's address bar while the course is open
     # in Canvas: the instructor's surest way of saying which shell they mean.
@@ -288,14 +335,19 @@ def search_courses(app, q: str) -> dict:
         return {"q": q, "courses": [row], "admin": False, "notes": [], "link": True,
                 "direct": row.get("id")}
 
-    def add(row):
+    def add(row, named=False):
         key = str(row.get("id"))
-        if key and key not in out and len(out) < SEARCH_LIMIT:
+        if not key or key in out:
+            return
+        if not named and not fits(row):
+            older[0] += 1
+            return
+        if len(out) < SEARCH_LIMIT:
             out[key] = row
 
     if q.isdigit():
         try:
-            add(_row(app.client.course(q), "id"))
+            add(_row(app.client.course(q), "id"), named=True)
         except Exception:  # noqa: BLE001
             notes.append(f"No course {q} that your account can open.")
 
@@ -318,12 +370,82 @@ def search_courses(app, q: str) -> dict:
     for account in accounts[:5]:
         for by in ("course", "teacher"):
             try:
-                for c in app.client.account_courses(account["id"], q, by=by,
-                                                    limit=SEARCH_LIMIT):
+                for c in app.client.account_courses(
+                        account["id"], q, by=by, ends_after=ends_after,
+                        limit=SEARCH_LIMIT if term in (TERM_CURRENT, TERM_ALL) else SEARCH_LIMIT * 4):
                     add(_row(c, f"account:{by}"))
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"{account.get('name') or account['id']}: {str(exc).splitlines()[0][:160]}")
-    return {"q": q, "courses": list(out.values()), "admin": bool(accounts), "notes": notes}
+    # Newest term first, then by name: the order a person scans for "this fall's".
+    rows = sorted(out.values(), key=lambda r: (-(r.get("term_sort") if isinstance(r.get("term_sort"), int)
+                                                 else terms.OTHER_SORT), str(r.get("title") or r.get("name") or "").lower()))
+    if term != TERM_ALL and not rows:
+        which = "the current or coming terms" if term == TERM_CURRENT else terms.label_for(term)
+        notes.insert(0, f"Nothing in {which} matches. Choose All terms to look further back.")
+    elif term != TERM_ALL and older[0]:
+        notes.append(f"{older[0]} from other terms {'is' if older[0] == 1 else 'are'} not shown. "
+                     "Choose All terms to see them.")
+    return {"q": q, "courses": rows, "admin": bool(accounts), "notes": notes,
+            "term": term, "terms": term_choices(), "older": older[0]}
+
+
+# ----------------------------------------------------------------- access
+# Whether Canvas will take changes to a course from this account, asked when
+# the course is opened rather than found out at "Apply to Canvas" after an
+# hour's work. A designer can often open a course on another campus and not
+# change it. One read of the course itself; nobody in it is read.
+ACCESS_TTL_S = 600
+_ACCESS: dict = {}
+
+VIEW_ONLY = ("Canvas says your account can look at this course but cannot change it, so Apply, Upload "
+             "and Put it in Canvas will be refused here. This usually means the course belongs to "
+             "another campus. You can still check it and prepare fixes on this computer; to send them, "
+             "ask that campus's designer, or have your account added to the course.")
+ENDED = ("This course has ended in Canvas and your account cannot change it now. You can still check it "
+         "and prepare fixes on this computer, but nothing can be sent until the course is reopened.")
+CLOSED = ("Your Canvas account cannot open this course. Check that it is the right course and that your "
+          "account has been given it.")
+
+
+def course_access(app, cid, fresh: bool = False) -> dict:
+    """{can_edit: True | False | None, kind, sentence, detail}. None means it
+    could not be found out (no network, or Canvas did not say): nothing is
+    claimed then, and the page shows no warning."""
+    import time
+    key = (str(getattr(getattr(app, "cfg", None), "base_url", "") or ""), str(cid))
+    hit = _ACCESS.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < ACCESS_TTL_S:
+        return hit[1]
+    out = {"course_id": str(cid), "can_edit": None, "kind": "unknown", "sentence": "", "detail": ""}
+    try:
+        c = app.client.course_access(cid)
+    except Exception as exc:  # noqa: BLE001 -- a check must never break the page it sits on
+        status = getattr(exc, "status", None)
+        if status in (403, 404) and "Rate Limit" not in str(getattr(exc, "body", "") or ""):
+            out.update(can_edit=False, kind="closed", sentence=CLOSED,
+                       detail=f"Canvas answered HTTP {status} for course {cid}.")
+        else:
+            out["detail"] = str(exc).splitlines()[0][:200]
+            return out                                  # not known: not remembered either
+    else:
+        perms = c.get("permissions") if isinstance(c, dict) else None
+        if isinstance(perms, dict) and perms:
+            # The two rights Canvas reports for a course. An account that may add
+            # neither a discussion nor an announcement is looking, not editing.
+            can = any(bool(perms.get(k)) for k in ("create_discussion_topic", "create_announcement"))
+            ended = bool(c.get("concluded")) or c.get("workflow_state") == "completed"
+            if can:
+                out.update(can_edit=True, kind="ok")
+            elif ended:
+                out.update(can_edit=False, kind="ended", sentence=ENDED,
+                           detail="Canvas reports the course as concluded.")
+            else:
+                out.update(can_edit=False, kind="view_only", sentence=VIEW_ONLY,
+                           detail="Canvas reports no right to add content for this account.")
+        else:
+            return out                                  # Canvas did not say
+    _ACCESS[key] = (time.monotonic(), out)
+    return out
 
 
 @route("POST", "/api/course-search/open", area="hub")
@@ -333,7 +455,8 @@ def course_search_open(req):
     if not body.get("id"):
         raise HTTPError(400, "No course given.")
     remember_found(req.app, body)
-    return {"ok": True}
+    # Said now, when the course is added, not at Apply after the work is done.
+    return {"ok": True, "access": course_access(req.app, body["id"])}
 
 
 # ------------------------------------------------------------------ the hub

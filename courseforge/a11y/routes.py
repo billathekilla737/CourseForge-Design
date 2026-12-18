@@ -22,8 +22,8 @@ from datetime import datetime, timezone
 
 from .. import htmlclean, ledger
 from ..routing import HTTPError, route
-from . import (batch, batch_files, bold_structure, bordered_boxes, dump, preview,
-               push, restyle)
+from . import (batch, batch_files, bold_structure, bordered_boxes, dump, locate,
+               preview, push, restyle)
 from .workdir import (LOOKS, course_label, load_fixes, load_listing,
                       load_manifest, load_push_result, load_report, read_text,
                       save_fixes, workdir)
@@ -331,10 +331,13 @@ def item(req):
         raw = read_text(wd, found["styled_file"])
     else:
         raw = read_text(wd, found["file"])
+    # Each finding carries its own place: a data-cf-find marker on the element
+    # in the sanitised preview, or where "page" with words saying it has none.
+    finds, html = locate.findings(raw, htmlclean.clean(raw, _base_url(req.app)))
     return {"key": key, "which": which, "kind": found["kind"],
             "title": found.get("title") or found.get("name"), "url": found.get("url"),
             "chars": len(raw), "issues": restyle.a11y_issues(raw),
-            "html": htmlclean.clean(raw, _base_url(req.app))}
+            "findings": finds, "html": html}
 
 
 # -------------------------------------------------------------------- push

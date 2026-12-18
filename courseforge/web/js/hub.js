@@ -29,6 +29,54 @@
 
   const stillHere = cid => S.view === 'hub' && S.route && String(S.route.courseId) === String(cid);
 
+  /* ------------------------------------------------------------- access */
+  /* Whether Canvas will take changes to this course from this account, asked
+     when the course is opened and shown on every screen of it. A designer can
+     often open a course on another campus and not change it; that used to be
+     found out at Apply, after the work was done. One small read of the course
+     itself, remembered for the session; "Check again" asks afresh. */
+  S.access = S.access || {};
+  let accessSeq = 0;
+  function paintAccess(cid, a) {
+    const cur = document.getElementById('accessStrip');
+    if (!a || a.can_edit !== false) { if (cur) cur.remove(); return; }
+    const el = cur || document.createElement('div');
+    el.id = 'accessStrip';
+    el.className = 'banner warn accessStrip';
+    el.setAttribute('role', 'region');
+    el.setAttribute('aria-label', 'This course cannot be changed from this account');
+    el.innerHTML = `<span><b>View only.</b> ${esc(a.sentence || '')}
+        ${a.detail ? `<span class="bannerHint">${esc(a.detail)}</span>` : ''}</span>
+      <button class="btn sm" type="button" id="accessAgain">Check again</button>`;
+    const bar = $('#areaBar');
+    if (!cur && bar && bar.parentNode) bar.parentNode.insertBefore(el, bar.nextSibling);
+    el.querySelector('#accessAgain').onclick = async () => {
+      setStatus('asking Canvas again…');
+      try {
+        const fresh = await api('/courses/' + encodeURIComponent(cid) + '/access?fresh=1');
+        S.access[String(cid)] = fresh;
+        if (S.route && String(S.route.courseId) === String(cid)) paintAccess(cid, fresh);
+        const ok = fresh.can_edit !== false;
+        setStatus(ok ? 'Canvas says your account can change this course' : 'still view only', ok ? 'ok' : 'err');
+        announce(ok ? 'Canvas says your account can change this course now.' : 'Still view only. ' + (fresh.sentence || ''));
+      } catch (err) { setStatus(firstLine(err.message), 'err'); }
+    };
+    if (!cur) announce('View only. ' + (a.sentence || ''));      // said once, when it first appears
+  }
+  document.addEventListener('studio:view', async ev => {
+    const d = ev.detail || {};
+    const r = d.route || {};
+    const seq = ++accessSeq;
+    const cid = r.courseId && (d.view === 'hub' || d.view === 'area') ? String(r.courseId) : '';
+    if (!cid) { paintAccess('', null); return; }
+    let a = S.access[cid];
+    if (!a || a.can_edit == null) {
+      try { a = await api('/courses/' + encodeURIComponent(cid) + '/access'); } catch (err) { a = null; }
+      if (a) S.access[cid] = a;
+    }
+    if (seq === accessSeq) paintAccess(cid, a);
+  });
+
   /* ---------------------------------------------------------------- open */
   async function openHub(courseId) {
     showView('hub');

@@ -69,7 +69,12 @@ def _register(kind: gateway.Kind) -> None:
         cid = req.params["cid"]
 
         def job(log):
-            gateway.list_files(req.app, cid, kind, log)
+            # A list Canvas refuses, or a network that is down, is said in a
+            # sentence on the page (state.last_fetch), not as a crash.
+            try:
+                gateway.list_files(req.app, cid, kind, log)
+            except Exception as exc:  # noqa: BLE001
+                gateway.list_failure(req.app, cid, kind, exc, log)
             return gateway.state(req.app, cid, kind)
         return req.job(f"docs.{kind.id}.list", job)
 

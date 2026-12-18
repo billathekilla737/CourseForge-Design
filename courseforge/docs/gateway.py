@@ -713,6 +713,7 @@ def _meta_from_canvas(f: dict) -> dict:
         "ext": file_ext(f),
         "hidden": bool(f.get("hidden")),
         "locked": bool(f.get("locked")),
+        "locked_for_user": bool(f.get("locked_for_user")),
     }
 
 
@@ -776,6 +777,9 @@ def list_files(app, cid, kind: Kind, log=QUIET) -> dict:
         log(f"could not read folder names ({exc}); files are listed without them")
     data = {"at": now_iso(), "files": files, "folders": folders, "total_files": len(raw)}
     write_json(kind_dir(app, cid, kind) / "files.json", data)
+    # The list reads again, so a note saying it could not be read is out of date.
+    if (last_fetch(app, cid, kind) or {}).get("list_failed"):
+        (kind_dir(app, cid, kind) / LAST_FETCH).unlink(missing_ok=True)
     log(f"{len(files)} {kind.plural if len(files) != 1 else kind.singular} among {len(raw)} files")
     return {"listed": len(files), "total": len(raw), "at": data["at"]}
 
@@ -828,11 +832,48 @@ def set_pattern(app, cid, kind: Kind, pattern: str, log=QUIET) -> dict:
     return {"pattern": pattern, "scanned": scanned}
 
 
+LAST_FETCH = "fetch-last.json"
+
+
+def last_fetch(app, cid, kind: Kind) -> dict | None:
+    """What the last Fetch and scan could not do, for the page to show."""
+    return read_json(kind_dir(app, cid, kind) / LAST_FETCH)
+
+
+def _log_failure(log, f: dict, n=None, total=None) -> None:
+    log(f"{f['name']}: {f['sentence']}" if f.get("name") else f["sentence"], n, total)
+    if f.get("detail"):
+        log(f"   for IT: {f['detail']}")
+
+
+def list_failure(app, cid, kind: Kind, exc: BaseException, log=QUIET) -> dict:
+    """The file list itself could not be read: say which kind of failure it
+    was, keep every file already on this computer, and remember it for the page."""
+    failure = canvas_files.classify_failure(exc, "list")
+    _log_failure(log, {**failure, "name": ""})
+    kept = sum(1 for it in items(app, cid, kind) if it.original.is_file())
+    outcome = canvas_files.fetch_outcome(downloaded=0, kept=kept, failures=[],
+                                         list_failed=failure, at=now_iso())
+    write_json(kind_dir(app, cid, kind) / LAST_FETCH, outcome)
+    return outcome
+
+
 def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
           log=QUIET, refresh_list: bool = True) -> dict:
-    """Download the originals (once) and scan them."""
+    """Download the originals (once) and scan them.
+
+    One file failing does not stop the others. Every file that was not
+    downloaded or scanned is named with its class (not allowed, the network,
+    the file, Canvas busy) and a sentence; what did download stays here and is
+    not downloaded again. A list that cannot be read is said plainly."""
     if refresh_list or not listed_files(app, cid, kind).get("at"):
-        list_files(app, cid, kind, log)
+        try:
+            list_files(app, cid, kind, log)
+        except Exception as exc:  # noqa: BLE001
+            outcome = list_failure(app, cid, kind, exc, log)
+            return {"fetched": 0, "scanned": 0, "kept": outcome["kept"], "converted": 0,
+                    "unsupported": [], "failures": [], "list_failed": outcome["list_failed"],
+                    "outcome": outcome}
     if kind.needs_pattern and pattern is not None:
         pattern = pattern.strip()
         if pattern:
@@ -886,17 +927,24 @@ def fetch(app, cid, kind: Kind, file_ids=None, pattern: str | None = None,
             scanned += 1
             log.item(name, "done", "", finished=True)
         except Exception as exc:  # noqa: BLE001
-            failures.append({"id": it.id, "name": name, "error": f"{type(exc).__name__}: {exc}"})
-            log(f"{name}: {type(exc).__name__}: {exc}", n, total)
-            log.item(name, "error", str(exc)[:80], finished=True)
+            f = canvas_files.failure_entry(exc, it.id, name, it.ext, it.meta)
+            failures.append(f)
+            _log_failure(log, f, n, total)
+            log.item(name, "error", f["label"].lower(), finished=True)
     if kind.report_only:
         write_triage(app, cid, kind)
+    outcome = canvas_files.fetch_outcome(downloaded=fetched, kept=skipped, failures=failures,
+                                         scanned=scanned, at=now_iso())
+    write_json(kind_dir(app, cid, kind) / LAST_FETCH, outcome)
     out = {"fetched": fetched, "scanned": scanned, "kept": skipped, "converted": converted,
-           "unsupported": unsupported, "failures": failures}
+           "unsupported": unsupported, "failures": failures, "list_failed": None,
+           "outcome": outcome}
     log(f"fetched {fetched}, scanned {scanned}, kept {skipped} already on this computer"
         + (f", converted {converted} from an old format" if converted else "")
         + (f", {len(unsupported)} old-format files could not be converted" if unsupported else "")
-        + (f", {len(failures)} failed" if failures else ""))
+        + (f", {len(failures)} could not be fetched or scanned" if failures else ""))
+    if outcome["all_network"] and len(failures) > 1:
+        log("every one of them failed the same way: this computer could not reach Canvas")
     return out
 
 
@@ -1344,6 +1392,7 @@ def state(app, cid, kind: Kind) -> dict:
         "has_alt": kind.has_alt, "needs_pattern": kind.needs_pattern,
         "report_only": kind.report_only, "fixes_name": kind.fixes_name,
         "describe_label": kind.describe_label,
+        "last_fetch": last_fetch(app, cid, kind),
     }
     if kind.needs_pattern:
         out["pattern"] = current_pattern(app, cid, kind)

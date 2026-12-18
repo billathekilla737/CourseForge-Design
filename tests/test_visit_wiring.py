@@ -167,7 +167,7 @@ class GettingCoursesReady(unittest.TestCase):
     def test_it_starts_with_a_search_for_the_instructors_courses(self):
         self.assertIn('id="prepSearchForm" role="search"', self.prep)
         self.assertIn("Find the instructor\'s courses", self.prep.replace('"', "'").replace("instructor's", "instructor\'s"))
-        self.assertIn("api('/course-search?q=' + encodeURIComponent(q))", self.prep)
+        self.assertIn("api('/course-search?q=' + encodeURIComponent(q)", self.prep)
         self.assertIn("paste the course's Canvas link", self.prep)
 
     def test_a_found_course_goes_on_the_list_ticked_and_stays_there(self):

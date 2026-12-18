@@ -146,7 +146,12 @@ def list_(req):
     cid = req.params["cid"]
 
     def job(log):
-        out = core.list_files(req.app, cid, log)
+        # A list Canvas refuses, or a network that is down, is said in a
+        # sentence on the page (state.last_fetch), not as a crash.
+        try:
+            out = core.list_files(req.app, cid, log)
+        except Exception as exc:  # noqa: BLE001
+            out = {"list_failed": core.list_failure(req.app, cid, exc, log)["list_failed"]}
         # Originals backed up before the Problem column existed get ranked
         # here; ones already ranked are read from their cache.
         core.classify_all(req.app, cid, log)

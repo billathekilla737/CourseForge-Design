@@ -61,6 +61,33 @@ def current_code(today: date | None = None) -> str:
     return f"{today.year}{season}"
 
 
+_ORDER = ("10", "20", "30")            # Spring, Summer, Fall: the terms the calendar steps through
+_FIRST_DAY = {"10": (1, 1), "20": (6, 1), "30": (8, 1), "40": (12, 1)}
+
+
+def step(code: str, by: int) -> str:
+    """The term `by` terms after (or, negative, before) this one: 202630 + 1 = 202710."""
+    year, season = int(code[:4]), code[4:6]
+    at = _ORDER.index(season) if season in _ORDER else len(_ORDER) - 1
+    total = year * len(_ORDER) + at + by
+    return f"{total // len(_ORDER)}{_ORDER[total % len(_ORDER)]}"
+
+
+def first_day(code: str) -> date:
+    """Roughly when a term begins (the first of its opening month). Only used to
+    tell Canvas "nothing that ended before this", so rough is right."""
+    month, day = _FIRST_DAY.get(code[4:6], (1, 1))
+    return date(int(code[:4]), month, day)
+
+
+def recent(before: int = 6, after: int = 1, today: date | None = None) -> list[dict]:
+    """The terms a person is likely to mean, newest first: the coming one, this
+    one, and the last few. [{code, label}]"""
+    now = current_code(today)
+    return [{"code": c, "label": label_for(c)}
+            for c in (step(now, k) for k in range(after, -before - 1, -1))]
+
+
 def term_of(course: dict) -> dict:
     """Return {code, label, sort} for one course."""
     haystack = f"{course.get('course_code','')} {course.get('name','')}"

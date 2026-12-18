@@ -66,3 +66,18 @@
 .docsViewCaveat{margin:0;padding:8px 14px}
 .docsConvert{margin:0 0 12px}
 .docsConvert p{margin:0}
+
+/* The note after a fetch that could not do everything, on the Word,
+   PowerPoint and PDF screens (docs.js and pdf.js both paint it; this sheet
+   loads on every page). It is a .callout, so its colours are the callout's
+   own, which pass AA in both themes; everything inside inherits them rather
+   than going grey, and the focus ring is the text colour (well over 3:1). */
+.fetchNote p{margin:0}
+.fetchNote p + p,.fetchNote .fetchGroup{margin-top:8px}
+.fetchNote ul{margin:4px 0 0;padding-left:20px}
+.fetchNote li{margin:3px 0}
+.fetchTech{display:block;margin-top:2px;font:11.5px/1.5 var(--mono);color:inherit;overflow-wrap:anywhere}
+.fetchWhich{margin-top:8px}
+.fetchWhich>summary{cursor:pointer;font-weight:600}
+.fetchWhich>summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.fetchActs{margin-top:10px}

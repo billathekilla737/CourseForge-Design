@@ -153,7 +153,7 @@
     return [st.listed_at, st.busy, c.files, c.fetched, c.fixed, c.verified, c.compliant,
       c.queued, c.not_uploaded, c.uploaded, c.alt_waiting,
       (st.alt_items || []).length, (st.census || {}).compliant,
-      (st.files || []).filter(r => r.problem).length].join('|');
+      (st.files || []).filter(r => r.problem).length, noteKey(st)].join('|');
   }
 
   function paint(cid, st, sub) {
@@ -161,6 +161,7 @@
     body.innerHTML = ''
       + '<div id="pdfNeeds"></div>'
       + '<div class="pdfVerbs" id="pdfVerbs"></div>'
+      + '<div id="pdfFetchNote"></div>'
       + '<p class="hint pdfSummary">' + esc(st.summary || '') + '</p>'
       + '<div id="pdfStats"></div>'
       + '<nav class="pdfSub" aria-label="PDF views">' + SUBS.map(s =>
@@ -169,6 +170,7 @@
         + esc(s.label) + '</a>').join('') + '</nav>'
       + '<div id="pdfPane"></div>';
     renderVerbs(cid, st);
+    renderFetchNote(cid, st);
     if (has('statStrip')) statStrip($('#pdfStats'), stats(st));
     if (has('needCards') && (st.needs || []).length) needCards(st.needs, $('#pdfNeeds'));
     const pane = $('#pdfPane');
@@ -264,13 +266,94 @@
     };
   }
 
+  /* ------------------------------------------------ what did not download */
+  /* The last download's outcome, kept by the server (state.last_fetch): how
+     many came down, the ones that did not grouped by why (not allowed, the
+     network, the file, Canvas busy), the technical line for IT under each,
+     and a button that fetches only those again. */
+  function noteKey(st) {
+    const o = st && st.last_fetch;
+    return o ? [o.at, o.failed, o.list_failed ? 1 : 0].join('/') : '';
+  }
+
+  function fetchNoteHtml(o) {
+    if (!o || o.ok) return '';
+    const tech = d => (d ? '<span class="fetchTech">For IT: ' + esc(d) + '</span>' : '');
+    if (o.list_failed) {
+      const f = o.list_failed;
+      return '<div class="callout' + (f.cls === 'denied' ? ' bad' : '') + ' fetchNote">'
+        + '<p class="fetchHead"><b>' + esc(o.headline) + '</b></p>'
+        + '<p>' + esc(f.sentence) + '</p>' + tech(f.detail)
+        + '<p class="fetchActs"><button class="btn" type="button" data-fetch-retry>Try again</button></p></div>';
+    }
+    const m = o.failed || 0;
+    const groups = o.groups || [];
+    let body;
+    if (o.all_network) {
+      const all = [].concat.apply([], groups.map(g => g.files || []));
+      body = '<p>' + esc(o.network_sentence || '') + '</p>' + tech(all[0] && all[0].detail)
+        + '<details class="fetchWhich"><summary>Which ' + (m === 1 ? 'PDF' : m + ' PDFs') + '</summary><ul>'
+        + all.map(f => '<li>' + esc(f.name) + '</li>').join('') + '</ul></details>';
+    } else {
+      body = groups.map(g => '<div class="fetchGroup">'
+        + '<p class="fetchGroupHead"><b>' + esc(g.label) + '</b> (' + g.count + ')</p>'
+        + (g.sentence ? '<p>' + esc(g.sentence) + '</p>' : '')
+        + '<ul>' + (g.files || []).map(f => '<li><b>' + esc(f.name) + '</b>'
+          + (g.sentence ? '' : ': ' + esc(f.sentence)) + tech(f.detail) + '</li>').join('') + '</ul>'
+        + '</div>').join('');
+    }
+    return '<div class="callout fetchNote">'
+      + '<p class="fetchHead"><b>' + esc(o.headline) + '</b>'
+      + (o.downloaded || o.kept ? ' The ones that came down stay on this computer and are not downloaded again.' : '')
+      + '</p>' + body
+      + '<p class="fetchActs"><button class="btn" type="button" data-fetch-retry>'
+      + (m === 1 ? 'Try that PDF again' : 'Try the ' + m + ' again') + '</button></p></div>';
+  }
+
+  function renderFetchNote(cid, st) {
+    const box = $('#pdfFetchNote');
+    if (!box) return;
+    const o = st.last_fetch || null;
+    const key = noteKey(st);
+    // Said aloud once, when it changes while the screen is open; not again on
+    // every repaint, and not for an old note found on arrival.
+    const fresh = S.pdf.noteCid === String(cid) && S.pdf.noteKey !== undefined && S.pdf.noteKey !== key;
+    S.pdf.noteCid = String(cid);
+    S.pdf.noteKey = key;
+    box.innerHTML = fetchNoteHtml(o);
+    const b = box.querySelector('[data-fetch-retry]');
+    if (b) b.onclick = () => retryFetch(cid, o);
+    if (fresh && o && !o.ok && has('announce')) {
+      announce(o.headline + (o.all_network ? ' ' + (o.network_sentence || '') : ''));
+    }
+  }
+
+  function retryFetch(cid, o) {
+    const ids = o.list_failed ? [] : (o.retry_ids || []);
+    const n = ids.length;
+    runJob(n ? 'Trying the ' + n + ' again' : 'Downloading again',
+      () => api(base(cid) + '/fetch', { body: n ? { file_ids: ids } : {} }), res => {
+        const out = (res && res.outcome) || {};
+        setStatus(firstLine(out.headline || 'downloaded'), out.ok ? 'ok' : 'err');
+        if (out.ok && has('announce')) {
+          announce((out.headline || 'Downloaded.') + ' Back up and fix repairs them.');
+        }
+        if (res && res.state) { S.pdf.state = res.state; paint(cid, res.state, S.pdf.sub); }
+      });
+  }
+
   /* One shape for every job that does not write to Canvas. */
   function job(cid, title, path, body, after) {
     runJob(title, () => api(base(cid) + path, { body: body || {} }), res => {
+      const out = res && (res.outcome || (res.fetch && res.fetch.outcome)
+        || (res.list_failed && res.state && res.state.last_fetch));
       if (res && res.cancelled) setStatus('stopped; nothing was sent to Canvas', 'ok');
+      else if (out && !out.ok) setStatus(firstLine(out.headline), 'err');
       else setStatus(title.toLowerCase() + ': done', 'ok');
       if (res && res.state) { S.pdf.state = res.state; paint(cid, res.state, S.pdf.sub); }
-      if (has('announce')) announce(title + ' finished.');
+      // A run that could not download everything has said so already, in the
+      // note's own announcement; "finished" on top would talk over it.
+      if (has('announce') && !(out && !out.ok)) announce(title + ' finished.');
       if (after) after(res);
     });
   }

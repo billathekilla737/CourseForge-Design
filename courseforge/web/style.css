@@ -44,9 +44,20 @@
 /* Dark: warm charcoal surfaces, gold accent, azure links. Navy stays the
    header and the hub bands, where it is the brand; as the colour of every
    surface it made the whole app read blue. Filled buttons carry the page
-   colour as text (see "Filled buttons" below). */
-@media (prefers-color-scheme:dark){
-  :root{
+   colour as text (see "Filled buttons" below).
+
+   Which theme shows (js/theme.js sets the attribute before first paint):
+   - no data-theme on <html>: follow the computer (the media query below);
+   - data-theme="dark": dark, whatever the computer prefers;
+   - data-theme="light": light, whatever the computer prefers. Presenter view
+     always sets this one, because it is for shared screens.
+   CSS cannot join a media query and a selector with "or", so the dark values
+   are written twice: once for "the computer prefers dark and nothing is
+   forced", once for "dark is forced". tests/test_theme.py fails if the two
+   copies ever differ. Both sit inside @media screen, so printing always gets
+   the light palette (and the print block's own values on top). */
+@media screen and (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
     --bg:#131416; --panel:#1c1d20; --ink:#ecebe8; --muted:#b3afa7; --line:#303237;
     --accent:#FFB819; --accent-soft:#2c2614; --warn:#FFB819; --warn-soft:#2c2614;
     --danger:#ff8f86; --danger-soft:#3a1f22; --edit:#7ccff0; --edit-soft:#1d2a31;
@@ -59,6 +70,24 @@
     color-scheme:dark;
   }
 }
+@media screen{
+  :root[data-theme="dark"]{
+    --bg:#131416; --panel:#1c1d20; --ink:#ecebe8; --muted:#b3afa7; --line:#303237;
+    --accent:#FFB819; --accent-soft:#2c2614; --warn:#FFB819; --warn-soft:#2c2614;
+    --danger:#ff8f86; --danger-soft:#3a1f22; --edit:#7ccff0; --edit-soft:#1d2a31;
+    --rule:#7a766e;
+    --ai:#a9c4f2; --ai-soft:#1f2633; --paper:#18191b;
+    --a11y:#6cc8f0; --a11y-soft:#2c2614; --build:#FFB819; --build-soft:#2c2614;
+    --tools:#c9c5bd; --tools-soft:#26272a;
+    --record:#7fd9d3; --record-soft:#1b2b2a;
+    --zone:#FFB819; --zone-soft:#2c2614;
+    color-scheme:dark;
+  }
+}
+/* Forced light needs no values of its own: the :root block above is the light
+   palette, and both dark blocks step aside for data-theme="light". This rule
+   only says so to the browser's own controls. */
+:root[data-theme="light"]{color-scheme:light}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);
@@ -347,8 +376,15 @@ figure.chart.scrollX svg{min-width:520px}
   --code-bg:#fbfaf8; --code-kw:#8250df; --code-str:#0a6b3d; --code-num:#0550ae;
   --code-com:#6a737d; --code-fn:#8250df; --code-type:#953800; --code-attr:#0550ae;
 }
-@media (prefers-color-scheme:dark){
-  :root{
+/* Same switch as the palette at the top: twice, kept identical by the tests. */
+@media screen and (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --code-bg:#161719; --code-kw:#c396f0; --code-str:#8fd6a8; --code-num:#8ab6f0;
+    --code-com:#7f8a99; --code-fn:#b79ae0; --code-type:#e0a878; --code-attr:#8ab6f0;
+  }
+}
+@media screen{
+  :root[data-theme="dark"]{
     --code-bg:#161719; --code-kw:#c396f0; --code-str:#8fd6a8; --code-num:#8ab6f0;
     --code-com:#7f8a99; --code-fn:#b79ae0; --code-type:#e0a878; --code-attr:#8ab6f0;
   }
@@ -1057,6 +1093,15 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
 
 /* Canvas's own markup, contained: its inline styles are kept but its width,
    colours and fonts must not fight the app around it. */
+/* Paper is always light. A preview of a course page is drawn on white whatever
+   theme the app is in, so everything inside it reads the light palette: a link
+   or a table drawn with the dark theme's colours on white paper cannot be read.
+   The values are the base :root ones (tests/test_theme.py keeps them the same). */
+.paperFrame{color-scheme:light;
+  --bg:#f7f6f2; --panel:#fff; --ink:#1a1a1c; --muted:#5d5a54; --line:#e3e0d8;
+  --accent:#041E41; --accent-soft:#fdf2d9; --warn:#8a5a00; --warn-soft:#fdf3e0;
+  --danger:#a3342b; --danger-soft:#fbeceb; --edit:#006ba6; --edit-soft:#e8f3f9;
+  --rule:#8f897d; --ai:#23407a; --ai-soft:#e8eef8; --paper:#fbfaf7}
 .canvasHtml{font-size:13.5px;line-height:1.6;color:var(--ink);
   overflow-wrap:break-word}
 .canvasHtml.workEntry{background:var(--panel);border:1px solid var(--line);
@@ -1223,6 +1268,14 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
   :root:not([data-theme="light"]) .kind-ung{background:#25282c;border-color:#3a3f45;color:#98a2b3}
   :root:not([data-theme="light"]) .kind-asn{background:#0f2f4e;border-color:#2b5378;color:#96d8f1}
 }
+/* The same badges when dark is chosen in the app; kept identical by the tests. */
+:root[data-theme="dark"] .kind-exam{background:#3a1c20;border-color:#6d2b33;color:#ff9aa5}
+:root[data-theme="dark"] .kind-test{background:#3a2a14;border-color:#6d4d1f;color:#ffc07a}
+:root[data-theme="dark"] .kind-quiz{background:#16283a;border-color:#2b4a6d;color:#8fc4f5}
+:root[data-theme="dark"] .kind-prac{background:#26292e;border-color:#3d4249;color:#9aa4b0}
+:root[data-theme="dark"] .kind-disc{background:#2a2413;border-color:#5c4a1a;color:#FFB819}
+:root[data-theme="dark"] .kind-ung{background:#25282c;border-color:#3a3f45;color:#98a2b3}
+:root[data-theme="dark"] .kind-asn{background:#0f2f4e;border-color:#2b5378;color:#96d8f1}
 #schedBody .flag{font:700 10px var(--sans);color:var(--danger);margin-left:5px}
 .schedNote{padding:24px;text-align:center;color:var(--muted);font-size:13px}
 
@@ -1313,12 +1366,12 @@ mark.ovSim.flash{background:rgba(90,160,220,.6);outline:2px solid var(--edit)}
 .storeChip{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px;
   padding:7px 13px 8px;
   border-radius:var(--radius);border:1px solid var(--line);background:var(--panel);
-  font:12.5px var(--sans);color:var(--muted);opacity:.8;cursor:default;
-  white-space:nowrap;transition:opacity .15s}
-.storeChip:hover{opacity:1}
+  font:12.5px var(--sans);color:var(--muted);cursor:default;
+  white-space:nowrap}
+/* No fading: --muted passes 4.5:1 on the panel only at full strength. Dimmed to
+   80% it measured 3.2:1 in the light theme. */
 /* Says what the number counts. A bare "18 / 600 MB" in a corner does not. */
-.storeCap{font:600 10px var(--sans);text-transform:uppercase;letter-spacing:.06em;
-  opacity:.85}
+.storeCap{font:600 10px var(--sans);text-transform:uppercase;letter-spacing:.06em}
 .storeRow{display:flex;align-items:center;gap:9px}
 .storeTrack{display:inline-block;position:relative;width:62px;height:6px;flex:none;
   border-radius:999px;background:var(--bg);overflow:hidden}
@@ -1361,8 +1414,15 @@ body>header{border-top:3px solid var(--gold)}
 
 /* Filled buttons keep white text on the light palette; on the dark one the
    zone colours are light, so the text has to become the background. */
-@media (prefers-color-scheme:dark){
-  .btn.primary,.btn.ai{color:var(--bg)}
+/* :where() keeps these at the weight of plain .btn.primary, so the header's
+   own body>header .btn.primary still wins inside the header. */
+@media screen and (prefers-color-scheme:dark){
+  :where(:root:not([data-theme="light"])) .btn.primary,
+  :where(:root:not([data-theme="light"])) .btn.ai{color:var(--bg)}
+}
+@media screen{
+  :where(:root[data-theme="dark"]) .btn.primary,
+  :where(:root[data-theme="dark"]) .btn.ai{color:var(--bg)}
 }
 
 /* On a navy band the zone colour can vanish (an area's navy on navy), so

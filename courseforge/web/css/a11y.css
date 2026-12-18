@@ -52,10 +52,36 @@
 .a11yPanes h4{margin:0 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#4b5563)}
 .a11yPanes h4 .hint{text-transform:none;letter-spacing:0;font-weight:400}
 .a11yPanes .paperFrame{border:1px solid var(--line,#d7dce3);border-radius:8px;background:#fff;color:#1f2937;
+  color-scheme:light;
   padding:14px;max-height:70vh;overflow:auto}
 /* The panes show the body the way Canvas would: author styles kept. */
 .a11yPanes .canvasHtml.asIs{color:inherit}
 .a11yPanes .canvasHtml.asIs img{max-width:100%;height:auto}
+
+/* An issue's place in the preview. The preview is white paper in both themes,
+   but a restyled page can put its own dark fill under the spot, so the ring is
+   two-tone: navy next to the element (16:1 on white) and gold outside it (9:1
+   against the navy, and well over 3:1 on a dark author fill). It is a shape,
+   not a colour change, and the element's own text colour is left alone, so its
+   contrast is what the page already had. */
+.a11yPanes .cfFound{outline:3px solid var(--navy);outline-offset:0;
+  box-shadow:0 0 0 6px var(--gold);border-radius:2px;scroll-margin:24px}
+/* Things with no size of their own still get a ring to see. */
+.a11yPanes a.cfFound:empty{display:inline-block;min-width:1.2em;min-height:1em;vertical-align:middle}
+.a11yPanes img.cfFound{min-width:24px;min-height:24px}
+.a11yPanes h1.cfFound:empty,.a11yPanes h2.cfFound:empty,.a11yPanes h3.cfFound:empty,
+.a11yPanes h4.cfFound:empty,.a11yPanes h5.cfFound:empty,.a11yPanes h6.cfFound:empty{min-height:1em}
+
+/* The issue list under each pane. */
+.a11yFinds{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+.a11yFind{display:block;width:100%;text-align:left;font:inherit;font-size:13px;color:var(--ink);
+  background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);
+  border-radius:6px;padding:6px 9px;cursor:pointer}
+.a11yFind:hover{border-color:var(--rule)}
+.a11yFind:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+/* Selected: a heavier bar and bold text, not colour alone. */
+.a11yFind[aria-current="true"]{border-left:8px solid var(--accent);font-weight:700;background:var(--accent-soft)}
+.a11yFindWhere{color:var(--muted);font-weight:400}
 
 .a11yOptions{display:grid;gap:8px;margin:10px 0}
 .a11yOptions label{display:block;font-size:13.5px}
