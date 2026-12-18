@@ -130,9 +130,11 @@
     host.innerHTML = `<p class="docsBlurb">${esc(kind.blurb)}</p>
       <div class="docsVerbs" id="docsVerbs"></div>
       <div id="docsFetchNote"></div>
+      <div id="docsPictures"></div>
       <div id="docsGw"></div>`;
     docsEnsureTab(courseId, kindId);
     docsRenderVerbs(courseId, kind);
+    if (kind.alt && (mem.pictures || (rest && rest[0] === 'review'))) docsPictures(courseId, kind, true);
 
     if (typeof renderGateway !== 'function') {
       $('#docsGw').innerHTML = '<div class="callout bad">The shared gateway component '
@@ -221,10 +223,17 @@
       { label: 'Modified', key: 'modified', render: it => `<span class="muted">${esc(fmtDate(it.modified) || '')}</span>` },
     ];
     if (kind.alt) {
-      cols.push({ label: 'Alt text', key: 'alt_todo', render: it => (it.alt_todo
-        ? pill(it.alt_todo + ' still to describe', 'warn')
-        : (it.alt_done ? pill(it.alt_done + ' described', 'ok')
-          : (it.images ? pill('all have alt text', 'ok') : '<span class="muted">no pictures</span>'))) });
+      // Three counts kept apart: Claude's drafts nobody has reviewed, pictures
+      // with nothing at all, and pictures a person has settled.
+      cols.push({ label: 'Alt text', key: 'alt_todo', render: it => {
+        const bits = [];
+        if (it.alt_drafts) bits.push(pill(it.alt_drafts + (it.alt_drafts === 1 ? ' draft' : ' drafts') + ' to review', 'v-warn'));
+        if (it.alt_missing) bits.push(pill(it.alt_missing + ' with no description', 'v-fail'));
+        if (it.alt_done) bits.push(pill(it.alt_done + ' described', 'ok'));
+        if (bits.length) return bits.join(' ');
+        if (it.alt_todo) return pill(it.alt_todo + ' still to describe', 'warn');
+        return it.images ? pill('all have alt text', 'ok') : '<span class="muted">no pictures</span>';
+      } });
     } else if (kind.map) {
       cols.push({ label: 'Matches', key: 'hits', render: it => (it.hits
         ? esc(it.hits + ' on ' + (it.pages || '?') + ' pages')
@@ -252,6 +261,11 @@
         <button class="btn" id="docsPatGo" type="button">Scan with this</button>
         <span class="hint" id="docsPatHint">Read-only: it searches the copies on this computer.</span>`;
     }
+    if (kind.alt) {
+      html += `<button class="btn" id="docsReviewBtn" type="button" aria-expanded="${!!mem.pictures}"
+        aria-controls="docsPictures">Review picture descriptions<span class="docsReviewN"></span></button>
+        <span class="hint">Claude’s descriptions are drafts until you accept them, one picture at a time.</span>`;
+    }
     if (!kind.report) {
       html += `<span class="spacer"></span>
         <button class="btn danger" id="docsRestore" type="button"
@@ -274,6 +288,8 @@
       go.onclick = run;
       input.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); run(); } };
     }
+    const rv = $('#docsReviewBtn');
+    if (rv) rv.onclick = () => docsPictures(courseId, kind, !docsMem(kind.id).pictures, true);
     const restore = $('#docsRestore');
     if (restore) {
       restore.onclick = () => runJobConfirmed('Putting the original ' + kind.many + ' back',
@@ -461,7 +477,12 @@
   }
 
   /* --------------------------------------------- pptx and docx: the fixes */
-  const DOCS_SOURCE = { human: 'you', model: 'claude', claude: 'claude' };
+  /* Who wrote it, as the grid's pill says it. A draft from Claude is named as
+     a draft: it is shown so it can be read and changed, and it goes into the
+     file only once it is accepted on the review screen (or changed here,
+     which makes the words a person's). */
+  const DOCS_SOURCE = { human: 'you', accepted: 'Accepted by a person',
+    model: 'Claude’s draft, not accepted', claude: 'Claude’s draft, not accepted' };
 
   function docsAltPane(host, courseId, kind, fid, report) {
     const fixes = report.fixes || {};
@@ -500,7 +521,12 @@
         : (im.current_alt ? 'file' : 'none'),
     }));
 
-    host.innerHTML = `<div id="docsAlt"></div><div id="docsOther"></div>`;
+    const drafts = (report.images || []).filter(im => im.review_state === 'draft' || im.review_state === 'skipped').length;
+    host.innerHTML = `${drafts ? `<div class="callout docsDraftNote"><p><b>${drafts}
+        ${drafts === 1 ? 'description in this file is a draft' : 'descriptions in this file are drafts'} from Claude.</b>
+        A draft is not put in the file until a person accepts it. Use <b>Review picture descriptions</b> above to
+        go through them one at a time; changing the words here also makes them yours.</p></div>` : ''}
+      <div id="docsAlt"></div><div id="docsOther"></div>`;
     AltGrid($('#docsAlt'), images, {
       title: report.meta && report.meta.display_name,
       onChange: (item, patch) => {
@@ -661,7 +687,10 @@
       if (!c || typeof c !== 'object') return '';
       const bits = [c.files + ' ' + (c.files === 1 ? kind.one : kind.many)];
       if (c.fetched != null) bits.push(c.fetched + ' fetched');
-      if (kind.alt && c.alt_todo) bits.push(c.alt_todo + ' still need a description');
+      if (kind.alt && c.alt_drafts) bits.push(c.alt_drafts + (c.alt_drafts === 1 ? ' draft' : ' drafts') + ' to review');
+      if (kind.alt && c.alt_missing) bits.push(c.alt_missing + (c.alt_missing === 1 ? ' picture' : ' pictures') + ' with no description');
+      if (kind.alt && c.alt_todo && c.alt_drafts == null) bits.push(c.alt_todo + ' still need a description');
+      if (kind.alt && c.alt_done) bits.push(c.alt_done + ' described');
       if (kind.map && c.hits) bits.push(c.hits + ' matches');
       if (c.verified) bits.push(c.verified + ' verified, not yet uploaded');
       if (c.failed) bits.push(c.failed + ' failed verify and will not be uploaded');
@@ -741,6 +770,14 @@
         const want = sentence();
         if (want && summaryNode.textContent !== want) summaryNode.textContent = want;
       }
+      // How many are waiting for a person, on the button that opens the review.
+      const rvN = document.querySelector('#docsReviewBtn .docsReviewN');
+      if (rvN && gw.state && gw.state.summary) {
+        const c = gw.state.summary;
+        const n = (c.alt_drafts || 0) + (c.alt_missing || 0);
+        const text = n ? ' (' + n + ' to review)' : '';
+        if (rvN.textContent !== text) rvN.textContent = text;
+      }
       // The component counts and enables Apply from the ticks; this names
       // the verb for files and sends the upload. A file whose fix fails the
       // check against its original is held back by the server and named in
@@ -814,6 +851,394 @@
     const run = () => { waiting = true; clearTimeout(timer); timer = setTimeout(fire, ms); };
     onLeave(() => { clearTimeout(timer); if (waiting) fire(); });
     return run;
+  }
+
+  /* ------------------------------------------- review, one picture at a time */
+  /* Claude's descriptions are drafts. Nothing Claude wrote goes into a file
+     that is uploaded until a person has looked at the picture, read the text
+     around it, and accepted the words or written their own. This is that
+     screen, shared by Word, PowerPoint (here) and PDFs (pdf.js).
+
+     One picture at a time, with Previous / Next, a filter (To review,
+     Accepted, Skipped, Decoration) and a jump list, so 1,200 pictures are
+     workable. Progress ("37 of 1,204 reviewed") comes from the server, so it
+     is kept between sessions. There is deliberately no "accept all".
+
+     Keys work when focus is not in a text box: A accept, E edit the words,
+     D decoration, S skip, R report, N or Right next, P or Left previous.
+
+     opts = { key, title, load() -> {items, counts, progress, bad, carries, limit},
+              decide(item, {action, text, note}) -> {item, counts, progress, bad},
+              context(item) -> Promise<string> (optional: more text around it),
+              onChanged() (optional) } */
+  const RV_FILTERS = [
+    { id: 'todo', label: 'To review', states: ['draft', 'missing', 'rejected'] },
+    { id: 'accepted', label: 'Accepted', states: ['accepted', 'written'] },
+    { id: 'skipped', label: 'Skipped', states: ['skipped'] },
+    { id: 'decoration', label: 'Decoration', states: ['decoration'] },
+    { id: 'all', label: 'All', states: null },
+  ];
+  const RV_STATE = {
+    draft: ['Claude’s draft: not in the file until you accept it', 'v-warn'],
+    skipped: ['Skipped for now: nothing goes in the file yet', 'v-unknown'],
+    missing: ['No description yet', 'v-fail'],
+    rejected: ['Claude’s draft was turned down: write this one yourself', 'v-fail'],
+    accepted: ['Accepted: Claude’s words, checked by a person', 'v-pass'],
+    written: ['Written by a person', 'v-pass'],
+    decoration: ['Decoration: a screen reader skips it', 'v-pass'],
+  };
+  const RV_DONE = ['accepted', 'written', 'decoration'];
+  const rvTyping = el => !!el && (el.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(el.tagName));
+  const rvMem = key => {
+    try { return JSON.parse(localStorage.getItem('cf.review.' + key) || '{}') || {}; } catch (_) { return {}; }
+  };
+  const rvKeep = (key, data) => {
+    try { localStorage.setItem('cf.review.' + key, JSON.stringify(data)); } catch (_) { /* private mode */ }
+  };
+
+  function DescribeReview(host, opts) {
+    if (!host) return null;
+    const saved = rvMem(opts.key || 'x');
+    const R = {
+      items: [], counts: {}, progress: '', bad: { count: 0, folder: '' }, carries: '', limit: 110,
+      filter: RV_FILTERS.some(f => f.id === saved.filter) ? saved.filter : 'todo',
+      at: saved.at || null, edits: {}, busy: false, reporting: false, gone: false,
+    };
+    const shown = () => {
+      const f = RV_FILTERS.find(x => x.id === R.filter) || RV_FILTERS[0];
+      return f.states ? R.items.filter(it => f.states.indexOf(it.state) >= 0) : R.items.slice();
+    };
+    const current = () => {
+      const list = shown();
+      let i = list.findIndex(it => it.id === R.at);
+      if (i < 0) i = Math.min(Math.max(0, R.lastIndex || 0), Math.max(0, list.length - 1));
+      return { list, i, it: list[i] || null };
+    };
+    const remember = () => rvKeep(opts.key || 'x', { filter: R.filter, at: R.at });
+
+    async function load(focusHead) {
+      host.innerHTML = '<p class="hint">Reading the pictures on this computer…</p>';
+      try {
+        const res = await opts.load();
+        Object.assign(R, {
+          items: res.items || [], counts: res.counts || {}, progress: res.progress || '',
+          bad: res.bad || R.bad, carries: res.carries || '', limit: res.limit || 110,
+        });
+      } catch (err) {
+        host.innerHTML = `<div class="callout bad">Could not read the pictures: ${esc(firstLine(err.message))}</div>`;
+        return;
+      }
+      // Arriving with nothing left to review: show what was done instead.
+      if (R.filter === 'todo' && !shown().length && R.items.length) R.filter = 'all';
+      paint(focusHead);
+    }
+
+    function boxValue(it) {
+      if (Object.prototype.hasOwnProperty.call(R.edits, it.id)) return R.edits[it.id];
+      if (RV_DONE.indexOf(it.state) >= 0) return it.text || '';
+      return it.draft && (it.state === 'draft' || it.state === 'skipped') ? it.draft : '';
+    }
+    const baseline = it => (RV_DONE.indexOf(it.state) >= 0 ? (it.text || '')
+      : (it.state === 'draft' || it.state === 'skipped') ? (it.draft || '') : '');
+    const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+
+    function paint(focusHead) {
+      if (!host.isConnected) { R.gone = true; return; }
+      const { list, i, it } = current();
+      if (it) { R.at = it.id; R.lastIndex = i; remember(); }
+      const c = R.counts || {};
+      const countOf = f => (f.states ? R.items.filter(x => f.states.indexOf(x.state) >= 0).length : R.items.length);
+      const head = `<div class="rvTop">
+          <p class="rvProgress" role="status" aria-live="polite"><b>${esc(R.progress || '0 of 0 reviewed')}</b>${
+            c.drafts ? ' · ' + esc(c.drafts) + (c.drafts === 1 ? ' draft' : ' drafts') + ' to review' : ''}${
+            c.no_description ? ' · ' + esc(c.no_description) + (c.no_description === 1 ? ' picture' : ' pictures')
+              + ' with no description' : ''}</p>
+          <div class="chips rvFilters" role="group" aria-label="Show">${RV_FILTERS.map(f => `<button type="button"
+            class="chip" data-rv-filter="${f.id}" aria-pressed="${f.id === R.filter}">${esc(f.label)}
+            <span class="rvN">${countOf(f)}</span></button>`).join('')}</div>
+        </div>
+        <p class="hint rvCarries">Claude’s descriptions are drafts. ${esc(R.carries)} There is no “accept all”:
+          looking at each picture is the point.</p>`;
+      const bad = `<p class="rvBad"><span>Bad descriptions saved: <b>${esc(R.bad.count || 0)}</b></span>
+          <button type="button" class="btn sm" data-rv-bad="open">Open the folder</button>
+          ${R.bad.count ? '<a class="btn sm" href="/api/docs/bad-descriptions/zip" download>Export as a zip</a>' : ''}
+          <span class="hint rvBadWhere">Kept on this computer only, for the developer. Nothing is sent anywhere.</span></p>`;
+      if (!R.items.length) {
+        host.innerHTML = `<section class="rv" aria-label="Review picture descriptions">${head}
+          <div class="empty"><p>No pictures to review yet. Fetch &amp; scan finds the pictures with no
+          usable description; Describe images with Claude drafts words for them, a batch at a time.
+          Nothing goes into a file until you accept it here.</p></div>${bad}</section>`;
+        wire();
+        return;
+      }
+      if (!it) {
+        host.innerHTML = `<section class="rv" aria-label="Review picture descriptions">${head}
+          <div class="empty"><p>Nothing here under “${esc((RV_FILTERS.find(f => f.id === R.filter) || {}).label)}”.
+          Choose another filter above.</p></div>${bad}</section>`;
+        wire();
+        return;
+      }
+      const st = RV_STATE[it.state] || [it.state, 'v-unknown'];
+      const value = boxValue(it);
+      const where = [it.file, it.where].filter(Boolean).join(' · ');
+      const who = it.draft
+        ? 'Claude wrote the draft' + (it.model ? ' (' + it.model + ')' : '')
+          + (it.drafted_at ? ', ' + (typeof fmtDate === 'function' ? fmtDate(it.drafted_at) : it.drafted_at) : '') + '.'
+        : '';
+      const pic = it.picture
+        ? `<img src="${esc(it.picture)}" alt="The picture to describe, from ${esc(where)}">`
+        : '<p class="rvNoPic">No preview of this picture could be made on this computer. Read the text around it, '
+          + 'or open the file to see it.</p>';
+      const label = (it.state === 'draft' || it.state === 'skipped') ? 'Claude’s draft (you can change it)'
+        : RV_DONE.indexOf(it.state) >= 0 ? 'The description in the file' : 'Your description';
+      host.innerHTML = `<section class="rv" aria-label="Review picture descriptions">${head}
+        <div class="rvNav">
+          <button type="button" class="btn" data-rv-nav="-1"${i <= 0 ? ' disabled' : ''}>Previous</button>
+          <label class="rvJump"><span class="srOnly">Go to picture</span>
+            <select id="rvJump">${list.map((x, n) => `<option value="${esc(x.id)}"${n === i ? ' selected' : ''}>${
+              n + 1}. ${esc(docsClamp([x.file, x.where].filter(Boolean).join(' · '), 70))}</option>`).join('')}</select></label>
+          <span class="rvPos">${i + 1} of ${list.length}</span>
+          <button type="button" class="btn" data-rv-nav="1"${i >= list.length - 1 ? ' disabled' : ''}>Next</button>
+        </div>
+        <div class="rvItem">
+          <figure class="rvPic paperFrame">${pic}</figure>
+          <div class="rvBody">
+            <h3 class="rvWhere" tabindex="-1">${esc(where || 'Picture')}</h3>
+            <p class="rvState">${pill(st[0], st[1])}${it.used > 1 ? ` <span class="hint">used ${esc(it.used)} times in this course; one description covers them all</span>` : ''}</p>
+            ${it.note ? `<p class="hint">${esc(it.note)}</p>` : ''}
+            <div class="rvCtx"><h4>The text around it</h4>
+              <p class="rvCtxText">${it.context ? esc(it.context) : '<span class="hint">No text was found next to this picture.</span>'}</p>
+              <p class="rvCtxMore"></p>
+              ${it.current && it.state !== 'accepted' && it.state !== 'written' ? `<p class="hint">In the file now: “${esc(it.current)}”</p>` : ''}</div>
+            <label class="rvLabel" for="rvText">${esc(label)}</label>
+            <textarea id="rvText" rows="3" aria-describedby="rvCount rvWho"
+              placeholder="What the picture shows, and why it is there, in one sentence">${esc(value)}</textarea>
+            <p class="rvMeta"><span id="rvCount" class="rvCount"></span>
+              <span id="rvWho" class="hint">${esc(who)}</span></p>
+            <div class="rvActs">
+              <button type="button" class="btn" data-rv-act="accept">Accept</button>
+              <button type="button" class="btn" data-rv-act="edit">Save my edit</button>
+              <button type="button" class="btn" data-rv-act="decoration">It is only decoration</button>
+              <button type="button" class="btn" data-rv-act="skip">Skip for now</button>
+              <button type="button" class="btn danger" data-rv-act="report">Report a bad description</button>
+            </div>
+            <div class="rvReport"${R.reporting ? '' : ' hidden'}>
+              <label for="rvNote">What was wrong with it? (optional, one line)</label>
+              <input id="rvNote" type="text" maxlength="200" placeholder="For example: it names the wrong animal">
+              <p class="hint">This saves Claude’s words, your words if you typed any, your note, the text around
+                the picture, where it is and a copy of the picture, on this computer only. Claude’s draft is
+                then not offered again.</p>
+              <div class="rvActs"><button type="button" class="btn danger" data-rv-act="report-save">Save the example</button>
+                <button type="button" class="btn" data-rv-act="report-cancel">Cancel</button></div>
+            </div>
+          </div>
+        </div>
+        <p class="hint rvKeys">Keys, when you are not typing in a box: <kbd>A</kbd> accept · <kbd>E</kbd> change the
+          words · <kbd>D</kbd> decoration · <kbd>S</kbd> skip · <kbd>R</kbd> report · <kbd>N</kbd> or <kbd>→</kbd> next ·
+          <kbd>P</kbd> or <kbd>←</kbd> previous.</p>
+        ${bad}</section>`;
+      wire();
+      refreshButtons();
+      if (opts.context) {
+        const more = host.querySelector('.rvCtxMore');
+        const want = it.id;
+        Promise.resolve(opts.context(it)).then(text => {
+          if (R.at !== want || !more || !more.isConnected || !text) return;
+          more.innerHTML = '<span class="rvCtxHead">On its page:</span> ' + esc(text);
+        }).catch(() => { /* the context is a help, not a requirement */ });
+      }
+      if (focusHead) { const h = host.querySelector('.rvWhere'); if (h) h.focus(); }
+    }
+
+    function refreshButtons() {
+      const { it } = current();
+      const ta = host.querySelector('#rvText');
+      if (!it || !ta) return;
+      const v = norm(ta.value);
+      const n = ta.value.trim().length;
+      const over = n > R.limit;
+      const count = host.querySelector('#rvCount');
+      if (count) {
+        count.textContent = n + '/' + R.limit + (over ? ' (over: it will be cut to ' + R.limit + ')' : '');
+        count.classList.toggle('over', over);
+      }
+      const changed = v !== norm(baseline(it));
+      const isDraft = it.state === 'draft' || it.state === 'skipped';
+      const set = (act, on, why) => {
+        const b = host.querySelector('[data-rv-act="' + act + '"]');
+        if (!b) return;
+        b.disabled = !on || R.busy;
+        b.title = on ? '' : (why || '');
+      };
+      set('accept', isDraft && !!it.draft && !changed,
+        !it.draft ? 'There is no draft from Claude to accept here.'
+          : changed ? 'You changed the words: use Save my edit.' : 'This one is already decided.');
+      set('edit', changed && !!v, !v ? 'Type a description first.' : 'Change the words first.');
+      set('decoration', it.state !== 'decoration', 'It is already marked as decoration.');
+      set('skip', RV_DONE.indexOf(it.state) < 0 && it.state !== 'skipped',
+        it.state === 'skipped' ? 'Already skipped.' : 'This one is already done.');
+      set('report', !!it.draft, 'There is no draft from Claude to report.');
+      set('report-save', true);
+      set('report-cancel', true);
+    }
+
+    function go(step) {
+      const { list, i } = current();
+      const next = list[i + step];
+      if (!next) return;
+      R.at = next.id;
+      R.reporting = false;
+      paint(true);
+    }
+
+    async function act(action) {
+      const { i, it } = current();
+      if (!it || R.busy) return;
+      if (action === 'report') {
+        R.reporting = true;
+        const box = host.querySelector('.rvReport');
+        if (box) { box.hidden = false; const n = host.querySelector('#rvNote'); if (n) n.focus(); }
+        return;
+      }
+      if (action === 'report-cancel') {
+        R.reporting = false;
+        const box = host.querySelector('.rvReport');
+        if (box) box.hidden = true;
+        const b = host.querySelector('[data-rv-act="report"]');
+        if (b) b.focus();
+        return;
+      }
+      const ta = host.querySelector('#rvText');
+      const body = { action: action === 'report-save' ? 'report' : action, text: ta ? ta.value : '' };
+      if (action === 'report-save') {
+        const note = host.querySelector('#rvNote');
+        body.note = note ? note.value : '';
+      }
+      R.busy = true;
+      refreshButtons();
+      let res;
+      try {
+        res = await opts.decide(it, body);
+      } catch (err) {
+        R.busy = false;
+        refreshButtons();
+        setStatus(firstLine(err.message), 'err');
+        announce(firstLine(err.message));
+        return;
+      }
+      R.busy = false;
+      R.reporting = false;
+      delete R.edits[it.id];
+      if (res && res.item) {
+        const at = R.items.findIndex(x => x.id === it.id);
+        if (at >= 0) R.items[at] = res.item;
+      }
+      if (res && res.counts) R.counts = res.counts;
+      if (res && res.progress) R.progress = res.progress;
+      if (res && res.bad) R.bad = res.bad;
+      const said = {
+        accept: 'Accepted.', edit: 'Your words are saved.', decoration: 'Marked as decoration.',
+        skip: 'Skipped for now.', report: 'Saved as a bad example on this computer; Claude’s draft will not be offered again.',
+      }[body.action] || 'Saved.';
+      setStatus(said.toLowerCase().replace(/\.$/, '') + '; nothing is uploaded', 'ok');
+      announce(said + ' ' + (R.progress || ''));
+      // On to the next one in this list. The one just decided usually leaves
+      // a "To review" list, so the same position is the next picture.
+      const after = shown();
+      const stay = after.findIndex(x => x.id === it.id);
+      const nextIt = stay >= 0 ? (after[stay + 1] || after[stay]) : (after[i] || after[after.length - 1]);
+      R.at = nextIt ? nextIt.id : null;
+      R.lastIndex = Math.min(i, Math.max(0, after.length - 1));
+      paint(true);
+      if (opts.onChanged) opts.onChanged();
+    }
+
+    function wire() {
+      host.querySelectorAll('[data-rv-filter]').forEach(b => {
+        b.onclick = () => { R.filter = b.dataset.rvFilter; R.at = null; R.lastIndex = 0; R.reporting = false; paint(); remember();
+          const again = host.querySelector('[data-rv-filter="' + R.filter + '"]'); if (again) again.focus(); };
+      });
+      host.querySelectorAll('[data-rv-nav]').forEach(b => { b.onclick = () => go(Number(b.dataset.rvNav)); });
+      const jump = host.querySelector('#rvJump');
+      if (jump) jump.onchange = () => { R.at = jump.value; R.reporting = false; paint(); const j = host.querySelector('#rvJump'); if (j) j.focus(); };
+      host.querySelectorAll('[data-rv-act]').forEach(b => { b.onclick = () => act(b.dataset.rvAct); });
+      const ta = host.querySelector('#rvText');
+      if (ta) {
+        ta.oninput = () => { const { it } = current(); if (it) R.edits[it.id] = ta.value; refreshButtons(); };
+        ta.onkeydown = ev => { if (ev.key === 'Escape') { ev.preventDefault(); const h = host.querySelector('.rvWhere'); if (h) h.focus(); } };
+      }
+      const note = host.querySelector('#rvNote');
+      if (note) note.onkeydown = ev => {
+        if (ev.key === 'Enter') { ev.preventDefault(); act('report-save'); }
+        if (ev.key === 'Escape') { ev.preventDefault(); act('report-cancel'); }
+      };
+      const open = host.querySelector('[data-rv-bad="open"]');
+      if (open) open.onclick = async () => {
+        try {
+          const res = await api('/docs/bad-descriptions/open', { body: {} });
+          const where = host.querySelector('.rvBadWhere');
+          if (!res.opened && where) where.textContent = 'The folder is here on this computer: ' + res.dir;
+          setStatus(res.opened ? 'opened the folder' : 'the folder path is shown', 'ok');
+        } catch (err) { setStatus(firstLine(err.message), 'err'); }
+      };
+    }
+
+    const keys = ev => {
+      if (R.gone || !host.isConnected) { document.removeEventListener('keydown', keys); return; }
+      if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (rvTyping(ev.target)) return;
+      const modal = document.getElementById('modalHost');
+      if (modal && modal.innerHTML.trim()) return;
+      if (!host.offsetParent) return;                 // not on screen
+      // Only while the person is working in the review (or nowhere in particular),
+      // so a key pressed on another part of the page never decides a picture.
+      const here = document.activeElement;
+      if (here && here !== document.body && !host.contains(here)) return;
+      const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+      const map = { a: 'accept', d: 'decoration', s: 'skip', r: 'report' };
+      if (k === 'n' || k === 'ArrowRight') { ev.preventDefault(); go(1); return; }
+      if (k === 'p' || k === 'ArrowLeft') { ev.preventDefault(); go(-1); return; }
+      if (k === 'e') { ev.preventDefault(); const ta = host.querySelector('#rvText'); if (ta) ta.focus(); return; }
+      if (map[k]) {
+        const b = host.querySelector('[data-rv-act="' + map[k] + '"]');
+        if (b && !b.disabled) { ev.preventDefault(); act(map[k]); }
+      }
+    };
+    document.addEventListener('keydown', keys);
+    if (typeof onLeave === 'function') onLeave(() => { R.gone = true; document.removeEventListener('keydown', keys); });
+    load(false);
+    return { reload: () => load(false), stop: () => { R.gone = true; document.removeEventListener('keydown', keys); } };
+  }
+  window.DescribeReview = DescribeReview;
+
+  /* The Word and PowerPoint review, opened from the verb row. */
+  function docsPictures(courseId, kind, show, asked) {
+    const host = document.getElementById('docsPictures');
+    if (!host) return;
+    const mem = docsMem(kind.id);
+    mem.pictures = show;
+    const btn = document.getElementById('docsReviewBtn');
+    if (btn) btn.setAttribute('aria-expanded', String(!!show));
+    if (!show) {
+      if (mem.review) mem.review.stop();
+      mem.review = null;
+      host.innerHTML = '';
+      return;
+    }
+    host.innerHTML = '<div class="rvHost"></div>';
+    mem.review = DescribeReview(host.firstElementChild, {
+      key: 'docs:' + courseId + ':' + kind.id,
+      load: () => api(docsBase(courseId, kind.id) + '/review'),
+      decide: (it, body) => api(docsBase(courseId, kind.id) + '/review',
+        { body: { file_id: it.file_id, key: it.key, ...body } }),
+      onChanged: () => docsRefresh(courseId, kind.id),
+    });
+    // Opened by the button, it may be below whatever else is on the screen: bring
+    // it into view. Not when the page is only repainting with it already open.
+    if (asked) {
+      host.scrollIntoView({ block: 'start' });
+      announce('Review picture descriptions is open below.');
+    }
   }
 
   /* ------------------------------------------------------------ register */

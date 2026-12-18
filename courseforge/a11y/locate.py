@@ -45,6 +45,7 @@ HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 HEX = r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b"
 FG = re.compile(r"(?:^|;)\s*color\s*:\s*(" + HEX + ")", re.I)
 BG = re.compile(r"(?:^|;)\s*background(?:-color)?\s*:\s*(" + HEX + ")", re.I)
+SETS = re.compile(r"(?:^|;)\s*(?:color|background(?:-color)?)\s*:", re.I)
 PAPER = "#ffffff"          # the Review preview is white paper in both themes
 
 PAGE_WIDE = "applies to the whole page"
@@ -52,7 +53,7 @@ PAGE_WIDE = "applies to the whole page"
 
 class _El:
     __slots__ = ("idx", "tag", "start", "end", "attrs", "text", "has_img",
-                 "has_th_scope", "bg", "fg")
+                 "has_th_scope", "bg", "fg", "own_text", "sets_colour")
 
     def __init__(self, idx, tag, start, end, attrs, bg):
         self.idx, self.tag, self.start, self.end = idx, tag, start, end
@@ -62,9 +63,27 @@ class _El:
         self.has_th_scope = False
         self.bg = bg
         self.fg = None
+        # The text drawn in THIS element's own colour pair: not inside a
+        # descendant that sets a colour or a background of its own. A banner
+        # whose heading and line each carry their own colour has none, so it
+        # is not reported for a pair no reader ever sees.
+        self.own_text: list[str] = []
+        self.sets_colour = False
 
     def words(self) -> str:
         return re.sub(r"\s+", " ", unescape("".join(self.text))).strip()
+
+    def own_words(self) -> str:
+        return re.sub(r"\s+", " ", unescape("".join(self.own_text))).strip()
+
+
+def _share(stack: list[_El], chunk: str) -> None:
+    for el in stack:
+        el.text.append(chunk)
+    for el in reversed(stack):
+        el.own_text.append(chunk)
+        if el.sets_colour:
+            break
 
 
 def _walk(html: str) -> list[_El]:
@@ -74,9 +93,7 @@ def _walk(html: str) -> list[_El]:
     pos = 0
     for m in TOKEN.finditer(html):
         if m.start() > pos and stack:
-            chunk = html[pos:m.start()]
-            for el in stack:
-                el.text.append(chunk)
+            _share(stack, html[pos:m.start()])
         pos = m.end()
         closing, tag, raw = m.group(1), m.group(2), m.group(3)
         if closing:
@@ -95,6 +112,7 @@ def _walk(html: str) -> list[_El]:
             el.fg = fg_m.group(1)
         elif stack:
             el.fg = stack[-1].fg
+        el.sets_colour = bool(SETS.search(style))
         els.append(el)
         if tag == "img":
             for anc in stack:
@@ -105,8 +123,7 @@ def _walk(html: str) -> list[_El]:
         if tag not in VOID:
             stack.append(el)
     if pos < len(html) and stack:
-        for el in stack:
-            el.text.append(html[pos:])
+        _share(stack, html[pos:])
     return els
 
 
@@ -187,7 +204,7 @@ def findings(raw: str, clean_html: str) -> tuple[list[dict], str]:
 
     # colour pairs written into the page
     for el in els:
-        if el.tag in VOID or not el.fg or not el.words():
+        if el.tag in VOID or not el.fg or not el.own_words():
             continue
         own_fg = bool(FG.search(unescape(el.attrs.get("style", ""))))
         own_bg = bool(BG.search(unescape(el.attrs.get("style", ""))))

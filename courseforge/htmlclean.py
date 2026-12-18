@@ -31,7 +31,10 @@ from urllib.parse import urljoin
 # Structural and text tags only. Everything else is unwrapped (its text is kept)
 # or dropped entirely if it is in DROP_WHOLE.
 ALLOWED: dict[str, set[str]] = {
-    "a": {"href", "title"},
+    # style too: many home pages are built from links styled as buttons, and a
+    # preview that drew them as plain links read as "the restyle lost my buttons".
+    # It passes _safe_style like every other style here.
+    "a": {"href", "title", "style"},
     "p": {"style"}, "div": {"style"}, "span": {"style"}, "br": set(), "hr": set(),
     "h1": {"style"}, "h2": {"style"}, "h3": {"style"}, "h4": {"style"},
     "h5": {"style"}, "h6": {"style"},
@@ -69,7 +72,10 @@ EMBED = {"iframe", "video", "audio", "source"}
 SAFE_SCHEME = re.compile(r"^(?:https?:|mailto:|tel:|/|#|\./|\.\./)", re.I)
 # url() inside a style attribute can fetch a remote asset; strip those and any
 # expression()/behaviour hacks rather than trying to parse CSS.
-BAD_CSS = re.compile(r"(?:url\s*\(|expression\s*\(|@import|behaviou?r\s*:)", re.I)
+# Positioning that lifts an element out of the page is dropped as well: in a
+# preview it could lay a course page's link over the app's own buttons.
+BAD_CSS = re.compile(r"(?:url\s*\(|expression\s*\(|@import|behaviou?r\s*:|"
+                     r"position\s*:\s*(?:fixed|sticky|absolute))", re.I)
 
 
 def _safe_url(value: str, base: str) -> str | None:

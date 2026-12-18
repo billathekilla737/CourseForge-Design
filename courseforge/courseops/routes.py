@@ -10,7 +10,8 @@
     GET  nav                    the trim plan against the keep-list
     POST nav {keep, apply}      job: hide, show and reorder tabs, gated
     GET  dates/plan?tz=         the week table, computed from what Canvas knows
-    POST dates/plan {...}       the same, with the facts a person typed in
+    POST dates/plan {...}       the same, with the facts a person typed in (follow_breaks
+                                is used only when no build plan decides it)
     POST dates/apply {rows}     job: write one due date per week, gated. An item
                                 may carry {"to": null, "clear": true} for "no due
                                 date"; {"rollback": true} only changes the wording
@@ -333,7 +334,7 @@ def dates_plan_post(req):
     body = req.body or {}
     tz_name, tz_offset = _tz(req)
     overrides = {k: body[k] for k in ("start", "weeks", "term", "finals_end", "breaks",
-                                      "weekday", "time") if k in body}
+                                      "weekday", "time", "follow_breaks") if k in body}
     try:
         return due_dates.plan(app, cid, overrides, tz_name, tz_offset)
     except ValueError as exc:

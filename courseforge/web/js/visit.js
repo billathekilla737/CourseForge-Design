@@ -144,16 +144,26 @@
     // Canvas already knows who teaches the course; the name is only typed to change it.
     const teachers = (S.course && String(S.course.id) === String(cid) && S.course.teachers) || [];
     const known = teachers.length === 1 ? String(teachers[0]) : '';
+    // A visit is for one of two things, and follows that path only. In the demo
+    // the room lost track when fixing accessibility and building a course were mixed.
+    const WHAT = { fix: 'making this course accessible', build: 'building this course' };
+    const other = v.purpose === 'build' ? 'fix' : 'build';
     const top = v.live
       ? `<span><b>Visit in progress</b>${v.instructor ? ' with ' + esc(v.instructor) : ''},
-           started ${esc(when(v.started_at))}.</span>
+           started ${esc(when(v.started_at))}${v.purpose ? ', for ' + WHAT[v.purpose] : ''}.</span>
+         <button class="btn sm" type="button" id="vgSwitch" data-purpose="${other}"
+           title="The instructor needs the other one instead. The visit carries on; only the steps below change.">Switch to ${other === 'build' ? 'building it' : 'making it accessible'}</button>
          <span class="spacer"></span>
          <button class="btn${nx.action === 'end' || closing ? ' primary' : ''}" type="button" id="vgEnd">${closing ? 'End the visit' : 'End the visit and open the summary'}</button>`
       : `${v.ended_at ? `<span>The last visit ended ${esc(when(v.ended_at))}.</span>` : ''}
          <label class="vsWho">Instructor <input id="vgWho" type="text" autocomplete="off"
             placeholder="their name, for the summary (optional)" value="${esc(known)}"></label>
-         <button class="btn${nx.action === 'start' ? ' primary' : ''}" type="button" id="vgStart">${v.ended_at ? 'Start a new visit' : 'Start the visit'}</button>
-         <span class="hint">Marks where the summary begins. It changes nothing in Canvas.</span>`;
+         <span class="vsStartGroup" role="group" aria-labelledby="vgWhatLbl">
+           <b id="vgWhatLbl">${v.ended_at ? 'Start a new visit. ' : ''}What does the instructor need today?</b>
+           <button class="btn primary" type="button" data-start="fix">Make this course accessible</button>
+           <button class="btn primary" type="button" data-start="build">Build this course</button>
+         </span>
+         <span class="hint">Either one starts the visit and marks where the summary begins. It changes nothing in Canvas.</span>`;
     const steps = `<ol class="steps vsPath" aria-label="The order of a visit">${(g.steps || []).map((st, i) =>
       `<li><a class="step${st.state === 'done' ? ' done' : ''}" href="${esc(st.href)}"${st.id === at ? ' aria-current="step"' : ''}>
           <span class="stepNum" aria-hidden="true">${st.state === 'done' ? '✓' : i + 1}</span>
@@ -170,20 +180,33 @@
       <p class="vsNext"><b>${ahead ? 'Now:' : 'Next:'}</b> <span>${esc(said)}</span> ${btn}</p>`;
 
     const who = box.querySelector('#vgWho');
-    const start = box.querySelector('#vgStart');
-    if (start) start.onclick = async () => {
-      start.disabled = true;
+    const starts = Array.from(box.querySelectorAll('[data-start]'));
+    starts.forEach(start => { start.onclick = async () => {
+      starts.forEach(b => { b.disabled = true; });
       try {
-        await api(base(cid) + '/session', { body: { action: 'start', instructor: who ? who.value : '' } });
+        await api(base(cid) + '/session', { body: { action: 'start', instructor: who ? who.value : '',
+          purpose: start.dataset.start } });
         setStatus('visit started', 'ok');
+        announce('Visit started, for ' + WHAT[start.dataset.start] + '.');
         // Straight to the first thing to do with the instructor, not back to where we were.
         const fresh = await loadGuide(cid).catch(() => null);
         const to = fresh && fresh.next && !fresh.next.action ? fresh.next.href : '';
         // ...unless something is half typed on this tab: then stay, and let the path point the way.
         if (to && to !== hereHash() && !typedInTab()) location.hash = to; else moveOn(cid);
-      } catch (err) { start.disabled = false; setStatus(firstLine(err.message), 'err'); }
+      } catch (err) { starts.forEach(b => { b.disabled = false; }); setStatus(firstLine(err.message), 'err'); }
+    }; });
+    // Enter in the name box moves to the question; it does not pick an answer for the designer.
+    if (who && starts.length) who.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); starts[0].focus(); } };
+    const sw = box.querySelector('#vgSwitch');
+    if (sw) sw.onclick = async () => {
+      sw.disabled = true;
+      try {
+        await api(base(cid) + '/session', { body: { action: 'purpose', purpose: sw.dataset.purpose } });
+        setStatus('this visit is now for ' + WHAT[sw.dataset.purpose], 'ok');
+        announce('This visit is now for ' + WHAT[sw.dataset.purpose] + '. The steps have changed.');
+        EXT.refreshGuide();
+      } catch (err) { sw.disabled = false; setStatus(firstLine(err.message), 'err'); }
     };
-    if (who && start) who.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); start.click(); } };
     const end = box.querySelector('#vgEnd');
     if (end) end.onclick = async () => {
       end.disabled = true;
@@ -207,6 +230,22 @@
 
   /* ------------------------------------------------------------ report card */
   const SEV = { 3: 'v-fail', 2: 'v-warn', 1: 'v-unknown' };
+  /* Questions the deans asked that every instructor will ask again. Plain
+     words, and only what is true of each tool in general. */
+  const SCORE_HELP = `<details class="vsHelp"><summary>This score, Ally, UDOIT and PDF/UA in plain words</summary>
+      <p><b>This score and Ally.</b> CourseForge works its score out itself, from the same kinds of problem Ally
+        counts: pictures with no description, files with no headings or tags, scanned PDFs, colours that are hard
+        to read. It should move the way the Ally score moves. It will not match it to the point, because Ally
+        weighs things its own way and may not have checked the course again yet.</p>
+      <p><b>Ally and UDOIT.</b> They look at different things. Ally scores each file and page and shows the
+        instructor a gauge. UDOIT checks the text written in Canvas itself (pages, assignments, discussions) and
+        lists what to fix. A course can do well in one and still have work to do in the other.</p>
+      <p><b>PDF/UA and WCAG.</b> WCAG is the general accessibility standard, for everything a student reads on a
+        screen. PDF/UA is the standard for how a PDF is built inside (its tags, reading order and descriptions) so
+        a screen reader can read it. "Passes PDF/UA" means a checking program found the PDF built correctly. It
+        cannot tell whether a description is accurate or a colour is readable, which is why some checks still
+        need a person.</p>
+    </details>`;
 
   function prepNow(cid, after) {
     runJob('Getting the course ready', () => api('/visit/prep', { body: { course_ids: [String(cid)] } }),
@@ -260,6 +299,7 @@
       <section class="vsCard" aria-labelledby="vsCardH">
         <h2 id="vsCardH">${esc(c.course)}</h2>
         ${scoreHtml}
+        ${SCORE_HELP}
         ${c.first.length ? `<div class="vsFirst"><h3>Start here</h3>
           <ol>${c.first.map(f => `<li><a href="${esc(f.href)}">${esc(f.text)}</a></li>`).join('')}</ol></div>` : ''}
         <div class="vsGrid">${c.sections.map(section).join('')}
@@ -382,7 +422,10 @@
       const nearby = q.context ? `<p class="vsNear"><span class="muted">Text near it:</span> ${esc(q.context)}</p>` : '';
       if (q.type === 'image') {
         pane = `${head}
-          <h2 class="vsAskQ">What does this picture show, and why is it here?</h2>
+          <h2 class="vsAskQ">${q.draft ? 'Is this description of the picture right?' : 'What does this picture show, and why is it here?'}</h2>
+          ${q.draft ? `<p class="callout vsDraft"><b>Claude drafted the words below; nobody has checked them yet.</b>
+            Read them with the instructor. Correct them, or save them as they are if they are right. Until
+            someone does, they are not in the file.</p>` : ''}
           <div class="vsAskPic">${q.picture
             ? `<img src="${esc(q.picture)}" alt="The picture being described">`
             : '<p class="muted">No preview could be made of this picture. Open the file to see it.</p>'}</div>
@@ -832,8 +875,22 @@
     el.className = 'vsStrip';
     el.setAttribute('role', 'region');
     el.setAttribute('aria-label', 'Visit in progress');
-    el.innerHTML = `<span><b>Visit in progress</b>${s.instructor ? ' with ' + esc(s.instructor) : ''}.
-        When you are done here, the visit shows what comes next.</span>
+    // A visit that is for building the course is spent in Build, not in Visit,
+    // so the next step is said here as well.
+    let nextHtml = 'When you are done here, the visit shows what comes next.';
+    if (s.purpose === 'build') {
+      let g = null;
+      try { g = await api(base(r.courseId) + '/guide'); } catch (err) { g = null; }
+      if (seq !== stripSeq) return;
+      const nx = g && g.next;
+      if (nx && nx.text) {
+        const onIt = nx.href && location.hash.replace(/\/+$/, '') === nx.href;
+        nextHtml = '<b>Next:</b> ' + esc(nx.text)
+          + (nx.href && !nx.action && !onIt ? ` <a class="btn sm" href="${esc(nx.href)}">${esc(nx.label)}</a>` : '');
+      }
+    }
+    el.innerHTML = `<span><b>Visit in progress</b>${s.instructor ? ' with ' + esc(s.instructor) : ''}${
+        s.purpose === 'build' ? ', for building this course' : ''}. ${nextHtml}</span>
       <a class="btn sm" href="#/c/${esc(r.courseId)}/visit">Back to the visit</a>`;
     const bar = $('#areaBar');
     if (!cur && bar && bar.parentNode) bar.parentNode.insertBefore(el, bar.nextSibling);

@@ -629,9 +629,21 @@ class LookPreviewTests(unittest.TestCase):
         self.looks = {l["id"]: l for l in preview.all_looks()}
 
     def test_each_look_renders_and_they_differ(self):
-        self.assertEqual(set(self.looks), {"clean", "hybrid", "rich"})
-        html = [l["html"] for l in self.looks.values()]
+        # Fixes only is the fourth choice; its example is a different page
+        # (one with its own design), so the three looks are compared alone.
+        self.assertEqual(set(self.looks), {"clean", "hybrid", "rich", "fixes"})
+        html = [self.looks[k]["html"] for k in ("clean", "hybrid", "rich")]
         self.assertEqual(len(set(html)), 3, "two looks rendered the same page")
+
+    def test_fixes_only_example_keeps_its_own_design(self):
+        fx = self.looks["fixes"]
+        self.assertEqual(fx["label"], "Fixes only")
+        self.assertEqual(len(fx["lines"]), 2, "what it does, and what it does not")
+        self.assertTrue(fx["made"], "the example shows fixes being made")
+        self.assertEqual(restyle.reader_text(fx["before"]), restyle.reader_text(fx["html"]))
+        self.assertEqual(fx["before"].count("background:"), fx["html"].count("background:"))
+        self.assertIn("display: flex", fx["html"])
+        self.assertNotIn("max-width: 980px", fx["html"])
 
     def test_fills_match_what_each_look_promises(self):
         fills = {k: v["html"].lower().count("background:") for k, v in self.looks.items()}
@@ -641,7 +653,7 @@ class LookPreviewTests(unittest.TestCase):
 
     def test_the_words_are_the_same_in_all_three(self):
         # The same guarantee the real run makes: a look changes styling, never text.
-        seen = {restyle.reader_text(l["html"]) for l in self.looks.values()}
+        seen = {restyle.reader_text(l["html"]) for k, l in self.looks.items() if k != "fixes"}
         self.assertEqual(len(seen), 1, "a look changed the words of the sample")
 
     def test_the_sample_exercises_every_component(self):

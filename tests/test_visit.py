@@ -191,6 +191,54 @@ class QuestionsForTheInstructor(VisitBase):
         self.assertTrue(again["done"])
         self.assertFalse(again["open"])
 
+    # ---- Claude's words are a draft until a person accepts them
+    def _draft(self, words="A diagram of a plant cell"):
+        from courseforge.docs import review
+        img = self._q("image")
+        key = img["id"].split(":", 3)[3]
+        kind = gateway.KINDS["pptx"]
+        it = next(iter(gateway.items(self.app, "101", kind, ["301"])))
+        fixes, added = review.merge_drafts(it.fixes or {}, {key: words}, model="test")
+        self.assertEqual(added, 1)
+        gateway.write_json(it.fixes_path, fixes)
+        return img["id"], key
+
+    def _item(self):
+        return next(iter(gateway.items(self.app, "101", gateway.KINDS["pptx"], ["301"])))
+
+    def test_a_draft_from_claude_is_an_open_question_with_the_draft_to_correct(self):
+        iid, key = self._draft()
+        q = next(x for x in core.ask_items(self.app, "101") if x["id"] == iid)
+        self.assertTrue(q["draft"])
+        self.assertTrue(q["open"])
+        self.assertFalse(q["done"])                                   # not an answer yet
+        self.assertEqual(q["answer"], "A diagram of a plant cell")    # shown, to be checked
+        c = core.card(self.app, "101")
+        texts = [f["text"] for sec in c["sections"] for f in sec["findings"]]
+        self.assertTrue(any("drafted by Claude, waiting for a person to check" in t for t in texts), texts)
+
+    def test_saving_the_draft_unchanged_accepts_it(self):
+        iid, key = self._draft()
+        core.answer(self.app, "101", iid, text="A diagram of a plant cell")
+        it = self._item()
+        self.assertEqual(it.fixes["sources"][key], "accepted")
+        q = next(x for x in core.ask_items(self.app, "101") if x["id"] == iid)
+        self.assertTrue(q["done"])
+        self.assertFalse(q["draft"])
+
+    def test_correcting_the_draft_makes_the_words_the_persons(self):
+        iid, key = self._draft()
+        core.answer(self.app, "101", iid, text="A plant cell; the point is where the nucleus sits")
+        it = self._item()
+        self.assertEqual(it.fixes["alts"][key], "A plant cell; the point is where the nucleus sits")
+        self.assertEqual(it.fixes["sources"][key], "human")
+
+    def test_a_draft_marked_decoration_is_decided(self):
+        iid, key = self._draft()
+        core.answer(self.app, "101", iid, decorative=True)
+        q = next(x for x in core.ask_items(self.app, "101") if x["id"] == iid)
+        self.assertTrue(q["done"] and q["decorative"])
+
     def test_decorative_title_and_heading_answers(self):
         img, title, head = self._q("image"), self._q("title"), self._q("heading")
         core.answer(self.app, "101", img["id"], decorative=True)

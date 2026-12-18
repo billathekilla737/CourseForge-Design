@@ -108,6 +108,10 @@ def _pdf_row(ctx, cid) -> dict:
         # the screen can say what uploading now would actually ship: a file
         # that passes a scanner and describes nothing.
         "alt_todo": int((st.get("counts") or {}).get("alt_waiting") or 0),
+        # The same figures split: only a draft from Claude (a person has to
+        # review it), and nothing at all.
+        "alt_drafts": int((st.get("counts") or {}).get("alt_drafts") or 0),
+        "alt_missing": int((st.get("counts") or {}).get("alt_missing") or 0),
         "listed_at": st.get("listed_at"),
         "needs": st.get("needs") or [],
     }
@@ -126,12 +130,13 @@ def _docs_row(ctx, cid, kind_id) -> dict:
         except Exception:  # noqa: BLE001
             summary = {}
         issues += int(summary.get("issues") or summary.get("problems") or 0)
-    alt_todo = 0
+    alt_todo = alt_drafts = 0
     if kind.has_alt:
         for it in scanned:
             try:
                 from ..docs.describe import alt_todo as _todo
                 alt_todo += len(_todo(it.report, it.fixes) or [])
+                alt_drafts += int((kind.adapter.summary(it.report, it.fixes) or {}).get("alt_drafts") or 0)
             except Exception:  # noqa: BLE001
                 pass
     states = [it.state() for it in items]
@@ -139,7 +144,10 @@ def _docs_row(ctx, cid, kind_id) -> dict:
         "files": len(rows),
         "scanned": len(scanned),
         "issues": issues,
+        # alt_todo: pictures with nothing yet (Describe would ask Claude);
+        # alt_drafts: Claude's drafts waiting for a person to review.
         "alt_todo": alt_todo,
+        "alt_drafts": alt_drafts,
         # The same two columns the PDF row carries, so the table does not read
         # as if no deck or document is ever ready or ever went up.
         "ready": sum(1 for s in states if s in ("fixes ready", "verified")),
@@ -246,41 +254,91 @@ def describe(ctx, course_ids, kinds=None, log=None, model: str | None = None) ->
     Nothing is uploaded here. Descriptions are written into the local copies
     and go out with the next Upload, like every other repair.
     """
+    from .. import llm
     from ..docs import describe as docs_describe
 
     course_ids = _clean_courses(course_ids)
     kinds = _clean_kinds(kinds)
     rows, total = [], len(course_ids)
     described, cost = 0, 0.0
+    stopped_by: BaseException | None = None
+    stopped = False
     for n, cid in enumerate(course_ids, 1):
+        if getattr(log, "stopped", False):
+            stopped = True
+            break
         row = {"course": cid, "name": "", "kinds": {}, "error": ""}
         rows.append(row)
         try:
             row["name"] = course_label(ctx, cid)
             for kind_id in kinds:
                 label = "%s: %s" % (row["name"], KIND_LABEL[kind_id])
+                # The per-course runs save each batch as drafts and check
+                # for Stop between batches; they get this run's log for that.
                 if kind_id == "pdf":
-                    _log(log, "%s: describing figures" % label, n, total)
-                    out = course_pdfs.describe(ctx, cid, model=model) or {}
+                    _log(log, "%s: drafting descriptions for figures" % label, n, total)
+                    out = course_pdfs.describe(ctx, cid, log=_Quietly(log), model=model) or {}
                 elif gateway.KINDS[kind_id].has_alt:
-                    _log(log, "%s: describing pictures" % label, n, total)
+                    _log(log, "%s: drafting descriptions for pictures" % label, n, total)
                     out = docs_describe.describe(ctx, cid, gateway.KINDS[kind_id],
-                                                 model=model) or {}
+                                                 log=_Quietly(log), model=model) or {}
                 else:
                     continue
                 got = int(out.get("described") or 0)
                 cost += float(out.get("cost_usd") or 0.0)
                 described += got
-                row["kinds"][kind_id] = {"described": got}
+                row["kinds"][kind_id] = {"described": got, "drafts": got}
+                if out.get("stopped"):
+                    stopped = True
+                    break
+        except (llm.NotLoggedIn, llm.UsageLimit) as exc:
+            # Claude cannot go on for any course: stop the whole run and say
+            # so, rather than failing the same way once per course.
+            row["error"] = str(exc)
+            stopped_by = exc
+            break
         except Exception as exc:  # noqa: BLE001
             row["error"] = "%s: %s" % (type(exc).__name__, exc)
             _log(log, "%s: %s" % (cid, row["error"]), n, total)
+        if stopped:
+            break
 
     summary = {"ran_at": now_iso(), "action": "describe", "kinds": kinds,
                "applied": False, "course_ids": course_ids, "rows": rows,
-               "described": described, "cost_usd": round(cost, 4),
+               "described": described, "drafts": described, "cost_usd": round(cost, 4),
+               "stopped": stopped or stopped_by is not None,
+               "note": ("Claude's descriptions are drafts: each course's review screen shows "
+                        "them one picture at a time, and none goes into a file until a "
+                        "person accepts it."),
                "totals": totals(rows, kinds)}
-    return _save(ctx, summary)
+    summary = _save(ctx, summary)
+    if stopped_by is not None:
+        _log(log, "Claude stopped the run: %s. The drafts made so far are saved; run it "
+                  "again later to carry on." % stopped_by)
+        raise stopped_by
+    return summary
+
+
+class _Quietly:
+    """Hands a per-course run this run's Stop, and keeps its many batch lines
+    out of a log that reports one line per course."""
+
+    def __init__(self, log):
+        self._log = log
+
+    @property
+    def stopped(self) -> bool:
+        return bool(getattr(self._log, "stopped", False))
+
+    @property
+    def job_id(self):
+        return getattr(self._log, "job_id", None)
+
+    def __call__(self, message, done=None, total=None):
+        pass
+
+    def item(self, key, state, detail="", finished=False):
+        pass
 
 
 # -------------------------------------------------------------------- push
@@ -290,6 +348,7 @@ def push_plan(ctx, course_ids, kinds=None) -> dict:
     course_ids = _clean_courses(course_ids)
     kinds = _clean_kinds(kinds)
     rows, ready, unverified = [], 0, 0
+    drafts = none = 0
     for cid in course_ids:
         row = {"course": cid, "name": course_label(ctx, cid), "kinds": {}, "error": ""}
         rows.append(row)
@@ -304,12 +363,18 @@ def push_plan(ctx, course_ids, kinds=None) -> dict:
                     p = gateway.push(ctx, cid, gateway.KINDS[kind_id], apply=False) or {}
                     blocked = len(p.get("blocked") or [])
                 n = int(p.get("count") or 0)
-                row["kinds"][kind_id] = {"ready": n, "blocked": blocked}
+                u = p.get("unreviewed") or {}
+                row["kinds"][kind_id] = {"ready": n, "blocked": blocked,
+                                         "drafts": int(u.get("drafts") or 0),
+                                         "no_description": int(u.get("none") or 0)}
                 ready += n
                 unverified += blocked
+                drafts += int(u.get("drafts") or 0)
+                none += int(u.get("none") or 0)
         except Exception as exc:  # noqa: BLE001
             row["error"] = "%s: %s" % (type(exc).__name__, exc)
     return {"rows": rows, "ready": ready, "unverified": unverified,
+            "unreviewed": {"drafts": drafts, "none": none},
             "course_ids": course_ids, "kinds": kinds}
 
 
@@ -325,6 +390,13 @@ def push_sentence(plan: dict) -> str:
         out += (" %d file%s that did not pass verification %s not included."
                 % (plan["unverified"], "" if plan["unverified"] == 1 else "s",
                    "is" if plan["unverified"] == 1 else "are"))
+    u = plan.get("unreviewed") or {}
+    if u.get("drafts") or u.get("none"):
+        from ..docs import review
+        out += " In these files, " + review.unreviewed_note(
+            int(u.get("drafts") or 0), int(u.get("none") or 0),
+            "they go up without a description a person accepted (PDFs keep the safe "
+            "placeholder); Claude's drafts are never uploaded") + "."
     return out
 
 

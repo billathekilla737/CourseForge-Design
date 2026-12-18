@@ -155,7 +155,7 @@ def state(req):
         "state": {"owned": statemod.owns(st, cid), "pages": len((st or {}).get("pages") or {}),
                   "modules": len((st or {}).get("modules") or {}), "error": state_error},
         "kinds": list(generate.KINDS), "looks": list(generate.LOOKS),
-        "default_look": getattr(req.app.cfg, "a11y_look", "hybrid") or "hybrid",
+        "default_look": generate.default_look(req.app.cfg),
         "model": req.app.cfg.model, "models": req.app.cfg.models,
         "needs": [],
         "sync": sync_info,

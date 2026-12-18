@@ -126,15 +126,24 @@ def plan(wd, kinds=None, exclude=None) -> dict:
         raise PushRefused("Nothing has been fetched for this course yet. Fetch first.")
     kinds = set(k.lower() for k in kinds) if kinds else None
     exclude = set(exclude or [])
-    check_report(wd, m, exclude=exclude)
+    # "Leave quizzes and tests out", saved for this course on this computer,
+    # holds here whichever way the push was asked for (page, batch, terminal).
+    tests_out = restyle.leave_out_tests(wd)
+    test_keys = {restyle.item_key(it) for it in m["items"] if restyle.is_test(it)} if tests_out else set()
+    check_report(wd, m, exclude=exclude | test_keys)
     rows, skipped = [], []
     for it in m["items"]:
         key = restyle.item_key(it)
         title = it.get("title") or it.get("name") or str(it.get("id"))
         base = {"key": key, "kind": it["kind"], "id": it.get("id"), "title": title,
                 "label": "%s: %s" % (kind_label(it["kind"]), title)}
+        if key in test_keys or it.get("transform_note") == "left-out":
+            skipped.append(dict(base, reason="quizzes and tests are left out of this course's restyle"))
+            continue
         if not it.get("styled_file"):
-            skipped.append(dict(base, reason="empty original; nothing to restyle"))
+            skipped.append(dict(base, reason=("nothing to fix; left exactly as it is"
+                                              if it.get("transform_note") == "unchanged"
+                                              else "empty original; nothing to restyle")))
             continue
         if kinds and it["kind"] not in kinds:
             skipped.append(dict(base, reason="kind not selected"))
@@ -162,11 +171,18 @@ def plan(wd, kinds=None, exclude=None) -> dict:
             "counts": dict(counts), "phrase": describe_counts(counts)}
 
 
+def look_phrase(look) -> str:
+    """How a sentence names what replaces the page text."""
+    if look == "fixes":
+        return "versions with accessibility fixes only (each page keeps its own design)"
+    return "restyled versions (%s look)" % (look or "clean")
+
+
 def confirm_sentence(p: dict, course_label: str) -> str:
-    return ("Replace the page text of %s in %s with the restyled versions (%s look). "
+    return ("Replace the page text of %s in %s with the %s. "
             "Visible text is verified unchanged. Modules and publish state are not "
             "touched. The previous page text is kept here and can be put back with Restore."
-            % (p["phrase"], course_label, p.get("look") or "clean"))
+            % (p["phrase"], course_label, look_phrase(p.get("look"))))
 
 
 def confirm_detail(p: dict) -> str:

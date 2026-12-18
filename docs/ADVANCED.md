@@ -131,6 +131,22 @@ the first tab in every course, and none of it writes to Canvas.
 Opening a course lands on its hub, and the **Visit** card leads it: where the
 visit stands and the next step as its button.
 
+**What the visit is for.** Starting a visit asks what the instructor needs
+today: **Make this course accessible** or **Build this course**. Each has its
+own path and the two are not mixed; **Switch** on the bar changes it mid-visit.
+A visit for building follows the steps of Build a whole course (Set up, Outline,
+Write, Sign off, Put it in Canvas, Wrap up) and is spent in Build, where the
+strip under the area bar says what comes next.
+
+**Picture descriptions.** A description written by Claude is a draft. It is not
+in the file, and never goes to Canvas, until a person accepts it, changes it or
+marks the picture as decoration: **Review picture descriptions** on the
+PowerPoint, Word and PDF tabs shows one picture at a time with the text around
+it. In a visit, drafts appear under Questions for the instructor to be checked
+with them. **Report a bad description** saves the example on this computer
+only (the data folder's `bad-descriptions`), for the developer; **Export as a
+zip** makes one file to email. Nothing is sent anywhere by the program.
+
 **The path.** A visit has an order, and every Visit screen shows it in a bar
 under the tabs: **Get ready, Ask the instructor, Fix it, Sign off, Wrap up**,
 each with where it stands ("2 questions to ask", "7 things found", "6 things

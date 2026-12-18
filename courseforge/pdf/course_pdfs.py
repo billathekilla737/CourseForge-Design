@@ -11,7 +11,11 @@ Studio. This module is the strip between them. It owns one folder per course:
       <fileId>/result.json    what the engine did, and its verify result
       summary.json queue.json                 the last batch
       alt-todo.json alt-summary.json alt.json the description round
-      alt-sources.json        who wrote each description (Claude, or a person)
+      alt-sources.json        who wrote each description: "claude" is a DRAFT,
+                              "accepted"/"human" are a person's decision
+      alt-review.json         per picture: Claude's words, model, date, what a
+                              person decided, where the picture is
+      alt-apply.json          the accepted descriptions only: what apply_alt writes
       validation.json         the last veraPDF census
       figures-small/<hash>.png  the picture the grid and the model both see
       push.json rollback.json timings.json    bookkeeping
@@ -29,6 +33,9 @@ Three rules hold through all of it:
 - **Authored words are not ours to overwrite.** A description a person typed
   is never replaced by the model, and the engine only writes alt into a figure
   that still holds its placeholder.
+- **Claude's words are a draft.** They are kept for the review screen and are
+  never written into a fixed PDF until a person accepts them; until then the
+  figure keeps the safe placeholder.
 
 Every Canvas call goes through `app.content`, which cannot reach student data.
 """
@@ -509,12 +516,16 @@ def fix(app, cid, log=QUIET, jobs=None, force: bool = False, file_ids=None) -> d
     _check(cid)
     log("collecting the figures that still need a description")
     engine.collect_alt_todo(str(wd), quiet=True)
+    accepted = accepted_alt(wd)
+    if accepted and any(h in accepted for h in (read_json(wd / "alt-todo.json", {}) or {})):
+        # A rebuilt file lost the descriptions a person had accepted: put them back.
+        apply_and_verify(app, cid, log)
     alt = read_json(wd / "alt-summary.json", {}) or {}
     _stamp_timing(wd, "fix", wall, {"files": summary.get("files"), "jobs": n_jobs,
                                     "per_file": summary.get("per_file_avg_seconds")})
     if alt.get("needs_alt"):
-        log("%s hold a safe placeholder description. Describe images writes "
-            "the real ones." % _plural(alt["needs_alt"], "figure"))
+        log("%s hold a safe placeholder description. Describe images drafts "
+            "real ones for a person to review." % _plural(alt["needs_alt"], "figure"))
     if alt.get("no_picture_available"):
         log("%s cannot be described automatically: no picture of them could be "
             "produced, so a person has to write those."
@@ -566,12 +577,21 @@ def small_picture(wd: Path, digest: str, png: str | None) -> Path | None:
 
 def picture_for(app, cid, digest: str) -> Path | None:
     """The PNG the alt grid shows for one image hash."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", str(digest or "")):
+        return None                       # a hash, never a path
     wd = workdir(app, cid)
     todo = read_json(wd / "alt-todo.json", {}) or {}
     entry = todo.get(str(digest))
-    if not entry:
-        return None
-    return small_picture(wd, str(digest), entry.get("png"))
+    if entry:
+        return small_picture(wd, str(digest), entry.get("png"))
+    # Written in already, so no longer waiting: the review screen still shows
+    # it, from the copy kept when its draft was made.
+    rec = load_review(wd)["items"].get(str(digest)) or {}
+    png = rec.get("png")
+    if png and Path(str(png)).is_file():
+        return Path(str(png))
+    small = wd / "figures-small" / ("%s.png" % digest)
+    return small if small.is_file() else None
 
 
 # ------------------------------------------------------------------ alt text
@@ -586,27 +606,106 @@ def load_alt_sources(wd: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def merge_alt(wd: Path, incoming: dict, source: str = "claude") -> dict:
-    """Add descriptions to alt.json without ever clobbering a human edit.
+# Who wrote a description, in alt-sources.json:
+#   "claude"    Claude's DRAFT. Never written into a PDF that is uploaded.
+#   "accepted"  a person accepted Claude's words as they are.
+#   "human"     a person wrote or edited the words.
+# alt-review.json keeps the history per picture hash: Claude's own words, the
+# model, when, what a person decided, and where the picture is (so the review
+# screen can still show it after it has left alt-todo.json).
+FINAL_SOURCES = ("human", "accepted")
+REVIEW_FILE = "alt-review.json"
+REVIEW_VERSION = 1
+ALT_LOCK = threading.RLock()
+
+
+def load_review(wd: Path) -> dict:
+    data = read_json(Path(wd) / REVIEW_FILE, {}) or {}
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("items", {})
+    return data
+
+
+def save_review(wd: Path, data: dict) -> None:
+    write_json(Path(wd) / REVIEW_FILE, data)
+
+
+def accepted_alt(wd: Path) -> dict:
+    """The descriptions a person stands behind: the only ones written into a PDF."""
+    alt, sources = load_alt(wd), load_alt_sources(wd)
+    return {h: t for h, t in alt.items() if isinstance(t, str) and sources.get(h) in FINAL_SOURCES}
+
+
+def merge_alt(wd: Path, incoming: dict, source: str = "claude", model: str | None = None,
+              info: dict | None = None) -> dict:
+    """Add descriptions to alt.json without ever clobbering a person's.
 
     alt.json is the record of every description written for this course, so it
     is merged, never replaced: overwriting it lost earlier work whenever a run
-    was partial. `alt-sources.json` remembers who wrote each one, and a model
-    answer never replaces a description a person typed.
+    was partial. `alt-sources.json` remembers who wrote each one. Claude's are
+    drafts: they never replace a description a person typed or accepted, never
+    come back for a picture whose draft a person rejected, and are never
+    written into a PDF until a person accepts them.
     """
-    current = load_alt(wd)
-    sources = load_alt_sources(wd)
-    written = 0
-    for digest, text in (incoming or {}).items():
-        digest = str(digest)
-        if source != "human" and sources.get(digest) == "human":
-            continue
-        current[digest] = clip(text if isinstance(text, str) else "")
-        sources[digest] = "human" if source == "human" else "claude"
-        written += 1
-    write_json(wd / "alt.json", current)
-    write_json(wd / "alt-sources.json", sources)
+    wd = Path(wd)
+    with ALT_LOCK:
+        current = load_alt(wd)
+        sources = load_alt_sources(wd)
+        fresh = not (wd / REVIEW_FILE).is_file()
+        review = load_review(wd)
+        recs = review["items"]
+        if fresh:
+            # The first review file for this course. With no description from
+            # before review existed, there is nothing to take out of the PDFs.
+            # With some, the version is left unset so migrate_review reads them.
+            if not any(sources.get(h) not in FINAL_SOURCES for h in current):
+                review.update(version=REVIEW_VERSION, stripped=True)
+        at = now_iso()
+        written = 0
+        for digest, text in (incoming or {}).items():
+            digest = str(digest)
+            text = clip(text if isinstance(text, str) else "")
+            rec = dict(recs.get(digest) or {})
+            rec.update({k: v for k, v in ((info or {}).get(digest) or {}).items() if v is not None})
+            if source != "human":
+                if sources.get(digest) in FINAL_SOURCES:
+                    continue
+                if rec.get("state") == "rejected":
+                    continue
+                current[digest] = text
+                sources[digest] = "claude"
+                rec.update(state="draft", draft=text, by="claude", model=model or "",
+                           drafted_at=at)
+            else:
+                current[digest] = text
+                sources[digest] = "human"
+                rec.update(state="decoration" if text == "" else "edited", at=at)
+            recs[digest] = rec
+            written += 1
+        write_json(wd / "alt.json", current)
+        write_json(wd / "alt-sources.json", sources)
+        save_review(wd, review)
     return {"alt": current, "sources": sources, "written": written}
+
+
+def alt_state(digest: str, alt: dict, sources: dict, recs: dict) -> str:
+    """draft, skipped, accepted, written, decoration, rejected or missing."""
+    digest = str(digest)
+    text = alt.get(digest)
+    rec = recs.get(digest) or {}
+    if isinstance(text, str):
+        src = sources.get(digest)
+        if src not in FINAL_SOURCES:
+            return "skipped" if rec.get("state") == "skipped" else "draft"
+        if text == "":
+            return "decoration"
+        return "accepted" if src == "accepted" else "written"
+    if rec.get("state") == "rejected":
+        return "rejected"
+    if rec.get("state") == "skipped":
+        return "skipped"
+    return "missing"
 
 
 def clip(text: str) -> str:
@@ -630,6 +729,27 @@ def describe_context(entry: dict) -> str:
     if entry.get("kind") == "drawing":
         return ("%s: a drawing (vector art), not a photograph" % doc) if doc else "a drawing"
     return doc
+
+
+def page_text(sub, page, limit: int = 600) -> str:
+    """The words on one page of a fixed PDF (page counted from 0), for the
+    describer and for the review screen. Empty when it cannot be read."""
+    if not isinstance(page, int):
+        return ""
+    path = Path(str(sub)) / "fixed.pdf"
+    if not path.is_file():
+        path = Path(str(sub)) / "original.pdf"
+    try:
+        doc = engine.fitz.open(str(path))
+        try:
+            if page < 0 or page >= doc.page_count:
+                return ""
+            text = doc[page].get_text("text") or ""
+        finally:
+            doc.close()
+    except Exception:  # noqa: BLE001
+        return ""
+    return " ".join(text.split())[:limit]
 
 
 def safe_line(text, limit: int = 120) -> str:
@@ -665,6 +785,8 @@ def build_prompt(entries: list[dict]) -> str:
             bits.append("from (data): %s" % json.dumps(safe_line(e["context"])))
         if e.get("used"):
             bits.append("used %s in this course" % _plural(int(e["used"]), "time"))
+        if e.get("page_text"):
+            bits.append("text on its page (data): %s" % json.dumps(safe_line(e["page_text"], 300)))
         lines.append("; ".join(bits))
     lines += [
         "",
@@ -692,13 +814,52 @@ def parse_alts(data, count: int) -> dict[int, str]:
     return out
 
 
+DESCRIBE_ROUND = DESCRIBE_BATCH * DESCRIBE_PARALLEL     # pictures saved per batch
+
+
+def _stopped(cid, log) -> bool:
+    try:
+        if getattr(log, "stopped", False):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return cancel_flag(cid).is_set()
+
+
+def _where_info(wd: Path, digest: str, entry: dict, small: bool = True) -> dict:
+    """What the review screen needs about a picture once it has a draft, kept
+    so it can still be shown after its figure leaves alt-todo.json. `small`
+    makes (or finds) the smaller copy; listing 1,200 pictures skips that and
+    lets the picture route do it when each one is shown."""
+    use = (entry.get("used_by") or [{}])[0]
+    png = small_picture(wd, str(digest), entry.get("png")) if small else entry.get("png")
+    return {"file": use.get("file") or "", "dir": Path(str(use.get("dir") or "")).name,
+            "page": use.get("page") if isinstance(use.get("page"), int) else None,
+            "kind": entry.get("kind") or "image", "png": str(png) if png else "",
+            "context": describe_context(entry), "used": len(entry.get("used_by") or [])}
+
+
+def to_describe(wd: Path, todo: dict) -> list[str]:
+    """Hashes still to send to Claude: no description of any kind (draft,
+    accepted or a person's) and no draft a person turned down."""
+    alt, sources, recs = load_alt(wd), load_alt_sources(wd), load_review(wd)["items"]
+    return [str(h) for h in todo
+            if alt_state(str(h), alt, sources, recs) in ("missing", "skipped")
+            and not isinstance(alt.get(str(h)), str)]
+
+
 def describe(app, cid, log=QUIET, model: str | None = None) -> dict:
-    """Real descriptions for every figure still holding the placeholder.
+    """Draft a description for every figure still holding the placeholder.
 
     Identical pictures are described once, by image hash, so a logo used forty
     times costs one decision. Ten pictures ride along per call, four calls at a
-    time. A description a person typed is never asked for again and never
-    replaced.
+    time, and each batch of DESCRIBE_ROUND is saved as DRAFTS before the next
+    starts. Drafts are never written into a PDF: the placeholder stays until a
+    person accepts the words on the review screen. Stop keeps what is done;
+    Claude's usage limit or a signed-out Claude stops the run, after saving,
+    and is raised so the page says so. Running it again carries on: a picture
+    with a draft, a person's words or an accepted description is never asked
+    for again.
     """
     wd = workdir(app, cid)
     clear_cancel(cid)
@@ -706,91 +867,119 @@ def describe(app, cid, log=QUIET, model: str | None = None) -> dict:
     if not _dirs(wd):
         log("nothing has been fixed for this course yet, so there is nothing to describe")
         return {"described": 0, "requested": 0, "errors": [], "cost_usd": 0.0}
+    migrate_review(app, cid, log)
     log("re-reading the fixed PDFs for figures that still need a description")
     engine.collect_alt_todo(str(wd), quiet=True)
     todo = read_json(wd / "alt-todo.json", {}) or {}
-    sources = load_alt_sources(wd)
+    accepted = accepted_alt(wd)
+    pending = [h for h in todo if h in accepted]
     items = []
-    for digest, entry in todo.items():
-        if sources.get(str(digest)) == "human":
-            continue
+    texts: dict = {}
+    for digest in to_describe(wd, todo):
+        entry = todo[digest]
         png = small_picture(wd, str(digest), entry.get("png"))
         if png is None:
             continue
+        use = (entry.get("used_by") or [{}])[0]
+        key = (str(use.get("dir") or ""), use.get("page"))
+        if key not in texts:
+            texts[key] = page_text(key[0], key[1], 400)
         items.append({"hash": str(digest), "png": str(png), "kind": entry.get("kind"),
-                      "context": describe_context(entry),
+                      "context": describe_context(entry), "page_text": texts[key],
                       "used": len(entry.get("used_by") or [])})
     alt_summary = read_json(wd / "alt-summary.json", {}) or {}
     if not items:
-        log("no pictures are waiting for a description")
+        log("no pictures are waiting for a description: each one has a draft, a description a "
+            "person wrote or accepted, or was turned down and is a person's to write")
         if alt_summary.get("no_picture_available"):
             log("%s still hold a placeholder because no picture of them could "
                 "be produced; those need a person."
                 % _plural(alt_summary["no_picture_available"], "figure"))
+        out = apply_and_verify(app, cid, log) if pending else {}
         return {"described": 0, "requested": 0, "errors": [], "cost_usd": 0.0,
-                "alt": alt_summary}
+                "alt": read_json(wd / "alt-summary.json", {}) or {}, "stopped": False, **out}
 
     model = model or getattr(app.cfg, "describe_model", "sonnet") or "sonnet"
-    batches = [items[i:i + DESCRIBE_BATCH] for i in range(0, len(items), DESCRIBE_BATCH)]
-    log("describing %s in %s, %d at a time"
-        % (_plural(len(items), "picture"), _plural(len(batches), "call"), DESCRIBE_PARALLEL),
+    owner = getattr(log, "job_id", None)
+    rounds = [items[i:i + DESCRIBE_ROUND] for i in range(0, len(items), DESCRIBE_ROUND)]
+    log("describing %s in %s of up to %d. Each batch is saved as drafts for you to review; "
+        "nothing goes into a PDF until you accept it."
+        % (_plural(len(items), "picture"), _plural(len(rounds), "batch", "batches"), DESCRIBE_ROUND),
         0, len(items))
 
-    described: dict[str, str] = {}
     errors: list[str] = []
     cost = 0.0
-    done = [0]
-    lock = threading.Lock()
+    drafted = 0
+    done = 0
+    stopped = False
+    fatal: BaseException | None = None
+    batches_done = 0
 
     def run_one(batch):
         for n, e in enumerate(batch, 1):
             e["n"] = n
-        res = llm.run(build_prompt(batch), model=model, system=SYSTEM,
-                      expect_json=True, images=[e["png"] for e in batch], timeout_s=600)
+        with llm.owned_by(owner):
+            res = llm.run(build_prompt(batch), model=model, system=SYSTEM,
+                          expect_json=True, images=[e["png"] for e in batch], timeout_s=600)
         return batch, res
 
     t0 = time.perf_counter()
-    with cf.ThreadPoolExecutor(max_workers=DESCRIBE_PARALLEL) as pool:
-        futures = [pool.submit(run_one, b) for b in batches]
-        for fut in cf.as_completed(futures):
-            if cancel_flag(cid).is_set():
-                break
-            try:
-                batch, res = fut.result()
-            except llm.NotLoggedIn:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                errors.append("%s: %s" % (type(exc).__name__, exc))
-                continue
-            cost += float(getattr(res, "cost_usd", 0) or 0)
-            got = parse_alts(getattr(res, "data", None), len(batch))
-            if not got and getattr(res, "text", ""):
-                got = parse_alts(llm.parse_json(res.text), len(batch))
-            with lock:
+    for r_no, round_ in enumerate(rounds, 1):
+        if _stopped(cid, log):
+            stopped = True
+            break
+        calls = [round_[i:i + DESCRIBE_BATCH] for i in range(0, len(round_), DESCRIBE_BATCH)]
+        got_round: dict[str, str] = {}
+        with cf.ThreadPoolExecutor(max_workers=DESCRIBE_PARALLEL) as pool:
+            futures = [pool.submit(run_one, b) for b in calls]
+            for fut in cf.as_completed(futures):
+                try:
+                    batch, res = fut.result()
+                except (llm.NotLoggedIn, llm.UsageLimit) as exc:
+                    fatal = fatal or exc
+                    continue
+                except Exception as exc:  # noqa: BLE001
+                    errors.append("%s: %s" % (type(exc).__name__, exc))
+                    continue
+                cost += float(getattr(res, "cost_usd", 0) or 0)
+                got = parse_alts(getattr(res, "data", None), len(batch))
+                if not got and getattr(res, "text", ""):
+                    got = parse_alts(llm.parse_json(res.text), len(batch))
                 for e in batch:
                     if e["n"] in got:
-                        described[e["hash"]] = got[e["n"]]
+                        got_round[e["hash"]] = got[e["n"]]
                     else:
                         errors.append("no answer for one picture in %s" % safe_line(e["context"], 60))
-                done[0] += len(batch)
-                log("%d of %d pictures described" % (done[0], len(items)), done[0], len(items))
-    if not described:
-        log("no descriptions were produced; the placeholders stay in place")
-        return {"described": 0, "requested": len(items), "errors": errors,
-                "cost_usd": round(cost, 4), "alt": alt_summary}
-
-    merge_alt(wd, described, source="claude")
-    out = apply_and_verify(app, cid, log)
+        if got_round:
+            info = {h: _where_info(wd, h, todo.get(h) or {}) for h in got_round}
+            drafted += merge_alt(wd, got_round, source="claude", model=model, info=info)["written"]
+        done += len(round_)
+        batches_done = r_no
+        log("batch %d of %d saved: %d of %d pictures described"
+            % (r_no, len(rounds), done, len(items)), done, len(items))
+        if fatal is not None:
+            break
     _stamp_timing(wd, "describe", time.perf_counter() - t0,
-                  {"pictures": len(items), "described": len(described)})
-    log("wrote %s into the fixed PDFs" % _plural(len(described), "description"))
-    return {"described": len(described), "requested": len(items), "errors": errors,
-            "cost_usd": round(cost, 4), "alt": read_json(wd / "alt-summary.json", {}) or {},
-            **out}
+                  {"pictures": len(items), "described": drafted})
+    left = len(to_describe(wd, todo))
+    if fatal is not None:
+        log("Claude stopped the run: %s. The %s made before that are saved. Run Describe images "
+            "again later; it carries on with the %d left." % (fatal, _plural(drafted, "draft"), left))
+        raise fatal
+    if stopped:
+        log("stopped. The %s made so far are saved; %d picture(s) are left. Run Describe images "
+            "again to carry on from there." % (_plural(drafted, "draft"), left))
+    out = apply_and_verify(app, cid, log) if pending else {}
+    log("%s ready to review. Nothing goes into a PDF until a person accepts it."
+        % _plural(drafted, "draft"))
+    return {"described": drafted, "drafts": drafted, "requested": len(items), "errors": errors,
+            "cost_usd": round(cost, 4), "stopped": stopped, "left": left,
+            "batches": {"done": batches_done, "total": len(rounds)},
+            "alt": read_json(wd / "alt-summary.json", {}) or {}, **out}
 
 
 def save_alt(app, cid, alt: dict, log=QUIET) -> dict:
-    """A person's own descriptions, written the same way the model's are."""
+    """A person's own descriptions, final at once, written into the PDFs."""
     wd = workdir(app, cid)
     tools.wire_env(app.cfg)
     clean = {str(k): clip(v if isinstance(v, str) else "") for k, v in (alt or {}).items()}
@@ -802,7 +991,9 @@ def save_alt(app, cid, alt: dict, log=QUIET) -> dict:
 
 
 def apply_and_verify(app, cid, log=QUIET) -> dict:
-    """Write alt.json into the fixed PDFs, then re-verify everything it touched.
+    """Write the ACCEPTED descriptions into the fixed PDFs, then re-verify
+    everything it touched. Claude's drafts are never written: a figure whose
+    description is only a draft keeps the safe placeholder.
 
     apply_alt mutates a file that verify already blessed, so without this the
     last thing to touch a PDF before upload would never have been checked. A
@@ -810,11 +1001,14 @@ def apply_and_verify(app, cid, log=QUIET) -> dict:
     behind, so a bad alt write can never be what gets published.
     """
     wd = workdir(app, cid)
-    alt_path = wd / "alt.json"
-    if not alt_path.is_file():
+    accepted = accepted_alt(wd)
+    if not accepted:
         return {"applied": False, "reverify_failed": []}
-    log("writing the descriptions into the fixed PDFs")
-    engine.apply_alt(str(wd), str(alt_path))
+    apply_path = wd / "alt-apply.json"
+    write_json(apply_path, accepted)
+    log("writing the accepted descriptions into the fixed PDFs")
+    engine.collect_alt_todo(str(wd), quiet=True)
+    engine.apply_alt(str(wd), str(apply_path))
     failed = verify_after_alt(wd, log)
     engine.collect_alt_todo(str(wd), quiet=True)
     if failed:
@@ -823,6 +1017,307 @@ def apply_and_verify(app, cid, log=QUIET) -> dict:
         for name in failed[:10]:
             log("   %s" % name)
     return {"applied": True, "reverify_failed": failed}
+
+
+# ------------------------------------------------- review, one picture at a time
+
+def migrate_review(app, cid, log=QUIET) -> dict:
+    """Read once: descriptions Claude wrote before review existed.
+
+    They were written straight into the fixed PDFs. Each one becomes a draft
+    waiting for a person, and its words are taken back out of every fixed PDF
+    that has not been uploaded since (the figure gets the safe placeholder
+    back). A fixed PDF already in Canvas as it stands is left alone, and
+    Claude's words that are only in such files are kept as accepted before
+    review existed, so this change does not quietly pull descriptions out of a
+    live course. A person's own descriptions stay a person's, and are written
+    back in at once.
+    """
+    wd = workdir(app, cid)
+    with ALT_LOCK:
+        review = load_review(wd)
+        if review.get("version") == REVIEW_VERSION and review.get("stripped"):
+            return {"migrated": False}
+        alt, sources = load_alt(wd), load_alt_sources(wd)
+        recs = review["items"]
+        first = review.get("version") != REVIEW_VERSION
+        if first:
+            stamp = ((read_json(wd / "timings.json", {}) or {}).get("describe") or {}).get("at") or ""
+            for h, text in alt.items():
+                if sources.get(h) in FINAL_SOURCES or not isinstance(text, str):
+                    continue
+                sources[h] = "claude"
+                recs.setdefault(h, {"state": "draft", "draft": text, "by": "claude", "model": "",
+                                    "drafted_at": stamp})
+            review["version"] = REVIEW_VERSION
+            write_json(wd / "alt-sources.json", sources)
+        drafts = {h: t for h, t in alt.items() if isinstance(t, str) and sources.get(h) == "claude"}
+        if not drafts or not any((sub / "fixed.pdf").is_file() for sub in _dirs(wd)):
+            review["stripped"] = True
+            save_review(wd, review)
+            return {"migrated": first, "reset": 0}
+        save_review(wd, review)
+    log("taking descriptions nobody has reviewed back out of the fixed PDFs "
+        "(they stay as drafts to review)")
+    draft_words = {(t.strip() or engine.DECORATIVE_ALT) for t in drafts.values()}
+    # Words a person also stands behind (the same text for another picture)
+    # are left in place: taking them out could take out a person's.
+    kept = {(t.strip() or engine.DECORATIVE_ALT) for h, t in alt.items()
+            if isinstance(t, str) and h not in drafts}
+    words = draft_words - kept
+    pushed = (read_json(wd / "push.json", {}) or {}).get("files") or {}
+    reset_total, on_canvas, reset_words, failed = 0, set(), set(), []
+    for sub in _dirs(wd):
+        fixed = sub / "fixed.pdf"
+        if not fixed.is_file():
+            continue
+        rec = pushed.get(sub.name) or {}
+        if rec and rec.get("size") == fixed.stat().st_size:
+            on_canvas |= set(figure_alts(fixed)) & draft_words
+            continue
+        if not words:
+            continue
+        try:
+            n, hit = reset_figures(fixed, words)
+        except Exception as exc:  # noqa: BLE001
+            failed.append((read_json(sub / "file.json", {}) or {}).get("display_name") or sub.name)
+            log("could not open %s to take the words out (%s)" % (sub.name, exc))
+            continue
+        reset_total += n
+        reset_words |= hit
+    failed += verify_after_alt(wd, log)
+    with ALT_LOCK:
+        sources = load_alt_sources(wd)
+        review = load_review(wd)
+        for h, t in drafts.items():
+            w = t.strip() or engine.DECORATIVE_ALT
+            if w in on_canvas and w not in reset_words:
+                sources[h] = "accepted"
+                review["items"].setdefault(h, {}).update(
+                    state="accepted", at=now_iso(),
+                    note="Already in Canvas from an upload made before review existed")
+        review["stripped"] = not failed
+        review["unstripped"] = failed
+        write_json(wd / "alt-sources.json", sources)
+        save_review(wd, review)
+    engine.collect_alt_todo(str(wd), quiet=True)
+    if reset_total:
+        log("%s back on the placeholder until a person accepts a description"
+            % _plural(reset_total, "figure"))
+    out = apply_and_verify(app, cid, log)
+    return {"migrated": True, "reset": reset_total, "failed": failed, **out}
+
+
+def figure_alts(fixed: Path) -> list[str]:
+    """Every figure's /Alt in one fixed PDF, read only."""
+    try:
+        with engine.pikepdf.open(str(fixed)) as pdf:
+            return [engine._alt_text(node).strip() for _o, node, _p in engine.walk_figures(pdf)]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def reset_figures(fixed: Path, words: set) -> tuple[int, set]:
+    """Put the placeholder back on every figure whose /Alt is one of `words`.
+
+    Keeps a `.prealt` copy first (the caller re-verifies and restores it on a
+    failure, exactly as after apply_alt). Returns (figures reset, which words)."""
+    fixed = Path(fixed)
+    hit: set = set()
+    n = 0
+    staged = Path(str(fixed) + ".part")
+    with engine.pikepdf.open(str(fixed)) as pdf:
+        for _o, node, _p in engine.walk_figures(pdf):
+            cur = engine._alt_text(node).strip()
+            if cur and cur != engine.PLACEHOLDER_ALT and cur in words:
+                node.Alt = engine.String(engine.PLACEHOLDER_ALT)
+                hit.add(cur)
+                n += 1
+        if n:
+            pdf.save(str(staged))
+    if n:
+        backup = Path(str(fixed) + ".prealt")
+        if not backup.is_file():
+            import shutil
+            shutil.copy2(str(fixed), str(backup))
+        engine.atomic_replace(str(staged), str(fixed))
+    return n, hit
+
+
+def _review_rows(app, cid) -> list[dict]:
+    """Every picture hash that is waiting, has a draft, or has been decided."""
+    wd = workdir(app, cid)
+    todo = read_json(wd / "alt-todo.json", {}) or {}
+    alt, sources = load_alt(wd), load_alt_sources(wd)
+    recs = load_review(wd)["items"]
+    rows = []
+    for digest in list(dict.fromkeys(list(todo) + [h for h in recs] +
+                                     [h for h in alt if isinstance(alt.get(h), str)])):
+        digest = str(digest)
+        entry = todo.get(digest)
+        rec = recs.get(digest) or {}
+        if entry:
+            info = _where_info(wd, digest, entry, small=False)
+            files = sorted({u.get("file") or "" for u in entry.get("used_by") or []})
+        elif rec.get("file") or rec.get("png"):
+            info = {k: rec.get(k) for k in ("file", "dir", "page", "kind", "png", "context", "used")}
+            files = [rec.get("file") or ""]
+        else:
+            continue                      # nothing known about where it is
+        state = alt_state(digest, alt, sources, recs)
+        text = alt.get(digest)
+        draft = rec.get("draft") if isinstance(rec.get("draft"), str) else \
+            (text if state in ("draft", "skipped") and isinstance(text, str) else "")
+        page = info.get("page")
+        rows.append({
+            "id": digest, "hash": digest, "file": info.get("file") or "",
+            "files": [f for f in files if f], "dir": info.get("dir") or "",
+            "where": ("page %d" % (page + 1)) if isinstance(page, int) else "",
+            "kind": info.get("kind") or "image", "used": int(info.get("used") or 1),
+            "picture": ("/api/pdf/%s/picture?hash=%s" % (cid, digest))
+            if (info.get("png") and Path(str(info["png"])).is_file()) else "",
+            "context": info.get("context") or "",
+            "current": engine.PLACEHOLDER_ALT if entry else "",
+            "draft": draft or "",
+            "text": text if (isinstance(text, str) and state in ("accepted", "written", "decoration")) else "",
+            "state": state, "waiting": bool(entry),
+            "model": rec.get("model") or "", "drafted_at": rec.get("drafted_at") or "",
+            "decided_at": rec.get("at") or "", "note": rec.get("note") or "",
+            "rejected": bool(rec.get("rejected")),
+        })
+    rows.sort(key=lambda r: (r["file"].lower(), r["where"] and int(r["where"].split()[1]) or 0))
+    return rows
+
+
+def review_state(app, cid, filter_: str | None = None) -> dict:
+    from ..docs import review as office
+    rows = _review_rows(app, cid)
+    c = office.counts_for([r["state"] for r in rows])
+    shown = [r for r in rows if r["state"] in office.FILTERS[filter_]] \
+        if filter_ in office.FILTERS else rows
+    return {"items": shown, "counts": c, "progress": office.progress_sentence(c),
+            "filter": filter_ or "all", "limit": MAX_ALT, "bad": office.bad_summary(app),
+            "carries": ("Until a person accepts one, a picture keeps the safe placeholder "
+                        "\u201c%s\u201d in the PDF that is uploaded." % engine.PLACEHOLDER_ALT),
+            "pending_write": sum(1 for r in rows if r["waiting"] and
+                                 r["state"] in ("accepted", "written", "decoration"))}
+
+
+def review_decide(app, cid, digest: str, action: str, text: str = "", note: str = "") -> dict:
+    """One person's decision about one picture. Saved on this computer; the
+    accepted words go into the PDFs at the next Upload check (or Save)."""
+    from ..docs import review as office
+    wd = workdir(app, cid)
+    digest = str(digest)
+    with ALT_LOCK:
+        alt, sources = load_alt(wd), load_alt_sources(wd)
+        review = load_review(wd)
+        recs = review["items"]
+        rows = {r["id"]: r for r in _review_rows(app, cid)}
+        if digest not in rows:
+            raise FileNotFoundError("That picture is no longer on the list. Reload the page.")
+        row = rows[digest]
+        state = row["state"]
+        draft = row["draft"] or None
+        rec = dict(recs.get(digest) or {})
+        if not rec.get("file"):
+            rec.update({k: v for k, v in _where_info(wd, digest, (read_json(wd / "alt-todo.json", {})
+                                                                  or {}).get(digest) or {}).items()
+                        if v not in (None, "")})
+        at = now_iso()
+        words = clip(text)
+        if action == "accept":
+            if not draft or state not in ("draft", "skipped"):
+                raise ValueError("There is no draft from Claude waiting here to accept. "
+                                 "Type a description and choose Save my edit.")
+            alt[digest] = clip(draft)
+            sources[digest] = "accepted"
+            rec.update(state="accepted", at=at)
+        elif action == "edit":
+            if not words:
+                raise ValueError("Type what the picture shows, or choose It is only decoration.")
+            alt[digest] = words
+            if draft and words == clip(draft) and state in ("draft", "skipped"):
+                sources[digest] = "accepted"
+                rec.update(state="accepted", at=at)
+            else:
+                sources[digest] = "human"
+                rec.update(state="edited", at=at)
+        elif action == "decoration":
+            alt[digest] = ""
+            sources[digest] = "human"
+            rec.update(state="decoration", at=at)
+        elif action == "skip":
+            if state in office.REVIEWED:
+                raise ValueError("This picture is already done. Change its words instead.")
+            rec.update(state="skipped", at=at)
+        elif action == "report":
+            if not draft:
+                raise ValueError("There is no description from Claude here to report.")
+            if sources.get(digest) not in FINAL_SOURCES:
+                alt.pop(digest, None)
+                sources.pop(digest, None)
+            if state not in office.REVIEWED:
+                rec.update(state="rejected", at=at)
+            rec.update(rejected=True, rejected_at=at)
+            if words and words != clip(draft or ""):
+                alt[digest] = words
+                sources[digest] = "human"
+                rec.update(state="edited", at=at)
+        else:
+            raise ValueError("Unknown action %r." % action)
+        rec.setdefault("draft", draft)
+        recs[digest] = rec
+        write_json(wd / "alt.json", alt)
+        write_json(wd / "alt-sources.json", sources)
+        save_review(wd, review)
+    saved = None
+    if action == "report":
+        pic = picture_for(app, cid, digest)
+        saved = office.save_bad(app, {
+            "area": "PDF", "course_id": str(cid), "file": row["file"], "where": row["where"],
+            "draft": draft or "", "written_instead": alt.get(digest) if sources.get(digest) == "human" else "",
+            "note": " ".join(str(note or "").split())[:200],
+            "context": row["context"],
+            "page_text": page_text(wd / row["dir"], (rec.get("page") if isinstance(rec.get("page"), int)
+                                                     else None), 600) if row["dir"] else "",
+            "model": rec.get("model") or "", "drafted_at": rec.get("drafted_at") or "",
+        }, pic)
+    st = review_state(app, cid)
+    item = next((r for r in _review_rows(app, cid) if r["id"] == digest), None)
+    return {"item": item, "counts": st["counts"], "progress": st["progress"],
+            "bad": st["bad"], "saved": saved, "pending_write": st["pending_write"]}
+
+
+def review_context(app, cid, digest: str) -> dict:
+    """The words on the picture's page, read when the review screen shows it."""
+    wd = workdir(app, cid)
+    row = next((r for r in _review_rows(app, cid) if r["id"] == str(digest)), None)
+    if row is None:
+        raise FileNotFoundError("That picture is no longer on the list.")
+    todo = read_json(wd / "alt-todo.json", {}) or {}
+    entry = todo.get(str(digest))
+    use = (entry.get("used_by") or [{}])[0] if entry else {}
+    page = use.get("page") if entry else (load_review(wd)["items"].get(str(digest)) or {}).get("page")
+    sub = Path(str(use.get("dir"))) if use.get("dir") else (wd / row["dir"] if row["dir"] else None)
+    return {"hash": str(digest), "page_text": page_text(sub, page) if sub else "",
+            "where": row["where"], "file": row["file"]}
+
+
+def _alt_review_per_dir(wd: Path, todo: dict) -> dict:
+    """Per fixed PDF: figures with only a draft, with nothing, and accepted
+    but not yet written in (they go in at the next Upload check)."""
+    alt, sources, recs = load_alt(wd), load_alt_sources(wd), load_review(wd)["items"]
+    out: dict[str, dict] = {}
+    for digest, entry in todo.items():
+        s = alt_state(str(digest), alt, sources, recs)
+        cat = "drafts" if s in ("draft", "skipped") else \
+            "pending" if s in ("accepted", "written", "decoration") else "none"
+        for use in entry.get("used_by") or []:
+            d = Path(str(use.get("dir") or "")).name
+            row = out.setdefault(d, {"drafts": 0, "none": 0, "pending": 0})
+            row[cat] += 1
+    return out
 
 
 def verify_after_alt(wd: Path, log=QUIET) -> list[str]:
@@ -983,19 +1478,64 @@ def push_sentence(app, cid, n: int, unverified: int) -> str:
             % (what, course_name(app, cid), tail))
 
 
-def plan(app, cid, file_ids=None) -> dict:
-    """The dry run. Nothing is sent."""
+PDF_CARRIES = ("they go up with the safe placeholder \u201c%s\u201d, never with Claude's draft"
+               % engine.PLACEHOLDER_ALT)
+
+
+def _before_upload(app, cid, log=QUIET) -> None:
+    """Make the fixed PDFs say exactly what a person decided, before anything
+    is counted or sent: Claude's words from before review existed come out
+    (once), and descriptions accepted on the review screen go in."""
+    wd = workdir(app, cid)
+    if not any((sub / "fixed.pdf").is_file() for sub in _dirs(wd)):
+        return
+    migrate_review(app, cid, log)
+    todo = read_json(wd / "alt-todo.json", {}) or {}
+    accepted = accepted_alt(wd)
+    if any(h in accepted for h in todo):
+        apply_and_verify(app, cid, log)
+
+
+def plan(app, cid, file_ids=None, log=QUIET) -> dict:
+    """The dry run. Nothing is sent. Says, per file, how many pictures still
+    have only a draft or nothing, and that those go up on the placeholder."""
+    _before_upload(app, cid, log)
+    wd = workdir(app, cid)
     ready, held = _ready(app, cid)
     if file_ids:
         want = {str(x) for x in file_ids}
         held += [r for r in ready if r["file_id"] not in want]
         ready = [r for r in ready if r["file_id"] in want]
+    # A file the one-time clean-up could not take Claude's unreviewed words
+    # out of is held back: it would publish them as if a person had accepted.
+    stuck = set(load_review(wd).get("unstripped") or [])
+    if stuck:
+        for r in [r for r in ready if r["name"] in stuck]:
+            r["why"] = ("still carries descriptions from Claude nobody has reviewed; run Back up "
+                        "& fix again for this file, then upload")
+            held.append(r)
+        ready = [r for r in ready if r["name"] not in stuck]
     pending = [r["name"] for r in ready if r["prealt"]]
-    alt = read_json(workdir(app, cid) / "alt-summary.json", {}) or {}
+    alt = read_json(wd / "alt-summary.json", {}) or {}
+    per_dir = _alt_review_per_dir(wd, read_json(wd / "alt-todo.json", {}) or {})
+    no_pic = _no_picture_names(alt)
+    for r in ready:
+        p = dict(per_dir.get(r["file_id"]) or {"drafts": 0, "none": 0, "pending": 0})
+        p["none"] += no_pic.get(r["name"], 0)
+        r["pictures"] = p
+    unreviewed = {"drafts": sum(r["pictures"]["drafts"] for r in ready),
+                  "none": sum(r["pictures"]["none"] for r in ready),
+                  "files": [{"name": r["name"], **r["pictures"]} for r in ready
+                            if r["pictures"]["drafts"] or r["pictures"]["none"]]}
+    sentence = push_sentence(app, cid, len(ready), len(held))
+    from ..docs import review as office
+    note = office.unreviewed_note(unreviewed["drafts"], unreviewed["none"], PDF_CARRIES)
+    if note:
+        sentence += " In %s of these files, %s." % (len(unreviewed["files"]), note)
     return {
         "course_id": str(cid), "rows": ready, "held": held, "count": len(ready),
         "pending_alt": pending,
-        "sentence": push_sentence(app, cid, len(ready), len(held)),
+        "sentence": sentence, "unreviewed": unreviewed,
         "placeholders": alt.get("no_picture_available", 0),
         "fingerprint": {"course_id": str(cid),
                         "files": sorted((r["file_id"], r["to"]) for r in ready)},
@@ -1015,7 +1555,7 @@ def push(app, cid, file_ids=None, apply: bool = False, gate=None, log=QUIET) -> 
     a transfer-bound push from minutes into seconds on a slow link.
     """
     wd = workdir(app, cid)
-    p = plan(app, cid, file_ids)
+    p = plan(app, cid, file_ids, log)
     if not apply:
         log("check first: %d would be uploaded, %d would not" % (p["count"], len(p["held"])))
         return p
@@ -1031,8 +1571,16 @@ def push(app, cid, file_ids=None, apply: bool = False, gate=None, log=QUIET) -> 
     if gate is not None:
         # A JSON string, not a list: the confirm dialog parses it back into the
         # from/to rows a person reads before agreeing.
+        def note(r):
+            pic = r.get("pictures") or {}
+            bits = []
+            if pic.get("drafts"):
+                bits.append("%d picture(s) with only a draft" % pic["drafts"])
+            if pic.get("none"):
+                bits.append("%d with no description" % pic["none"])
+            return (" and ".join(bits) + ": they go up on the placeholder") if bits else ""
         detail = json.dumps([{"label": r["name"], "from": fmt_bytes(r["from"]),
-                              "to": fmt_bytes(r["to"])} for r in p["rows"]])
+                              "to": fmt_bytes(r["to"]), "note": note(r)} for r in p["rows"]])
         gate(p["fingerprint"], p["sentence"], detail)
 
     clear_cancel(cid)
@@ -1318,10 +1866,13 @@ def alt_items(app, cid) -> list[dict]:
     _per_dir, todo = _alt_map(wd)
     alt = load_alt(wd)
     sources = load_alt_sources(wd)
+    recs = load_review(wd)["items"]
     rows = []
     for digest, entry in todo.items():
         use = (entry.get("used_by") or [{}])[0]
         text = alt.get(str(digest))
+        # "source": "claude" is a draft nobody has accepted (the PDF still
+        # has the placeholder); "accepted" and "human" are final.
         rows.append({
             "key": str(digest), "hash": str(digest),
             "kind": entry.get("kind") or "image",
@@ -1329,6 +1880,7 @@ def alt_items(app, cid) -> list[dict]:
             "alt": text if isinstance(text, str) else "",
             "decorative": isinstance(text, str) and not text.strip(),
             "source": sources.get(str(digest)) or ("placeholder" if text is None else "claude"),
+            "review_state": alt_state(str(digest), alt, sources, recs),
             "context": describe_context(entry),
             "file": use.get("file") or "",
             "page": (use.get("page") + 1) if isinstance(use.get("page"), int) else None,
@@ -1409,6 +1961,7 @@ def state(app, cid) -> dict:
     ls = listed(app, cid)
     comp = _compliance_map(wd)
     per_dir, _todo = _alt_map(wd)
+    review_of = _alt_review_per_dir(wd, _todo)
     pushed = ((read_json(wd / "push.json", {}) or {}).get("files") or {})
     alt_summary = read_json(wd / "alt-summary.json", {}) or {}
     summary = read_json(wd / "summary.json", {}) or {}
@@ -1457,6 +2010,12 @@ def state(app, cid) -> dict:
             "alt": {"total": total_figs, "waiting": waiting,
                     "no_picture": no_pic,
                     "described": max(0, total_figs - waiting - no_pic)},
+            # The waiting figures split: only a draft from Claude, nothing at
+            # all, or accepted and written in at the next Upload check.
+            "alt_review": {
+                "drafts": (review_of.get(str(m["id"])) or {}).get("drafts", 0),
+                "none": (review_of.get(str(m["id"])) or {}).get("none", 0) + no_pic,
+                "pending": (review_of.get(str(m["id"])) or {}).get("pending", 0)},
             "prealt": (sub / "fixed.pdf.prealt").is_file(),
             "uploaded_at": (push_rec or {}).get("at"),
             "verified_back": (push_rec or {}).get("verified_back"),
@@ -1473,6 +2032,9 @@ def state(app, cid) -> dict:
         "not_uploaded": sum(1 for r in rows if r["state"] == "fixed, not uploaded"),
         "uploaded": sum(1 for r in rows if r["state"] == "uploaded"),
         "alt_waiting": sum(r["alt"]["waiting"] for r in rows),
+        "alt_drafts": sum(r["alt_review"]["drafts"] for r in rows),
+        "alt_missing": sum(r["alt_review"]["none"] for r in rows),
+        "alt_pending": sum(r["alt_review"]["pending"] for r in rows),
     }
     missing = needs(app)
     return {
@@ -1495,7 +2057,29 @@ def state(app, cid) -> dict:
         "busy": False,
         "last_fetch": last_fetch(app, cid),
         "summary": _summary_sentence(counts, ls, alt_summary),
+        "review": review_counts(wd),
     }
+
+
+def review_counts(wd: Path) -> dict:
+    """How far review has got, cheaply, for the screen and the hub."""
+    from ..docs import review as office
+    todo = read_json(Path(wd) / "alt-todo.json", {}) or {}
+    alt, sources, recs = load_alt(wd), load_alt_sources(wd), load_review(wd)["items"]
+    hashes = set(map(str, todo)) | {h for h, r in recs.items() if r.get("file") or r.get("png")}
+    c = office.counts_for([alt_state(h, alt, sources, recs) for h in hashes])
+    c["progress"] = office.progress_sentence(c)
+    return c
+
+
+def picture_words(drafts: int, missing: int) -> list[str]:
+    """The two counts kept apart, in the words the screens use."""
+    out = []
+    if drafts:
+        out.append("%d draft%s to review" % (drafts, "" if drafts == 1 else "s"))
+    if missing:
+        out.append("%s with no description" % _plural(missing, "picture"))
+    return out
 
 
 def _no_picture_names(alt_summary: dict) -> dict:
@@ -1524,8 +2108,9 @@ def _summary_sentence(counts: dict, ls: dict, alt_summary: dict) -> str:
         bits.append("%d for a person" % counts["queued"])
     if counts["not_uploaded"]:
         bits.append("%d not uploaded yet" % counts["not_uploaded"])
-    if alt_summary.get("needs_alt"):
-        bits.append("%d figure(s) still on a placeholder" % alt_summary["needs_alt"])
+    bits += picture_words(counts.get("alt_drafts") or 0, counts.get("alt_missing") or 0)
+    if counts.get("alt_pending"):
+        bits.append("%d accepted, written in at the next Upload check" % counts["alt_pending"])
     return ", ".join(bits) + "."
 
 
@@ -1574,7 +2159,11 @@ def hub_status(app, cid) -> dict:
         bits.append("%d queued for a person" % queued)
     if not_pushed:
         bits.append("%d not uploaded yet" % not_pushed)
-    if alt.get("needs_alt"):
-        bits.append("%d figure(s) on a placeholder" % alt["needs_alt"])
+    if alt.get("needs_alt") or alt.get("no_picture_available"):
+        todo = read_json(wd / "alt-todo.json", {}) or {}
+        split = _alt_review_per_dir(wd, todo)
+        drafts = sum(r["drafts"] for r in split.values())
+        none = sum(r["none"] for r in split.values()) + int(alt.get("no_picture_available") or 0)
+        bits += picture_words(drafts, none)
     return {"lines": ["PDFs: " + ", ".join(bits) + "."],
             "badge": (queued or None), "needs": missing, "actions": action}

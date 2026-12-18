@@ -81,3 +81,59 @@
 .fetchWhich>summary{cursor:pointer;font-weight:600}
 .fetchWhich>summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .fetchActs{margin-top:10px}
+
+/* Review picture descriptions, one at a time (docs.js DescribeReview, used by
+   Word, PowerPoint and PDFs). Claude's words are drafts here until a person
+   accepts them. Text is --ink or --muted on --panel/--bg (AA in every theme);
+   the edges a person has to find (the box, the picker, the picture frame)
+   use --rule, 3:1 or better on both surfaces; focus rings are --zone. The
+   picture sits in a .paperFrame, which carries the light palette, so a
+   transparent picture is never drawn on a dark surface. */
+.rv{margin:0 0 18px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.rvTop{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.rvProgress{margin:0;font-size:14px;color:var(--ink)}
+.rvFilters .rvN{margin-left:4px;font-variant-numeric:tabular-nums;color:inherit}
+.rvCarries{margin:8px 0 12px;max-width:80ch}
+.rvNav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.rvJump select{max-width:min(440px,60vw);padding:6px 9px;border:1px solid var(--rule);
+  border-radius:var(--radius);background:var(--panel);color:var(--ink);font-size:13px}
+.rvPos{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.rvItem{display:grid;grid-template-columns:minmax(220px,1fr) minmax(280px,1.2fr);gap:18px;align-items:start}
+.rvPic{margin:0;min-height:200px;display:flex;align-items:center;justify-content:center;
+  padding:10px;border:1px solid var(--rule)}
+.rvPic img{max-width:100%;max-height:52vh;object-fit:contain}
+.rvNoPic{margin:0;max-width:36ch;text-align:center;font-size:13px;color:var(--ink)}
+.rvWhere{margin:0 0 6px;font-size:15px;overflow-wrap:anywhere}
+.rvState{margin:0 0 6px}
+.rvCtx{margin:8px 0 12px;padding:8px 10px;background:var(--bg);border-radius:var(--radius)}
+.rvCtx h4{margin:0 0 4px;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.rvCtx p{margin:0}
+.rvCtx p + p{margin-top:6px}
+.rvCtxText,.rvCtxMore{font:12.5px/1.5 var(--mono);color:var(--ink);overflow-wrap:anywhere;max-height:9em;overflow:auto}
+.rvCtxHead{font-family:var(--sans);font-weight:650}
+.rvLabel{display:block;margin:0 0 4px;font-size:13px;font-weight:650;color:var(--ink)}
+.rv textarea{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--rule);
+  border-radius:var(--radius);background:var(--panel);color:var(--ink);font:14px/1.45 var(--sans);resize:vertical}
+.rv textarea:focus-visible,.rv input[type=text]:focus-visible,.rv select:focus-visible,
+.rvWhere:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.rvMeta{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 10px;font-size:12px}
+.rvCount{color:var(--muted);font-variant-numeric:tabular-nums}
+.rvCount.over{color:var(--danger);font-weight:650}
+.rvActs{display:flex;gap:8px;flex-wrap:wrap}
+.rvReport{margin-top:12px;padding:10px 12px;border:1px solid var(--rule);border-radius:var(--radius)}
+.rvReport label{display:block;margin-bottom:4px;font-size:13px;font-weight:600;color:var(--ink)}
+.rvReport input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--rule);
+  border-radius:7px;background:var(--panel);color:var(--ink);font:13px var(--sans)}
+.rvReport .hint{margin:6px 0 8px}
+.rvKeys{margin:14px 0 0}
+.rv kbd{padding:0 5px;border:1px solid var(--rule);border-radius:4px;background:var(--panel);
+  color:var(--ink);font:11.5px var(--mono)}
+.rvBad{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0 0;padding-top:10px;
+  border-top:1px solid var(--line);font-size:13px;color:var(--ink)}
+.rvBadWhere{overflow-wrap:anywhere}
+.docsDraftNote{margin:0 0 12px}
+.docsDraftNote p{margin:0}
+.docsReviewN{font-variant-numeric:tabular-nums}
+@media (max-width:900px){.rvItem{grid-template-columns:1fr}}
+.rv .hint{font-size:12px;color:var(--muted)}
+#docsPictures{scroll-margin-top:96px}

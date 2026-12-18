@@ -13,7 +13,7 @@ run a no-op), so a pre-filled sample would render three identical previews.
 """
 from __future__ import annotations
 
-from . import restyle
+from . import fixes_only, restyle
 
 # What each look is, in the words the UI shows. Kept here so the description and
 # the render it describes cannot disagree.
@@ -22,8 +22,43 @@ LOOK_NOTES = {
              "Scores 0 use-of-colour advisories in Ally.",
     "hybrid": "Filled navy hero and footer. Adds advisory colour flags, about 2 per page.",
     "rich": "Every component filled. Adds advisory colour flags, up to 7 per page.",
+    "fixes": fixes_only.DOES + " " + fixes_only.DOES_NOT,
 }
-LOOK_LABELS = {"clean": "Clean", "hybrid": "Hybrid", "rich": "Rich"}
+LOOK_LABELS = {"clean": "Clean", "hybrid": "Hybrid", "rich": "Rich", "fixes": fixes_only.LABEL}
+# Fixes only says what it does and what it does not do, on two lines.
+LOOK_LINES = {"fixes": [fixes_only.DOES, fixes_only.DOES_NOT]}
+
+
+def own_design_body() -> str:
+    """A page a faculty member designed themselves, for the Fixes only example.
+
+    It has its own colours, font and a row of buttons, which must all survive,
+    and the problems Fixes only repairs: an old <font> tag, a heading that
+    skips a level, a table whose bold first row is not a header row, an empty
+    link and faint grey text."""
+    plum, ink = "#5b2a86", "#2b2b2b"
+    btn = ('display: inline-block; padding: 10px 18px; border-radius: 6px; '
+           'background: %s; color: #ffffff; text-decoration: none; font-weight: 600;' % plum)
+    return (
+        '<div style="font-family: Georgia, serif; color: %s;">' % ink
+        + '<div style="padding: 18px 20px; background: %s; border-radius: 10px;">' % plum
+        + '<h2 style="margin: 0; color: #ffffff;">Welcome to Biology 101</h2>'
+        '<p style="margin: 6px 0 0; color: #f1e8fa;">Dr. Rivera &middot; Spring term</p></div>'
+        '<div style="display: flex; gap: 10px; flex-wrap: wrap; margin: 16px 0;">'
+        '<a href="https://example.edu/start" style="%s">Start here</a>' % btn
+        + '<a href="https://example.edu/syllabus" style="%s">Syllabus</a>' % btn
+        + '<a href="https://example.edu/modules" style="%s">Modules</a>' % btn
+        + '</div>'
+        '<h4>This week</h4>'
+        '<p><font color="#aaaaaa">Read chapter 2 before Thursday.</font> '
+        '<a href="https://example.edu/blank"></a></p>'
+        '<table style="border-collapse: collapse;"><tr><td><strong>Day</strong></td>'
+        '<td><strong>Topic</strong></td></tr><tr><td>Tuesday</td><td>Cells</td></tr>'
+        '<tr><td>Thursday</td><td>Membranes</td></tr></table></div>')
+
+
+def render_fixes() -> str:
+    return fixes_only.repair(own_design_body())[0]
 
 
 def sample_body() -> str:
@@ -93,6 +128,8 @@ def render(look: str) -> str:
     """The sample as this look would leave it."""
     if look not in LOOK_NOTES:
         raise ValueError("unknown look %r" % look)
+    if look == "fixes":
+        return render_fixes()
     return _styled(sample_body(), look)
 
 
@@ -107,4 +144,19 @@ def all_looks() -> list[dict]:
             "default": look == "clean",
             "html": _styled(sample, look),
         })
+    # Fixes only keeps a page's own design, so its example is a different
+    # page: one a faculty member designed, shown before and after, with the
+    # list of fixes the real pass made on it.
+    before = own_design_body()
+    after, made, _kept = fixes_only.repair(before)
+    out.append({
+        "id": "fixes",
+        "label": LOOK_LABELS["fixes"],
+        "hint": LOOK_NOTES["fixes"],
+        "lines": LOOK_LINES["fixes"],
+        "default": False,
+        "html": after,
+        "before": before,
+        "made": made,
+    })
     return out

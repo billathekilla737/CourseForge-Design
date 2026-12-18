@@ -2,15 +2,24 @@
 
     python -m courseforge a11y dump            --course ID
     python -m courseforge a11y scan            --course ID
-    python -m courseforge a11y restyle         --course ID [--look clean|hybrid|rich]
+    python -m courseforge a11y restyle         --course ID [--look clean|hybrid|rich|fixes]
+                                               [--leave-out-tests]
     python -m courseforge a11y verify          --course ID
     python -m courseforge a11y push            --course ID [--apply] [--kinds page quiz ...]
+                                               [--leave-out-tests]
     python -m courseforge a11y restore         --course ID [--apply]
     python -m courseforge a11y bold-structure  --course ID [--promote-labels]
                                                [--unbold-sentences] [--convert-code-runs]
                                                [--labels RX ...] [--apply]
     python -m courseforge a11y bordered-boxes  --course ID [--color #d7dce3] [--apply]
     python -m courseforge a11y batch           --course ID --course ID ... [--look L] [--apply]
+                                               [--leave-out-tests]
+
+--look fixes is Fixes only: the accessibility repairs, each page keeping its own
+design. --leave-out-tests keeps quiz descriptions, quiz questions and New
+Quizzes out (it is the --kinds path without the quiz kinds); a course whose
+"Leave quizzes and tests out" box is ticked on the Pages tab leaves them out
+whatever the flag says.
 
 Every writing verb is a dry run without --apply and prints the plan either
 way. With --apply it asks for a typed yes (cli.confirm_apply), unless it runs
@@ -24,7 +33,14 @@ from pathlib import Path
 
 from .. import ledger
 from . import batch, bold_structure, bordered_boxes, dump, push, restyle
+from .fixes_only import TEST_KINDS
 from .workdir import LOOKS, course_label, load_fixes, load_manifest, workdir
+
+
+def _default_look(cfg) -> str:
+    """The saved default look (config a11y_look), "fixes" included."""
+    look = getattr(cfg, "a11y_look", "clean") or "clean"
+    return look if look in LOOKS else "clean"
 
 
 def register(sub) -> None:
@@ -42,13 +58,18 @@ def register(sub) -> None:
     r = v.add_parser("restyle", help="restyle the fetched bodies and verify them")
     course(r)
     r.add_argument("--look", choices=list(LOOKS), default=None,
-                   help="clean (default; no fills), hybrid or rich")
+                   help="clean (default; no fills), hybrid, rich, or fixes (Fixes only: "
+                        "the accessibility repairs, each page keeping its own design)")
+    r.add_argument("--leave-out-tests", action="store_true",
+                   help="leave quizzes and tests out of the restyle")
     ve = v.add_parser("verify", help="prove the styled bodies against the originals")
     course(ve)
     pu = v.add_parser("push", help="write the verified bodies back in place (dry run without --apply)")
     course(pu)
     pu.add_argument("--apply", action="store_true")
     pu.add_argument("--kinds", nargs="*", help="limit to kinds: page assignment discussion quiz syllabus")
+    pu.add_argument("--leave-out-tests", action="store_true",
+                    help="the same as --kinds without quiz (New Quizzes assignments left out too)")
     rs = v.add_parser("restore", help="put back the bodies the last push replaced")
     course(rs)
     rs.add_argument("--apply", action="store_true")
@@ -67,7 +88,10 @@ def register(sub) -> None:
     bb.add_argument("--apply", action="store_true")
     ba = v.add_parser("batch", help="fetch, restyle, verify and push several courses")
     ba.add_argument("--course", action="append", required=True, help="repeat for each course id")
-    ba.add_argument("--look", choices=list(LOOKS), default=None)
+    ba.add_argument("--look", choices=list(LOOKS), default=None,
+                    help="clean, hybrid, rich, or fixes (Fixes only)")
+    ba.add_argument("--leave-out-tests", action="store_true",
+                    help="leave quizzes and tests out of every course")
     ba.add_argument("--apply", action="store_true")
     ba.add_argument("--stop-on-error", action="store_true")
 
@@ -120,7 +144,7 @@ def run(args, cfg) -> int:
     verb = args.verb
 
     if verb == "batch":
-        look = args.look or getattr(cfg, "a11y_look", "clean") or "clean"
+        look = args.look or _default_look(cfg)
         if args.apply and not _writes_allowed(cfg):
             return 3
 
@@ -131,7 +155,8 @@ def run(args, cfg) -> int:
             summary = batch.run(ctx, args.course, look=look, apply=args.apply,
                                 log=lambda m, d=None, t=None: print("  " + m),
                                 gate=gate if args.apply else None,
-                                stop_on_error=args.stop_on_error)
+                                stop_on_error=args.stop_on_error,
+                                leave_out_tests=args.leave_out_tests)
         except PermissionError as exc:
             print(str(exc))
             return 3
@@ -162,8 +187,9 @@ def run(args, cfg) -> int:
         if not load_manifest(wd):
             print("Nothing fetched yet. Run: python -m courseforge a11y dump --course %s" % cid)
             return 2
-        look = args.look or getattr(cfg, "a11y_look", "clean") or "clean"
-        restyle.cmd_transform(str(wd), look)
+        look = args.look or _default_look(cfg)
+        restyle.cmd_transform(str(wd), look,
+                              skip_tests=True if args.leave_out_tests else None)
         print()
         fails = restyle.cmd_verify(str(wd))
         return 2 if fails else 0
@@ -177,12 +203,19 @@ def run(args, cfg) -> int:
 
     if verb == "push":
         exclude = load_fixes(wd).get("excluded") or []
+        if args.leave_out_tests:
+            args.kinds = [k for k in (args.kinds or push.KINDS) if k not in TEST_KINDS]
+            exclude = sorted(set(exclude) | {restyle.item_key(it) for it in
+                                             (load_manifest(wd) or {}).get("items") or []
+                                             if restyle.is_test(it)})
         try:
             p = push.plan(wd, kinds=args.kinds or None, exclude=exclude)
         except push.PushRefused as exc:
             print("Refused: %s" % exc)
             return 2
-        print("PUSH PLAN: %s in %s (%s look)" % (p["phrase"], label, p.get("look")))
+        print("PUSH PLAN: %s in %s (%s)" % (p["phrase"], label,
+                                           "Fixes only" if p.get("look") == "fixes"
+                                           else "%s look" % p.get("look")))
         _print_plan_rows(p["rows"], p["skipped"])
         if not args.apply:
             print("\nDry run. Nothing written. Add --apply to push.")
@@ -203,8 +236,8 @@ def run(args, cfg) -> int:
             return 3
         if result["written_count"]:
             ledger.record(ctx.course_dir(cid), "a11y",
-                          "Replaced the bodies of %s with restyled versions (%s look)"
-                          % (result["phrase"], result["look"]),
+                          "Replaced the bodies of %s with %s"
+                          % (result["phrase"], push.look_phrase(result["look"])),
                           url="%s/courses/%s/pages" % (cfg.base_url, cid),
                           count=result["written_count"], kind="a11y.push",
                           undo={"route": "/a11y/%s/html/restore" % cid, "body": {"apply": True}})

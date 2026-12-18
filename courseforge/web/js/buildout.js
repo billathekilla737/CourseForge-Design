@@ -168,6 +168,27 @@
     const given = plan.unit_weeks_given || [];
     const unitWords = st.level_units || {};
     const lvText = (l, u) => (u && unitWords[l.id]) ? unitWords[l.id] : l;
+    // How it meets, and the college's breaks. The toggle's default follows how
+    // the course meets (st.breaks_default, from the server) until the designer
+    // touches it; then their choice is kept. A plan saved before the toggle
+    // existed follows the breaks, and that counts as chosen, so it is not
+    // quietly flipped by how the course meets.
+    const howMeets = st.how_meets || ['Online', 'In person', 'Hybrid', 'Choice'];
+    const fmtStart = pick('format');
+    const breaksDefault = f => {
+      const d = st.breaks_default || {};
+      return Object.prototype.hasOwnProperty.call(d, f || '') ? d[f || ''] !== false : f !== 'Online';
+    };
+    const oldPlanNoKey = !!plan.weeks && !Object.prototype.hasOwnProperty.call(plan, 'follow_breaks');
+    S.buildout.breaksTouched = !!plan.follow_breaks_chosen || oldPlanNoKey;
+    const followStart = S.buildout.breaksTouched ? plan.follow_breaks !== false : breaksDefault(fmtStart);
+    // Where the value came from: read from Canvas, or guessed from the course's name.
+    const formatSaid = f => {
+      if (!f) return canvas ? 'Canvas does not say how this course meets. Pick one, or leave it and the syllabus has a marked blank.' : '';
+      if (!said.format || f !== known.format) return '';
+      if (said.format === 'its name') return 'Guessed from its name in Canvas: check it with the instructor.';
+      return 'Read from ' + said.format + ' in Canvas.';
+    };
     body.innerHTML = `
       ${plan.weeks ? stepsRow(st, 'setup') : ''}
       <form class="bdForm boForm" id="boForm" novalidate>
@@ -212,14 +233,20 @@
         </section>
 
         <div class="bdRow">
-          <label class="bdField"><span>How it meets</span>
-            <select id="boFormat">${['', 'Online', 'In person', 'Hybrid'].map(f =>
-              `<option value="${esc(f)}"${pick('format') === f ? ' selected' : ''}>${esc(f || '(not said)')}</option>`).join('')}</select>
-            <span class="bdHint">${said.format && pick('format') ? 'From ' + esc(said.format) + ' in Canvas.'
-              : canvas ? 'Canvas does not say how this course meets. Pick one, or leave it and the syllabus has a marked blank.' : ''}</span></label>
+          <div class="bdField boMeets"><label class="boLbl" for="boFormat">How it meets</label>
+            <select id="boFormat" aria-describedby="boFormatSaid boFormatHelp">${[''].concat(howMeets).map(f =>
+              `<option value="${esc(f)}"${fmtStart === f ? ' selected' : ''}>${esc(f || '(not said)')}</option>`).join('')}</select>
+            <span class="bdHint" id="boFormatSaid">${esc(formatSaid(fmtStart))}</span>
+            <span class="bdHint" id="boFormatHelp">${esc(st.how_meets_help || '')}</span></div>
           <label class="bdField"><span>Instructor's email <span class="boOpt">(optional)</span></span>
             <input id="boEmail" type="email" autocomplete="off" value="${v(info.email)}">
             <span class="bdHint">Canvas does not give this app anyone's email. Left empty, the syllabus has a marked blank.</span></label>
+        </div>
+        <div class="bdField boBreaks">
+          <label class="tick"><input type="checkbox" id="boBreaks" aria-describedby="boBreaksHint boBreaksWarn"${followStart ? ' checked' : ''}>
+            Follow the college's breaks</label>
+          <span class="bdHint" id="boBreaksHint">${esc(st.breaks_help || '')}</span>
+          <p class="callout boBreaksWarn" id="boBreaksWarn" hidden></p>
         </div>
 
         <label class="bdField boTermPick" id="boTermWrap" hidden><span>Which term is this course in?</span>
@@ -418,6 +445,51 @@
       $('#' + id).addEventListener('change', facts);
     });
     facts();
+
+    // The breaks toggle and how the course meets. Untouched, the toggle follows
+    // the default for how it meets; touched, it stays as the designer left it,
+    // and the form says when that is not the usual for how the course meets.
+    const breaksBox = $('#boBreaks');
+    const breaksWarn = $('#boBreaksWarn');
+    const sayBreaks = () => {
+      const f = $('#boFormat').value;
+      const on = breaksBox.checked;
+      let text = '';
+      if (on !== breaksDefault(f)) {
+        if (f === 'Online') {
+          text = 'Online courses usually do not follow the college\'s breaks: they run on the MSVCC calendar. '
+            + 'Leave this ticked only if this section takes the campus breaks.';
+        } else if (f) {
+          text = (f === 'In person' ? 'In-person' : f) + ' courses usually follow the college\'s breaks. '
+            + 'Leave this unticked only if this section runs straight through.';
+        } else {
+          text = 'Only online courses usually run straight through. Say how the course meets above, '
+            + 'or leave this unticked if this section does not take the campus breaks.';
+        }
+      }
+      breaksWarn.textContent = text;
+      breaksWarn.hidden = !text;
+      return text;
+    };
+    breaksBox.addEventListener('change', () => {
+      S.buildout.breaksTouched = true;
+      const w = sayBreaks();
+      announce((breaksBox.checked ? 'The college\'s breaks will be followed' : 'The college\'s breaks will not be followed')
+        + ' when the term is laid out.' + (w ? ' ' + w : ''));
+    });
+    $('#boFormat').addEventListener('change', () => {
+      const f = $('#boFormat').value;
+      $('#boFormatSaid').textContent = formatSaid(f);
+      if (!S.buildout.breaksTouched && breaksBox.checked !== breaksDefault(f)) {
+        breaksBox.checked = breaksDefault(f);
+        announce('Follow the college\'s breaks is now ' + (breaksBox.checked ? 'on' : 'off')
+          + ', the usual for ' + (f ? f.toLowerCase() : 'a course') + ' courses.');
+      }
+      const w = sayBreaks();
+      if (w) announce(w);
+    });
+    sayBreaks();
+
     const reread = $('#boReread');
     if (reread) reread.onclick = () => {
       reread.disabled = true;
@@ -459,6 +531,8 @@
         weeks_count: (body.querySelector('input[name="boCount"]:checked') || {}).value || 'class',
         by: S.buildout.by || 'weeks',
         lesson_each_week: $('#boLessonEach').checked,
+        follow_breaks: $('#boBreaks').checked,
+        follow_breaks_chosen: !!S.buildout.breaksTouched,
       };
       if (form.by === 'units') {
         form.units = $('#boUnits').value || null;
@@ -583,9 +657,10 @@
     body.innerHTML = `${stepsRow(st, step)}
       <p class="boSummary"><b>${esc(lvlLabel)}</b> · ${esc(plan.info.code || '')} ${esc(plan.info.title || '')}
         · ${esc(plan.info.term || '')}${plan.info.format_label ? ', ' + esc(plan.info.format_label) : ''} · <span class="boSpan">${esc(shortDay(plan.info.start))} to ${esc(shortDay(plan.info.end))}</span>
-        · ${unitsNow ? esc(n1(unitsNow, 'unit')) + ' over ' + esc(n1(teach, 'week')) + (unitFinals ? ', finals week included' : '')
-          : esc(n1(teach, 'week'))}${plan.weeks.length > teach
-          ? ' and ' + esc(n1(plan.weeks.length - teach, 'week')) + ' with no class' : ''}
+        · ${st.term_summary ? esc(st.term_summary)
+          : (unitsNow ? esc(n1(unitsNow, 'unit')) + ' over ' + esc(n1(teach, 'week')) + (unitFinals ? ', finals week included' : '')
+            : esc(n1(teach, 'week'))) + (plan.weeks.length > teach
+            ? ' and ' + esc(n1(plan.weeks.length - teach, 'week')) + ' with no class' : '')}
         · ${esc(n1((st.items || []).length, 'piece'))} planned</p>
       <div id="boStep"></div>`;
     wireSteps(cid, body, st);

@@ -47,7 +47,15 @@
     { id: 'clean', label: 'Clean', hint: 'No background colours. Navy headings and borders only. Scores 0 use-of-colour advisories in Ally.' },
     { id: 'hybrid', label: 'Hybrid', hint: 'Filled navy hero and footer. Adds advisory colour flags, about 2 per page.' },
     { id: 'rich', label: 'Rich', hint: 'Every component filled. Adds advisory colour flags, up to 7 per page.' },
+    /* Not a look: the accessibility repairs alone, for faculty who already
+       have their own page design. Two lines, what it does and what it does
+       not; the server's /a11y/looks carries the same words. */
+    { id: 'fixes', label: 'Fixes only',
+      lines: ['Repairs accessibility problems and keeps the page\'s own design: header rows, empty links and headings, skipped heading levels, old <font> and <center> tags, and text too faint to read.',
+        'Adds no template, hero, cards or fonts and recolours nothing that already passes. Pictures, bold used as headings and missing headings are listed for you, not changed.'] },
   ];
+  const lookName = id => (id === 'fixes' ? 'Fixes only' : id + ' look');
+  const FILL_COUNT = { hybrid: '2', rich: '7' };
 
   const has = name => typeof window[name] === 'function';
   const base = cid => '/a11y/' + encodeURIComponent(cid) + '/html';
@@ -135,8 +143,10 @@
       + 'pages, assignments, discussions, quiz descriptions and the syllabus. A gate proves '
       + 'the visible words did not change, so this never edits your writing.</p>'
       + '<div class="a11ySweeps" id="a11ySweeps"></div>'
+      + '<div class="a11yTests" id="a11yTests"></div>'
       + '<div class="a11yVerbs" id="a11yVerbs"></div><div id="a11yGateway"></div>';
     renderSweeps(cid);
+    renderTestsToggle(cid);
     renderVerbs(cid);
     const host = $('#a11yGateway');
     if (!has('renderGateway')) {
@@ -228,6 +238,50 @@
     $('#a11yBoxes').onclick = () => runBoxes(cid, false);
   }
 
+  /* "Leave quizzes and tests out". Remembered for this course on this
+     computer (fixes.json beside the work folder). The count beside it says
+     how many are left out, so nothing leaves the list silently. */
+  function testsLine(st) {
+    const t = (st && st.tests) || {};
+    const n = t.count || 0;
+    const word = n === 1 ? 'quiz or test' : 'quizzes and tests';
+    if (st && st.leave_out_tests) {
+      return n ? n + ' ' + word + ' left out of the list, the restyle and Apply.'
+        : 'None found yet. Any that List or Fetch finds will be left out.';
+    }
+    return n ? n + ' ' + word + ' in this course, included.' : (st && (st.listed || st.fetched)
+      ? 'No quizzes or tests in this course.' : 'List or Fetch to count them.');
+  }
+
+  async function renderTestsToggle(cid) {
+    const host = $('#a11yTests');
+    if (!host) return;
+    let st = null;
+    try { st = await api(base(cid) + '/state'); } catch (err) { st = null; }
+    if (!$('#a11yTests')) return;
+    const on = !!(st && st.leave_out_tests);
+    host.innerHTML = '<label class="a11yToggle"><input type="checkbox" id="a11yNoTests"' + (on ? ' checked' : '') + '>'
+      + ' Leave quizzes and tests out</label>'
+      + ' <span class="hint" id="a11yNoTestsCount" aria-live="polite">' + esc(testsLine(st)) + '</span>';
+    const box = $('#a11yNoTests');
+    box.onchange = async () => {
+      box.disabled = true;
+      try {
+        const next = await api(base(cid) + '/fixes', { body: { leave_out_tests: box.checked } });
+        const msg = box.checked
+          ? 'Quizzes and tests are left out of this course\'s restyle. ' + testsLine(next)
+          : 'Quizzes and tests are included again. Restyle to include them in Apply.';
+        setStatus(msg, 'ok');
+        if (has('announce')) announce(msg);
+        refreshHtml(cid);
+      } catch (err) {
+        box.checked = !box.checked;
+        box.disabled = false;
+        setStatus(firstLine(err.message), 'err');
+      }
+    };
+  }
+
   function renderVerbs(cid) {
     const host = $('#a11yVerbs');
     if (!host) return;
@@ -247,24 +301,46 @@
     if (!state.verified_at) return state.transformed_at ? 'Restyled, not verified yet.' : 'Not restyled yet.';
     const c = state.counts || {};
     return 'Verified ' + (has('fmtDate') ? fmtDate(state.verified_at) : state.verified_at)
-      + ' (' + state.look + ' look): ' + (c.verified || 0) + ' pass'
-      + (c.failed ? ', ' + c.failed + ' fail and will not be sent to Canvas' : '') + '.';
+      + ' (' + lookName(state.look) + '): ' + (c.verified || 0) + ' pass'
+      + (c.failed ? ', ' + c.failed + ' fail and will not be sent to Canvas' : '')
+      + (c.unchanged ? ', ' + c.unchanged + ' had nothing to fix and will not be sent' : '') + '.';
   }
 
   /* The card is the radio; the Example button sits beside it, not inside it.
      A button within a button is invalid markup and the inner one stops being
      reachable by keyboard, which would put the preview out of reach of exactly
      the people this area is for. */
-  function lookCard(l, current) {
+  function lookCard(l, current, dflt) {
     const on = l.id === current;
+    const what = l.id === 'fixes' ? 'Fixes only' : 'the ' + l.label + ' look';
+    // Spans, not divs: the card is a button, and a button holds phrasing only.
+    const text = l.lines
+      ? l.lines.map(x => '<span class="hint">' + esc(x) + '</span>').join('')
+      : '<span class="hint">' + esc(l.hint) + '</span>';
     return '<div class="a11yLookWrap">'
       + '<button type="button" class="a11yLook" role="radio" aria-checked="' + on + '" data-look="' + l.id + '">'
-      + '<b>' + esc(l.label) + '</b>' + (l.id === 'clean' ? ' <span class="pill">default</span>' : '')
-      + '<div class="hint">' + esc(l.hint) + '</div></button>'
+      + '<b>' + esc(l.label) + '</b>' + (l.id === (dflt || 'clean') ? ' <span class="pill">default</span>' : '')
+      + text + '</button>'
       + '<button type="button" class="a11yLookEg" data-eg="' + l.id + '"'
-      + ' title="See a page in the ' + esc(l.label) + ' look"'
-      + ' aria-label="Example of the ' + esc(l.label) + ' look">Example</button>'
+      + ' title="See a page with ' + esc(what) + '"'
+      + ' aria-label="Example of ' + esc(what) + '">Example</button>'
       + '</div>';
+  }
+
+  /* What a choice means, under the cards. The fill warning belongs to the
+     two looks that add fills; Fixes only says what it keeps instead. */
+  function lookNote(look) {
+    if (FILL_COUNT[look]) {
+      return '<div class="callout a11yWarn">The ' + esc(look) + ' look adds background colours, and Ally raises an '
+        + 'advisory "use of colour" flag on every fill (about ' + FILL_COUNT[look]
+        + ' per page). It lowers the score until each one is reviewed in Ally. Pick Clean for a compliance-driven pass.</div>';
+    }
+    if (look === 'fixes') {
+      return '<div class="callout a11yWarn">Fixes only keeps each page\'s own design. Each page below lists '
+        + 'the fixes made on it and what is left for you, and why. A page with nothing to fix is left '
+        + 'unchanged and is not sent to Canvas.</div>';
+    }
+    return '';
   }
 
   /* A course reads like a look: a card you click, wearing the same selected
@@ -300,20 +376,35 @@
     if (!l) { setStatus('no example for ' + id, 'err'); return; }
     const tab = x => '<button type="button" class="chip" role="tab" aria-selected="' + (x.id === id)
       + '" data-egtab="' + x.id + '">' + esc(x.label) + '</button>';
-    openModal('<h3 id="egTitle">' + esc(l.label) + ' look</h3>'
+    const title = x => (x.id === 'fixes' ? x.label : x.label + ' look');
+    /* Fixes only shows a page with its own design, before and after, and the
+       fixes the real pass made on it: the point is that the design stays. */
+    const frame = h => '<div class="paperFrame canvasPage"><div class="canvasHtml asIs">' + h + '</div></div>';
+    const body = x => (x.before
+      ? '<div class="a11yEgPair">'
+        + '<section><h4>Before</h4>' + frame(x.before) + '</section>'
+        + '<section><h4>After Fixes only</h4>' + frame(x.html) + '</section>'
+        + '</div>'
+        + ((x.made || []).length ? '<h4 class="a11yEgMadeH">Fixed on this sample page</h4><ul class="a11yFixList">'
+          + x.made.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul>' : '')
+      : frame(x.html));
+    const foot = x => (x.before
+      ? 'A page a faculty member designed, repaired by the same code the real run uses. Its colours, font and row of buttons are kept.'
+      : 'A sample page, restyled by the same code the real run uses. Your own pages keep their own words; only the styling changes.');
+    openModal('<h3 id="egTitle">' + esc(title(l)) + '</h3>'
       + '<p class="sub" id="egHint">' + esc(l.hint) + '</p>'
       + '<div class="chips" role="tablist" aria-label="Look">' + looks.map(tab).join('') + '</div>'
-      + '<div class="paperFrame canvasPage"><div class="canvasHtml asIs" id="egBody">' + l.html + '</div></div>'
-      + '<p class="hint">A sample page, restyled by the same code the real run uses. '
-      + 'Your own pages keep their own words; only the styling changes.</p>'
+      + '<div id="egBody">' + body(l) + '</div>'
+      + '<p class="hint" id="egFoot">' + esc(foot(l)) + '</p>'
       + '<div class="foot"><button class="btn" id="egClose">Close</button></div>',
       { cls: 'wide', label: 'Example of each look' });
     const paint = x => {
-      $('#egBody').innerHTML = x.html;
+      $('#egBody').innerHTML = body(x);
       document.querySelectorAll('[data-egtab]').forEach(b =>
         b.setAttribute('aria-selected', String(b.dataset.egtab === x.id)));
-      const h = $('#egTitle'); if (h) h.textContent = x.label + ' look';
+      const h = $('#egTitle'); if (h) h.textContent = title(x);
       const sub = $('#egHint'); if (sub) sub.textContent = x.hint;
+      const ft = $('#egFoot'); if (ft) ft.textContent = foot(x);
     };
     document.querySelectorAll('[data-egtab]').forEach(b => {
       b.onclick = () => { const x = looks.find(y => y.id === b.dataset.egtab); if (x) paint(x); };
@@ -325,13 +416,17 @@
     const v = it.verify;
     let pills;
     if (it.excluded) pills = pillHtml('left alone', 'warn');
+    else if (it.state === 'unchanged') pills = pillHtml('nothing to fix', 'ok') + pillHtml('not sent', 'muted');
     else if (!v) pills = pillHtml('not verified', 'muted');
-    else if (v.ok) pills = pillHtml('text identical', 'ok') + pillHtml('links unchanged', 'ok') + pillHtml('images unchanged', 'ok');
+    else if (v.ok) pills = pillHtml('text identical', 'ok') + pillHtml('links unchanged', 'ok') + pillHtml('images unchanged', 'ok')
+      + (it.transform_note === 'fixed' ? pillHtml('own design kept', 'ok') : '');
     else pills = v.issues.map(x => pillHtml(x, 'err')).join('') + pillHtml('will not be sent', 'warn');
+    const fixed = (it.fixes_made || []).length;
     return '<div class="a11yItem" role="option" aria-selected="' + (selected ? 'true' : 'false') + '" data-key="' + esc(it.key) + '">'
       + '<button type="button" class="a11yItemBtn" data-key="' + esc(it.key) + '">' + esc(it.title || it.key) + '</button>'
       + ' <span class="pill">' + esc(it.kind) + '</span>'
       + (it.transform_note === 'wrapped' ? ' <span class="pill">heading added</span>' : '')
+      + (fixed ? ' <span class="pill">' + fixed + (fixed === 1 ? ' kind of fix' : ' kinds of fix') + '</span>' : '')
       + (it.pushed ? ' <span class="pill ok">sent to Canvas</span>' : '')
       + '<div class="a11yPills">' + pills + '</div>'
       + '<label class="a11yExcludeLbl"><input type="checkbox" class="a11yExclude" data-key="' + esc(it.key) + '"'
@@ -351,20 +446,19 @@
     if (Array.isArray(state.picked_keys)) S.a11y.reviewKeys = new Set(state.picked_keys.map(String));
     const only = S.a11y.reviewKeys;
     const items = (state.items || []).filter(it => it.fetched && (!only || only.has(String(it.key))));
-    const styled = items.filter(it => it.styled);
+    // Fixes only lists the pages it left unchanged too, so "nothing to fix"
+    // is said rather than a page quietly missing from the list.
+    const styled = items.filter(it => it.styled || it.state === 'unchanged');
     S.a11y.reviewItems = items;                 // for the review header's Canvas link
     const selectedKey = (S.a11y.selected && styled.some(i => i.key === S.a11y.selected))
       ? S.a11y.selected : (styled[0] && styled[0].key);
 
     host.innerHTML = ''
-      + '<div class="a11yLooks" role="radiogroup" aria-label="Look">' + LOOKS.map(l => lookCard(l, look)).join('') + '</div>'
-      + (look !== 'clean'
-        ? '<div class="callout a11yWarn">The ' + esc(look) + ' look adds background colours, and Ally raises an '
-          + 'advisory "use of colour" flag on every fill (about ' + (look === 'hybrid' ? '2' : '7')
-          + ' per page). It lowers the score until each one is reviewed in Ally. Pick Clean for a compliance-driven pass.</div>'
-        : '')
+      + '<div class="a11yLooks" role="radiogroup" aria-label="Look">' + LOOKS.map(l => lookCard(l, look, state.default_look)).join('') + '</div>'
+      + lookNote(look)
       + '<div class="a11yVerbs">'
-      + '<button class="btn primary" id="a11yRestyle"' + (items.length ? '' : ' disabled title="Fetch first"') + '>Restyle &amp; verify (' + esc(look) + ')</button>'
+      + '<button class="btn primary" id="a11yRestyle"' + (items.length ? '' : ' disabled title="Fetch first"') + '>'
+      + (look === 'fixes' ? 'Fix &amp; verify (Fixes only)' : 'Restyle &amp; verify (' + esc(look) + ')') + '</button>'
       + '<span class="hint" id="a11yVerifyLine">' + esc(verifyLine(state)) + '</span>'
       + '</div>'
       + '<div class="a11yReview">'
@@ -372,7 +466,9 @@
       + (styled.length ? styled.map(it => itemRow(it, it.key === selectedKey)).join('')
         : '<div class="a11yNone">Nothing restyled yet. Pick a look and click Restyle &amp; verify. Nothing is sent to Canvas.</div>')
       + '</div>'
-      + '<div class="a11yPanesWrap"><p class="a11yPaneHead" id="a11yPaneHead"></p><div id="a11yPanes" class="a11yPanes"><div class="a11yNone">Select an item to compare before and after.</div></div></div>'
+      + '<div class="a11yPanesWrap"><p class="a11yPaneHead" id="a11yPaneHead"></p>'
+      + '<div id="a11yFixes" class="a11yFixes" hidden></div>'
+      + '<div id="a11yPanes" class="a11yPanes"><div class="a11yNone">Select an item to compare before and after.</div></div></div>'
       + '</div>';
 
     host.querySelectorAll('.a11yLookEg').forEach(el => {
@@ -382,7 +478,8 @@
       el.onclick = () => { S.a11y.look = el.dataset.look; renderHtmlReview(host, state); };
     });
     const restyleBtn = host.querySelector('#a11yRestyle');
-    if (restyleBtn) restyleBtn.onclick = () => runJob('Restyle & verify (' + S.a11y.look + ' look)',
+    if (restyleBtn) restyleBtn.onclick = () => runJob(S.a11y.look === 'fixes'
+      ? 'Fix & verify (Fixes only)' : 'Restyle & verify (' + S.a11y.look + ' look)',
       () => api(base(cid) + '/transform', { body: { look: S.a11y.look } }),
       res => {
         const v = (res && res.verify) || {};
@@ -413,10 +510,29 @@
     }
     const panes = host.querySelector('#a11yPanes');
     if (!panes) return;
+    const fixesBox = host.querySelector('#a11yFixes');
+    if (fixesBox) { fixesBox.hidden = true; fixesBox.innerHTML = ''; }
     panes.innerHTML = '<div class="a11yNone">Loading the before and after...</div>';
+    const row = (S.a11y.reviewItems || []).find(x => String(x.key) === String(key)) || {};
+    const unchanged = row.state === 'unchanged';
     const q = which => api(base(cid) + '/item/' + encodeURIComponent(key) + '?which=' + which).catch(err => ({ error: err.message }));
-    const [before, after] = await Promise.all([q('before'), q('after')]);
+    const [before, after] = await Promise.all([q('before'), unchanged
+      ? Promise.resolve({ error: 'Nothing to fix on this page, so it is left exactly as it is and is not sent to Canvas.' })
+      : q('after')]);
     if (S.a11y.selected !== key) return;
+    const fx = (after && after.fixes) || (before && before.fixes);
+    if (fixesBox && fx) {
+      fixesBox.innerHTML = fixesSummary(fx, unchanged ? 'Before' : 'After');
+      fixesBox.hidden = false;
+      fixesBox.onclick = e => {
+        const b = e.target.closest && e.target.closest('button');
+        if (!b || !fixesBox.contains(b)) return;
+        if (b.dataset.bold) { runBold(cid, {}, false); return; }
+        const pane = panes.querySelector('section[data-pane="' + b.dataset.side + '"]');
+        const target = pane && pane.querySelector('.a11yFind[data-find="' + b.dataset.show + '"]');
+        if (target) { markFinding(panes, target); target.focus(); }
+      };
+    }
     const pane = (title, r) => '<section data-pane="' + esc(title) + '"><h4>' + esc(title)
       + (r && r.chars != null ? ' <span class="hint">' + esc(fmtSize(r.chars)) + '</span>' : '') + '</h4>'
       + '<div class="paperFrame"><div class="canvasHtml asIs">'
@@ -432,6 +548,26 @@
       const btn = e.target.closest && e.target.closest('.a11yFind');
       if (btn && panes.contains(btn)) markFinding(panes, btn);
     };
+  }
+
+  /* Fixes only, per page: the fixes made, in plain words, and what is left
+     and why. A left issue with a place has a button that marks it in the
+     preview (the same marker the issue list under the pane uses). */
+  function fixesSummary(fx, side) {
+    const made = fx.made || [];
+    const left = (fx.kept || []).map(k => ({ text: k.text, why: k.why, where: 'page' })).concat(fx.left || []);
+    return '<h4>' + (fx.unchanged ? 'Nothing to fix on this page' : 'Fixed on this page') + '</h4>'
+      + (made.length ? '<ul class="a11yFixList">' + made.map(m => '<li>' + esc(m) + '</li>').join('') + '</ul>'
+        : '<p class="hint">' + (fx.unchanged ? 'It is left exactly as it is and is not sent to Canvas.' : 'No fixes.') + '</p>')
+      + '<h4>Left for you</h4>'
+      + (left.length ? '<ul class="a11yFixList">' + left.map(f => '<li><b>' + esc(f.text) + '.</b> '
+        + esc(f.why || '')
+        + (f.bold ? ' <button type="button" class="btn sm" data-bold="1">Open Bold used as structure</button>'
+          : (f.where === 'element' && f.id != null
+            ? ' <button type="button" class="btn sm" data-show="' + esc(String(f.id)) + '" data-side="' + esc(side) + '">Show where</button>'
+            : ''))
+        + '</li>').join('') + '</ul>'
+        : '<p class="hint">Nothing left that this tool can see.</p>');
   }
 
   /* The issues on one version of the page. Each is a real button (Enter and
@@ -657,7 +793,10 @@
         : '<button class="btn" id="batchShowAll" type="button">Show all terms (' + live.length + ' courses)</button>')
       + '</div></section>'
       + '<section><h3>Look</h3><div class="a11yLooks" role="radiogroup" aria-label="Look">' + LOOKS.map(l => lookCard(l, look)).join('') + '</div>'
-      + (look !== 'clean' ? '<div class="callout a11yWarn">The ' + esc(look) + ' look adds advisory colour flags in Ally on every filled element.</div>' : '')
+      + lookNote(look)
+      + '<label class="a11yToggle"><input type="checkbox" id="batchNoTests"' + (S.a11y.batchNoTests ? ' checked' : '') + '>'
+      + ' Leave quizzes and tests out of every course</label>'
+      + '<p class="hint a11yToggleHint">Unticked, each course follows its own setting on its Pages tab.</p>'
       + '<div class="a11yVerbs">'
       + '<button class="btn primary" id="batchDry">Check first</button>'
       + '<button class="btn danger" id="batchApply" title="Runs the check again, then asks before sending to Canvas">Apply to every course that passes verify</button>'
@@ -666,6 +805,8 @@
       + '</div>';
     body.querySelectorAll('.a11yLook').forEach(el => { el.onclick = () => { S.a11y.batchLook = el.dataset.look; openBatch(); }; });
     body.querySelectorAll('.a11yLookEg').forEach(el => { el.onclick = () => showLookExample(el.dataset.eg); });
+    const noTests = $('#batchNoTests');
+    if (noTests) noTests.onchange = () => { S.a11y.batchNoTests = noTests.checked; };
 
     // The run is what is picked, not what is on screen: a course hidden by the
     // term filter still counts, and the banner above says so.
@@ -708,14 +849,14 @@
     $('#batchDry').onclick = () => {
       const ids = pickedIds();
       if (!ids.length) { setStatus('pick at least one course', 'err'); return; }
-      runJob('Batch Course Restyle: check first', () => api('/batch/a11y', { body: { course_ids: ids, look: S.a11y.batchLook || 'clean', apply: false } }),
+      runJob('Batch Course Restyle: check first', () => api('/batch/a11y', { body: { course_ids: ids, look: S.a11y.batchLook || 'clean', apply: false, leave_out_tests: !!S.a11y.batchNoTests } }),
         res => renderBatchSummary(result, res, false));
     };
     $('#batchApply').onclick = () => {
       const ids = pickedIds();
       if (!ids.length) { setStatus('pick at least one course', 'err'); return; }
       runJobConfirmed('Batch Course Restyle: apply',
-        token => api('/batch/a11y', { body: { course_ids: ids, look: S.a11y.batchLook || 'clean', apply: true, confirm: token } }),
+        token => api('/batch/a11y', { body: { course_ids: ids, look: S.a11y.batchLook || 'clean', apply: true, confirm: token, leave_out_tests: !!S.a11y.batchNoTests } }),
         res => renderBatchSummary(result, res, false),
         { title: 'Send the restyled page text to these courses in Canvas?' });
     };
@@ -724,11 +865,11 @@
   function renderBatchSummary(host, s, previous) {
     if (!host) return;
     const rows = (s && s.rows) || [];
-    host.innerHTML = '<h3>' + (previous ? 'Last run' : 'Result') + ' <span class="hint">' + esc((s.ran_at ? (has('fmtDate') ? fmtDate(s.ran_at) : s.ran_at) : '') + ' (' + (s.look || '') + ' look, ' + (s.applied ? 'applied' : 'a check only, nothing sent to Canvas') + ')') + '</span></h3>'
+    host.innerHTML = '<h3>' + (previous ? 'Last run' : 'Result') + ' <span class="hint">' + esc((s.ran_at ? (has('fmtDate') ? fmtDate(s.ran_at) : s.ran_at) : '') + ' (' + lookName(s.look || 'clean') + ', ' + (s.applied ? 'applied' : 'a check only, nothing sent to Canvas') + ')') + '</span></h3>'
       + '<div class="a11yTableWrap"><table class="a11yTable"><caption>One row per course</caption><thead><tr>'
-      + ['Course', 'Items', 'Styled', 'Wrapped', 'Skipped', 'Background colours', 'Verify', 'Sent to Canvas', 'Error'].map(h => '<th scope="col">' + h + '</th>').join('')
+      + ['Course', 'Items', 'Styled', 'Wrapped', 'Skipped', 'Fixed', 'Nothing to fix', 'Quizzes and tests left out', 'Background colours', 'Verify', 'Sent to Canvas', 'Error'].map(h => '<th scope="col">' + h + '</th>').join('')
       + '</tr></thead><tbody>'
-      + rows.map(r => '<tr><th scope="row">' + esc(r.name || r.course) + ' <span class="hint presentHide">' + esc(String(r.course)) + '</span></th><td>' + r.items + '</td><td>' + r.styled + '</td><td>' + r.wrapped + '</td><td>' + r.skipped + '</td><td>' + r.fills + '</td>'
+      + rows.map(r => '<tr><th scope="row">' + esc(r.name || r.course) + ' <span class="hint presentHide">' + esc(String(r.course)) + '</span></th><td>' + r.items + '</td><td>' + r.styled + '</td><td>' + r.wrapped + '</td><td>' + r.skipped + '</td><td>' + (r.fixed || 0) + '</td><td>' + (r.unchanged || 0) + '</td><td>' + (r.left_out || 0) + '</td><td>' + r.fills + '</td>'
         + '<td>' + pillHtml(r.verify, r.verify === 'PASS' ? 'ok' : (r.verify === '-' ? 'muted' : 'err')) + '</td><td>' + esc(r.push) + '</td><td>' + esc(r.error || '') + '</td></tr>').join('')
       + '</tbody></table></div>';
   }

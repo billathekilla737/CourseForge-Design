@@ -55,6 +55,7 @@
     issues: 'has issues', clean: 'clean', fixed: 'fixed', verified: 'verified',
     failed: 'verify failed', pushed: 'sent to Canvas', applied: 'sent to Canvas', uploaded: 'uploaded',
     excluded: 'excluded', queued: 'queued', error: 'error',
+    unchanged: 'nothing to fix',                 // Fixes only found nothing to repair: the page is not sent
   };
   function statePill(state) {
     const key = String(state || 'not-fetched').toLowerCase();

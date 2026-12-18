@@ -5,7 +5,11 @@
     POST list                  refresh the Canvas file list              (job)
     POST fetch                 download the originals, six at a time     (job)
     POST fix                   fetch, repair in parallel, collect the alt work (job)
-    POST describe              real descriptions from Claude             (job)
+    POST describe              drafts from Claude, in batches   (stoppable job)
+    GET  review?filter=        every picture, its draft and what was decided
+    GET  review/context?hash=  the words on that picture's page
+    POST review {hash, action, text?, note?}  a person decides (accept, edit,
+                               decoration, skip, report); saved here only
     POST alt   {alt:{hash:text}}   a person's descriptions, applied and re-verified (job)
     POST prove                 veraPDF census against PDF/UA-1           (job)
     POST backup                download the originals and change nothing (job)
@@ -208,7 +212,69 @@ def describe(req):
         out = core.describe(req.app, cid, log)
         out["state"] = _state(req.app, cid)
         return out
-    return _locked_job(req, cid, "pdf.describe", job)
+    jobs = getattr(req.app, "jobs", None)
+    if jobs is None or not hasattr(jobs, "start"):
+        return _locked_job(req, cid, "pdf.describe", job)
+    # Started here so Stop is offered: it runs in batches, each saved as
+    # drafts, and checks for Stop between them. It still holds the course's
+    # PDF folder so a fix or an upload cannot run alongside it.
+    _claim(cid)
+    core.clear_cancel(cid)
+
+    def held(log):
+        try:
+            return job(log)
+        except core.Cancelled as exc:
+            log(str(exc))
+            return {"cancelled": True, "state": _state(req.app, cid)}
+        finally:
+            _release(cid)
+    try:
+        return {"job": jobs.start("pdf.describe", held, key="pdf.describe.%s" % cid,
+                                  cancellable=True)}
+    except Exception:
+        _release(cid)
+        raise
+
+
+# ------------------------------------------------------------ review
+
+@route("GET", PREFIX + "/review", AREA)
+def review_list(req):
+    """Every picture with a draft, waiting, or decided: the review screen."""
+    return core.review_state(req.app, req.params["cid"], req.q("filter") or None)
+
+
+@route("GET", PREFIX + "/review/context", AREA)
+def review_context(req):
+    digest = req.q("hash")
+    if not digest:
+        raise HTTPError(400, "review/context needs ?hash=")
+    try:
+        return core.review_context(req.app, req.params["cid"], digest)
+    except FileNotFoundError as exc:
+        raise HTTPError(404, str(exc)) from None
+
+
+@route("POST", PREFIX + "/review", AREA)
+def review_decide(req):
+    """{hash, action: accept|edit|decoration|skip|report, text?, note?}.
+    Not a job and not held by the folder lock: a person can review the first
+    batches while later ones are still being described. Saved on this
+    computer; accepted words go into the PDFs at the next Upload check."""
+    body = req.body or {}
+    digest, action = body.get("hash"), str(body.get("action") or "")
+    if not digest:
+        raise HTTPError(400, "Say which picture: hash.")
+    if action not in ("accept", "edit", "decoration", "skip", "report"):
+        raise HTTPError(400, "action is accept, edit, decoration, skip or report.")
+    try:
+        return core.review_decide(req.app, req.params["cid"], str(digest), action,
+                                  str(body.get("text") or ""), str(body.get("note") or ""))
+    except FileNotFoundError as exc:
+        raise HTTPError(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPError(400, str(exc)) from None
 
 
 @route("POST", PREFIX + "/alt", AREA)

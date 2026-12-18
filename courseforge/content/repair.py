@@ -1149,8 +1149,7 @@ def repair_prompt(h: str, problems: list[str], blank_links: bool) -> str:
 
 
 def ask_claude(cfg, record: dict, h: str, problems: list[str], brand: dict, log=None) -> str:
-    look = record.get("look") if record.get("look") in generate.LOOKS else (
-        getattr(cfg, "a11y_look", "hybrid") or "hybrid")
+    look = record.get("look") if record.get("look") in generate.LOOKS else generate.default_look(cfg)
     system = generate.system_prompt(brand, look)
     prompt = repair_prompt(h, problems, bool(_blank_links(h)))
     model = record.get("model") or getattr(cfg, "model", "opus") or "opus"

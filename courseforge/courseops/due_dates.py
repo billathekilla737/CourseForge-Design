@@ -12,6 +12,12 @@ knowledge/academic-calendar.md, "DEFAULT due rule"):
 - a due day that is itself a holiday moves forward to the next class day;
 - the last week (the final) is due on the finals-window end date.
 
+The two break rules apply only when the course follows the college's breaks
+(breaks_setting): the course's build plan decides when there is one; without
+one the default is off for an online course (MSVCC runs on its own calendar)
+and on otherwise, and the page offers a toggle. Not followed, the dates run
+straight on, week after week.
+
 Facts come from Canvas where they can: the start from the course (then the
 term), the length from the highest "Week N" module, finals and breaks from the
 calendar file. Anything missing is reported so the page can ask for it.
@@ -174,6 +180,38 @@ def week_number(module_name: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def breaks_setting(app, course_id, course: dict | None = None) -> dict:
+    """Whether the college's breaks move the due dates, decided the way Build
+    > Build a whole course decides it, so the two agree:
+
+    - the course's build plan says (plan["follow_breaks"]; a plan saved before
+      the toggle follows them): {"follow", "fixed": True, "source"};
+    - with no build plan, the default from how the course meets: off for
+      Online, on for In person, Hybrid and Choice, and when Canvas does not
+      say. The page offers the toggle ("fixed": False).
+    """
+    try:
+        from ..content import buildout
+        from ..content.paths import BuildDir
+        bplan = buildout.load(BuildDir(app.course_dir(course_id), course_id))
+    except Exception:  # noqa: BLE001 -- no build on this computer: the default rule
+        bplan, buildout = None, None
+    if bplan:
+        follow = buildout.follows_breaks(bplan)
+        return {"follow": follow, "fixed": True,
+                "source": "as the course's build plan says (Build > Build a whole course)"}
+    try:
+        if buildout is None:
+            from ..content import buildout
+        how, _said = buildout.format_of(course or {})
+        follow = buildout.default_follow_breaks(how)
+    except Exception:  # noqa: BLE001
+        how, follow = "", True
+    source = (f"because the course meets {how.lower() if how != 'Choice' else 'by Choice'}" if how
+              else "by default, as Canvas does not say how the course meets")
+    return {"follow": follow, "fixed": False, "source": source}
+
+
 def facts(app, course_id, modules: list[dict] | None = None) -> dict:
     """What can be derived without asking: start, weeks, term, finals, breaks."""
     c = app.content
@@ -223,8 +261,11 @@ def facts(app, course_id, modules: list[dict] | None = None) -> dict:
             sources["finals_end"] = sources["breaks"] = f"{term} is not in the academic calendar"
     if not finals_end:
         missing.append("finals_end")
+    setting = breaks_setting(app, course_id, course)
+    sources["follow_breaks"] = setting["source"]
 
     return {
+        "follow_breaks": setting["follow"], "follow_breaks_fixed": setting["fixed"],
         "course": {"id": course.get("id", course_id), "name": course.get("name"),
                    "code": course.get("course_code"),
                    "end_at": course.get("end_at")},
@@ -287,10 +328,25 @@ def _apply_overrides(f: dict, overrides: dict | None) -> dict:
         out["weekday"] = str(o["weekday"]).capitalize()
     if o.get("time"):
         out["time"] = str(o["time"])
+    # The toggle on the page, only where no build plan decides it.
+    if "follow_breaks" in o and o["follow_breaks"] is not None and not out.get("follow_breaks_fixed"):
+        out["follow_breaks"] = o["follow_breaks"] is not False and \
+            str(o["follow_breaks"]).lower() not in ("0", "false", "")
+        out["sources"] = {**out["sources"], "follow_breaks": "as chosen here"}
     if out.get("start") and out.get("term") in (None, "") :
         out["term"] = cal.term_name(out["start"])
     out["missing"] = [k for k in ("start", "weeks", "finals_end") if not out.get(k)]
     return out
+
+
+def breaks_note(f: dict) -> str:
+    """One sentence for the page on whether the college's breaks move the dates."""
+    src = (f.get("sources") or {}).get("follow_breaks") or ""
+    if f.get("follow_breaks", True) is not False:
+        return ("The college's breaks are followed" + (f", {src}" if src else "") + ": a week the "
+                "college is closed is stepped over, and a due day on a day off moves to the next class day.")
+    return ("The college's breaks are not followed" + (f", {src}" if src else "") + ": due dates run "
+            "week after week and are not moved off college breaks. The days off below are not used.")
 
 
 # ------------------------------------------------------------------- plan
@@ -302,13 +358,15 @@ def plan(app, course_id, overrides: dict | None = None, tz_name: str | None = No
     modules = c.modules(course_id, include_items=True)
     f = _apply_overrides(facts(app, course_id, modules), overrides)
     out = {"facts": f, "rows": [], "table": [], "writes": 0, "tz_name": tz_name,
-           "tz_offset_min": tz_offset_min, "computed_at": now_iso()}
+           "tz_offset_min": tz_offset_min, "computed_at": now_iso(), "breaks_note": breaks_note(f)}
     if f["missing"]:
         out["note"] = "Tell me the missing facts above and the table is computed from them."
         save_json(area_dir(app, course_id) / PLAN_FILE, out)
         return out
 
-    table = compute(f["start"], f["weeks"], f["finals_end"], f["breaks"], f["weekday"], f["time"])
+    follow = f.get("follow_breaks", True) is not False
+    table = compute(f["start"], f["weeks"], f["finals_end"], f["breaks"] if follow else [],
+                    f["weekday"], f["time"])
     by_week = {r["week"]: r for r in table}
     out["table"] = table
 

@@ -117,3 +117,10 @@
 .vsStrip{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:7px 18px;font-size:12.5px;
   background:var(--panel);color:var(--ink);border-bottom:1px solid var(--rule)}
 @media print{.vsStrip{display:none!important}}
+/* The question a visit starts with. */
+.vsStartGroup{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* Plain-language help under the score. */
+.vsHelp{margin:0 0 14px;font-size:13px}
+.vsHelp summary{cursor:pointer;color:var(--edit);font-weight:600}
+.vsHelp summary:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.vsHelp p{margin:8px 0 0;max-width:72ch}

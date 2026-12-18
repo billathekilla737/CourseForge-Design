@@ -148,6 +148,22 @@ class FindingTheSections(Sections):
         self.assertTrue(bc.same_term(bc._term_names({"term_code": "202630"}), bc._term_names({"term": "Fall 2026"})))
         self.assertTrue(bc.same_term(bc._term_names({}), bc._term_names({"term": "Fall 2026"})))
 
+    def test_a_section_that_meets_differently_is_told_to_check_its_calendar(self):
+        """An online section does not take the college's breaks; an in-person one does.
+        The copy carries the weeks as laid out here, so it says so and changes no dates."""
+        facts = {"section": "02", "instructor": "Avery Chen", "format": "Online"}
+        row = bc.copy_to(self.app, 101, 102, facts, "Section 02")
+        self.assertIn("Check its calendar", row["sentence"])
+        self.assertIn("untick Follow the college's breaks", row["sentence"])
+        plan = buildout.load(self.sbuild(102))
+        self.assertEqual(plan["info"]["format"], "Online")            # the section's own way of meeting
+        self.assertEqual([w.get("start") for w in plan.get("weeks") or []],
+                         [w.get("start") for w in buildout.load(self.build).get("weeks") or []])   # dates untouched
+        # A section that meets the same way is not warned.
+        same = bc.copy_to(self.app, 101, 103, {"section": "03", "instructor": "Avery Chen", "format": "In person"},
+                          "Section 03")
+        self.assertNotIn("Check its calendar", same["sentence"])
+
     def test_a_unit_course_leaves_its_ties_to_this_sections_modules_behind(self):
         src = {"by": "units", "weeks": [{"n": 1, "existing": {"id": 9}}],
                "units": [{"n": 2, "existing": {"id": 9, "has": ["quiz"]}, "topic": "Genes"}],

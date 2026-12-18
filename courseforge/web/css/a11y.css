@@ -16,10 +16,10 @@
 .a11yVerbs{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
 .a11yVerbs .hint{font-size:12.5px;color:var(--muted,#4b5563)}
 
-/* Three short options. Let them fill a narrow screen, but stop them growing
-   into three half-empty billboards on a wide one. */
+/* Three looks and Fixes only. Let them fill a narrow screen, but stop them
+   growing into half-empty billboards on a wide one. */
 .a11yLooks{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
-  gap:10px;margin:0 0 12px;max-width:840px}
+  gap:10px;margin:0 0 12px;max-width:1000px}
 /* The radio fills the cell; the Example button floats over its top right
    corner as a sibling, so neither swallows the other's clicks or focus. */
 .a11yLookWrap{position:relative;display:flex}
@@ -82,6 +82,31 @@
 /* Selected: a heavier bar and bold text, not colour alone. */
 .a11yFind[aria-current="true"]{border-left:8px solid var(--accent);font-weight:700;background:var(--accent-soft)}
 .a11yFindWhere{color:var(--muted);font-weight:400}
+
+/* "Leave quizzes and tests out": a real checkbox and the count beside it. */
+.a11yTests{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+.a11yToggle{display:inline-flex;gap:6px;align-items:center;font-size:13.5px;color:var(--ink,#16191d);cursor:pointer}
+.a11yToggle input{margin:0}
+.a11yToggle input:focus-visible{outline:2px solid var(--zone,#00609a);outline-offset:2px}
+.a11yTests .hint,.a11yToggleHint{font-size:12.5px;color:var(--muted,#4b5563)}
+.a11yToggleHint{margin:4px 0 12px}
+
+/* Fixes only, per page: what was fixed and what is left. Panel colours and
+   a hairline edge, like the sweep box; no fill of its own. */
+.a11yFixes{margin:0 0 12px;padding:10px 12px;border:1px solid var(--line,#d7dce3);
+  border-radius:8px;background:var(--panel,#fff);color:var(--ink,#16191d)}
+.a11yFixes h4{margin:0 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#4b5563)}
+.a11yFixes h4+ul,.a11yFixes h4+p{margin-bottom:10px}
+.a11yFixList{margin:0 0 8px;padding-left:18px;font-size:13px;line-height:1.55}
+.a11yFixList li{margin:2px 0}
+.a11yFixList .btn{margin-left:4px}
+.a11yFixes .hint{margin:0;font-size:12.5px;color:var(--muted,#4b5563)}
+
+/* The Fixes only example: the same page before and after, side by side. */
+.a11yEgPair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.a11yEgPair h4,.a11yEgMadeH{margin:0 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#4b5563)}
+.a11yEgMadeH{margin-top:12px}
+@media (max-width:900px){.a11yEgPair{grid-template-columns:1fr}}
 
 .a11yOptions{display:grid;gap:8px;margin:10px 0}
 .a11yOptions label{display:block;font-size:13.5px}

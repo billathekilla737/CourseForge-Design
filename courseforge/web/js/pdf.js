@@ -1,7 +1,8 @@
 /* pdf.js: the PDF fixer.
 
-   Three panes behind one verb row: the file table with the queue panel, the
-   alt-text grid, and the compliance census. The Accessibility area delegates
+   Four panes behind one verb row: the file table with the queue panel, the
+   one-picture-at-a-time review of Claude's drafts (docs.js DescribeReview),
+   the alt-text grid, and the compliance census. The Accessibility area delegates
    here through Studio.a11yKinds.pdf, and the same opener is registered as an
    area so #/c/<cid>/pdf works on its own.
 
@@ -40,6 +41,7 @@
   ];
   const SUBS = [
     { id: '', label: 'Files' },
+    { id: 'review', label: 'Review pictures' },
     { id: 'alt', label: 'Alt text' },
     { id: 'prove', label: 'Prove compliance' },
   ];
@@ -51,6 +53,7 @@
     { id: 'person', label: 'Needs a person' },
     { id: 'unpushed', label: 'Not uploaded' },
     { id: 'placeholder', label: 'Placeholders left' },
+    { id: 'drafts', label: 'Drafts to review' },
   ];
   const PASSES = {
     all: () => true,
@@ -60,6 +63,7 @@
     person: r => ['queued', 'refused', 'review'].indexOf(r.lane) >= 0,
     unpushed: r => r.state === 'fixed, not uploaded',
     placeholder: r => !!(r.alt && (r.alt.waiting || r.alt.no_picture)),
+    drafts: r => !!(r.alt_review && r.alt_review.drafts),
   };
 
   /* Worst first is the default because it is the question PDF triage used to
@@ -140,6 +144,12 @@
       onLeave(poll(async () => {
         if (S.pdf.sub !== sub || String(S.pdf.courseId) !== String(cid)) return;
         const fresh = await api(base(cid) + '/state');
+        if (sub === 'review') {
+          // The review keeps its own place; only the verb row follows the state.
+          S.pdf.state = fresh;
+          if ($('#pdfVerbs')) renderVerbs(cid, fresh);
+          return;
+        }
         if (signature(fresh) === signature(S.pdf.state)) { S.pdf.state = fresh; return; }
         S.pdf.state = fresh;
         paint(cid, fresh, sub);
@@ -151,7 +161,7 @@
   function signature(st) {
     const c = st.counts || {};
     return [st.listed_at, st.busy, c.files, c.fetched, c.fixed, c.verified, c.compliant,
-      c.queued, c.not_uploaded, c.uploaded, c.alt_waiting,
+      c.queued, c.not_uploaded, c.uploaded, c.alt_waiting, c.alt_drafts, c.alt_missing,
       (st.alt_items || []).length, (st.census || {}).compliant,
       (st.files || []).filter(r => r.problem).length, noteKey(st)].join('|');
   }
@@ -174,6 +184,7 @@
     if (has('statStrip')) statStrip($('#pdfStats'), stats(st));
     if (has('needCards') && (st.needs || []).length) needCards(st.needs, $('#pdfNeeds'));
     const pane = $('#pdfPane');
+    if (sub === 'review') return renderReview(cid, st, pane);
     if (sub === 'alt') return renderAlt(cid, st, pane);
     if (sub === 'prove') return renderProve(cid, st, pane);
     return renderFiles(cid, st, pane);
@@ -188,6 +199,9 @@
         title: (st.census && st.census.files) ? '' : 'Run Prove compliance to fill this in.' },
       { label: 'Queued for a person', value: c.queued || 0, kind: c.queued ? 'warn' : '' },
       { label: 'Not yet uploaded', value: c.not_uploaded || 0 },
+      { label: 'Drafts to review', value: c.alt_drafts || 0, kind: c.alt_drafts ? 'warn' : '',
+        title: 'Descriptions Claude wrote that nobody has accepted yet. They are not in the PDFs.' },
+      { label: 'Pictures with no description', value: c.alt_missing || 0 },
     ];
   }
 
@@ -232,7 +246,8 @@
       + btn('pdfFix', 'Back up &amp; fix', 'primary', engine,
         engine ? 'Download every original, then repair the copies here. Nothing is sent to Canvas.' : noEngine)
       + btn('pdfDescribe', 'Describe images', 'ai', canDescribe,
-        canDescribe ? 'Write real descriptions for the figures still on a placeholder'
+        canDescribe ? 'Draft descriptions for the figures still on a placeholder, a batch at a time. '
+          + 'They are drafts: nothing goes into a PDF until you accept it under Review pictures.'
           : whyNoDescribing(st, noEngine))
       + btn('pdfUpload', 'Upload', 'danger', canUpload,
         canUpload ? 'Put the fixed PDFs over their originals in Canvas'
@@ -434,10 +449,16 @@
     else if (comp.verdict === 'fail') compliance = pillOf(n1((comp.rules || []).length, 'rule'), 'v-fail');
     else compliance = pillOf(st.can_prove === false ? 'needs veraPDF' : 'not checked', 'v-unknown');
     const a = r.alt || {};
+    const rv = r.alt_review || {};
+    // Kept apart: Claude's drafts nobody has accepted, pictures with nothing,
+    // and ones a person accepted that go in at the next Upload check.
     const alt = [
       a.described ? pillOf(a.described + ' described', 'v-pass') : '',
-      a.waiting ? pillOf(a.waiting + ' placeholder' + (a.waiting === 1 ? '' : 's'), 'v-warn') : '',
-      a.no_picture ? pillOf(a.no_picture + ' no picture', 'v-fail') : '',
+      rv.drafts ? pillOf(n1(rv.drafts, 'draft') + ' to review', 'v-warn') : '',
+      rv.none ? pillOf(rv.none + ' with no description', 'v-fail') : '',
+      rv.pending ? pillOf(rv.pending + ' accepted, goes in at upload', 'v-unknown') : '',
+      !rv.drafts && !rv.none && !rv.pending && a.waiting
+        ? pillOf(a.waiting + ' placeholder' + (a.waiting === 1 ? '' : 's'), 'v-warn') : '',
     ].join('') || '<span class="muted">no figures</span>';
     return '<tr>'
       + '<th scope="row"><span class="pdfName">' + esc(r.name) + '</span>'
@@ -573,9 +594,13 @@
 
   /* ------------------------------------------------------------ alt text */
   function renderAlt(cid, st, host) {
+    // A draft from Claude is labelled as one: it is not in the PDF (the figure
+    // keeps the placeholder) until it is accepted under Review pictures, or
+    // changed here, which makes the words a person's.
+    const SRC = { claude: 'Claude’s draft, not accepted', accepted: 'Accepted by a person' };
     const items = (st.alt_items || []).map(it => ({
       key: it.key, picture: it.picture, kind: it.kind, context: it.context,
-      alt: it.alt, source: it.source, decorative: !!it.decorative,
+      alt: it.alt, source: SRC[it.source] || it.source, decorative: !!it.decorative,
       page: it.page, file: it.file,
     }));
     const sum = st.alt_summary || {};
@@ -593,8 +618,12 @@
       + 'title="Nothing has been edited yet">Save descriptions</button></div>'
       + '<div id="pdfAltGrid"></div>';
     const hint = $('#pdfAltHint');
+    const drafts = (st.alt_items || []).filter(it => it.source === 'claude').length;
     hint.textContent = items.length
-      ? n1(items.length, 'picture') + ' waiting. A description is at most 110 characters; '
+      ? n1(items.length, 'picture') + ' waiting'
+        + (drafts ? ', ' + n1(drafts, 'draft') + ' from Claude among them (use Review pictures to go '
+          + 'through those one at a time)' : '')
+        + '. A description is at most 110 characters; '
         + 'leave it empty and tick Decorative for a picture that carries no meaning.'
       : whyNoDescribing(st, 'The PDF engine is not installed, so nothing here can be read.')
         + ' Nothing is uploaded from here.';
@@ -681,7 +710,7 @@
           + ' alt text that is only a file name, left exactly as the author wrote it'
           : '')
         + '. Those pass a compliance scan while telling a screen reader nothing. '
-        + '<a href="' + hashFor(cid, 'alt') + '">Write the real descriptions</a>.</div>' : '')
+        + '<a href="' + hashFor(cid, 'review') + '">Review the descriptions</a>.</div>' : '')
       + '<div class="pdfTableWrap"><table class="pdfTable pdfCensus">'
       + '<caption>Files per rule, not occurrences: one file with a broken table can produce '
       + 'hundreds of hits of the same rule.</caption>'
@@ -726,13 +755,16 @@
       + (blocked ? '<div class="callout bad">' + n1(blocked, 'file') + ' are mid-description '
         + 'and have not been re-checked, so the upload is refused. Run Describe images again '
         + '(it finishes the check), then upload.</div>' : '')
+      + unreviewedHtml(p.unreviewed)
       + (p.placeholders ? '<div class="callout">' + n1(p.placeholders, 'figure') + ' still '
         + (p.placeholders === 1 ? 'carries' : 'carry') + ' a placeholder description that no '
         + 'automated step can improve. Uploading now publishes '
         + (p.placeholders === 1 ? 'it' : 'them') + ' as ' + (p.placeholders === 1 ? 'it is' : 'they are')
         + '.</div>' : '')
       + '<ul class="applyList">' + rows.map(r => '<li class="planned"><b>' + esc(r.name) + '</b> '
-        + '<span class="muted">' + esc(r.folder || '') + '</span><span class="spacer"></span>'
+        + '<span class="muted">' + esc(r.folder || '') + '</span>'
+        + picturesNote(r.pictures)
+        + '<span class="spacer"></span>'
         + esc(fmtSize(r.from)) + ' &rarr; ' + esc(fmtSize(r.to))
         + (r.already_pushed ? ' <span class="pill">already uploaded</span>' : '')
         + '</li>').join('') + '</ul>'
@@ -761,6 +793,44 @@
         },
         { title: 'Upload these PDFs over the originals in Canvas?', verb: 'Yes, upload them' });
     };
+  }
+
+  /* Upload says, before anything is confirmed, what goes up without a
+     description a person accepted: per file, drafts and nothing kept apart. */
+  function picturesNote(p) {
+    if (!p || (!p.drafts && !p.none)) return '';
+    const bits = [];
+    if (p.drafts) bits.push(n1(p.drafts, 'picture') + ' with only a draft');
+    if (p.none) bits.push(p.none + ' with no description');
+    return ' <span class="pdfPlanPics">' + esc(bits.join(', ')) + ': on the placeholder</span>';
+  }
+
+  function unreviewedHtml(u) {
+    if (!u || (!u.drafts && !u.none)) return '';
+    const files = (u.files || []).length;
+    return '<div class="callout pdfUnreviewed"><p><b>'
+      + (u.drafts ? n1(u.drafts, 'picture') + ' still ' + (u.drafts === 1 ? 'has' : 'have') + ' only a draft from Claude' : '')
+      + (u.drafts && u.none ? ' and ' : '')
+      + (u.none ? n1(u.none, 'picture') + ' ' + (u.none === 1 ? 'has' : 'have') + ' no description' : '')
+      + '</b>, in ' + n1(files, 'file') + '. They go up with the safe placeholder “Graphic in this document”, '
+      + 'never with Claude’s draft. Review pictures first if you want real descriptions in Canvas.</p></div>';
+  }
+
+  /* ------------------------------------------------- review, one at a time */
+  function renderReview(cid, st, host) {
+    if (!window.DescribeReview) {
+      host.innerHTML = '<div class="callout">The review screen did not load (docs.js), so the pictures '
+        + 'cannot be shown here. Nothing has been changed.</div>';
+      return;
+    }
+    host.innerHTML = '<div class="rvHost"></div>';
+    DescribeReview(host.firstElementChild, {
+      key: 'pdf:' + cid,
+      load: () => api(base(cid) + '/review'),
+      decide: (it, body) => api(base(cid) + '/review', { body: { hash: it.hash || it.id, ...body } }),
+      context: it => api(base(cid) + '/review/context?hash=' + encodeURIComponent(it.hash || it.id))
+        .then(res => (res && res.page_text) || ''),
+    });
   }
 
   /* -------------------------------------------------------- the roll back */

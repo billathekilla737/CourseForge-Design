@@ -474,6 +474,20 @@ def copy_to(app, cid, sid, facts: dict, name: str, replace: bool = False) -> dic
                         existingmod.apply_to_plan(plan, record)
         plan["info"] = _own_info(plan.get("info") if keep_plan else src_info, facts,
                                  (dst_plan or {}).get("info") if refresh else None)
+        # How a section meets is its own. An online section does not take the
+        # college's breaks and an in-person one does, so the weeks laid out here
+        # may be wrong for it. Its dates are never changed behind the designer's
+        # back: the copy says so, and the term is laid out again there.
+        theirs = str(facts.get("format") or "").strip()
+        if theirs:
+            plan["info"]["format"] = theirs
+            follows = bool(plan.get("follow_breaks", True))
+            if buildout.default_follow_breaks(theirs) != follows:
+                row["calendar"] = (
+                    f" Check its calendar: this section meets {buildout.format_words(theirs)}, and this build is "
+                    f"laid out {'with' if follows else 'without'} the college's breaks. Open its build and, on "
+                    f"Set up, {'untick' if follows else 'tick'} Follow the college's breaks and lay the term out "
+                    "again before putting it in.")
 
         items = copy.deepcopy((dst_plan or {}).get("items") or {}) if refresh else {}
         pieces = dict((rec or {}).get("pieces") or {}) if refresh else {}
@@ -533,6 +547,7 @@ def copy_to(app, cid, sid, facts: dict, name: str, replace: bool = False) -> dic
             if row["kept"] else "")
     outline = " Its outline was changed there, so it was kept; only the pieces were brought across." \
         if keep_plan else ""
+    left += row.get("calendar") or ""               # said in every outcome, last
     if refresh:
         if row["updated"] or row["copied"]:
             row["outcome"] = "refreshed"

@@ -145,19 +145,24 @@ class _AltAdapter(Adapter):
         return self._mod().verify(str(original), str(fixed), fixes)
 
     def summary(self, report, fixes):
+        from . import review
         report = report or {}
         fixes = fixes or {}
         images = report.get("images") or []
-        alts = fixes.get("alts") or {}
         todo = [im for im in images if im.get("needs_alt")]
-        done = [im for im in todo if alts.get(im["key"]) is not None]
+        pics = review.picture_counts(fixes, [im["key"] for im in todo])
         return {
             "issues": len(report.get("issues") or []),
             "hard_issues": report.get("hard_issues", len(report.get("issues") or [])),
             "report_only": report.get("report_only", 0),
             "images": len(images),
-            "alt_todo": len(todo) - len(done),
-            "alt_done": len(done),
+            # alt_todo: pictures the uploaded copy would carry with no
+            # description a person stands behind (drafts and nothing alike).
+            # alt_drafts and alt_missing split it; alt_done is accepted.
+            "alt_todo": pics["drafts"] + pics["none"],
+            "alt_drafts": pics["drafts"],
+            "alt_missing": pics["none"],
+            "alt_done": pics["described"],
             "untitled": len(report.get("untitled") or []),
             "tables_without_header": sum(1 for t in (report.get("tables") or [])
                                          if not t.get("header_row")),
@@ -168,7 +173,8 @@ class _AltAdapter(Adapter):
         return office_problem(report)
 
     def has_fixes(self, report, fixes):
-        fixes = fixes or {}
+        from . import review
+        fixes = review.applied(fixes)      # a draft is not a fix until a person accepts it
         if any(v is not None for v in (fixes.get("alts") or {}).values()):
             return True
         if any((v or "").strip() for v in (fixes.get("titles") or {}).values()):
@@ -180,7 +186,8 @@ class _AltAdapter(Adapter):
         return False
 
     def changes(self, report, fixes):
-        fixes = fixes or {}
+        from . import review
+        fixes = review.applied(fixes)
         out = []
         alts = {k: v for k, v in (fixes.get("alts") or {}).items() if v is not None}
         described = sum(1 for v in alts.values() if (v or "").strip())
@@ -592,6 +599,12 @@ class Item:
 
     @property
     def fixes_sha(self) -> str:
+        """What goes into the file, fingerprinted. For Word and PowerPoint that
+        is the accepted view only: a new draft from Claude changes nothing that
+        would be uploaded, so it does not make a file look changed."""
+        if self.kind.has_alt and self.fixes:
+            from . import review
+            return sha_of(review.applied(self.fixes))
         return sha_of(self.fixes or {})
 
     def load(self) -> "Item":
@@ -599,7 +612,37 @@ class Item:
         self.fixes = read_json(self.fixes_path) if self.kind.fixes_name else None
         self.verify = read_json(self.dir / "verify.json")
         self.push = read_json(self.dir / "push.json")
+        if self.kind.has_alt and isinstance(self.fixes, dict) and \
+                self.fixes.get("review_version") is None:
+            self._migrate_review()
         return self
+
+    def _migrate_review(self) -> None:
+        """Read once: descriptions Claude wrote before review existed become
+        drafts, unless the file went up to Canvas with them (see
+        review.migrate_fixes). The upload and check records are re-keyed to the
+        new fingerprint so a file already uploaded still reads as uploaded."""
+        from . import review
+        with review.FIXES_LOCK:
+            fresh = read_json(self.fixes_path)
+            if not isinstance(fresh, dict) or fresh.get("review_version") is not None:
+                self.fixes = fresh if isinstance(fresh, dict) else self.fixes
+                return
+            old_sha = sha_of(fresh)
+            push = self.push or {}
+            uploaded = bool(push) and push.get("fixes_sha") == old_sha
+            migrated = review.migrate_fixes(fresh, uploaded)
+            write_json(self.fixes_path, migrated)
+            self.fixes = migrated
+            new_sha = self.fixes_sha
+            # Only when what goes into the file is unchanged: a fixed copy built
+            # with Claude's words in it must be built again before it can go up.
+            if any(s == review.DRAFT for s in (migrated.get("sources") or {}).values()):
+                return
+            for name, rec in (("push.json", self.push), ("verify.json", self.verify)):
+                if rec and rec.get("fixes_sha") == old_sha and new_sha != old_sha:
+                    rec["fixes_sha"] = new_sha
+                    write_json(self.dir / name, rec)
 
     @property
     def converts(self) -> bool:
@@ -978,18 +1021,29 @@ def save_fixes(app, cid, kind: Kind, file_id, incoming: dict) -> dict:
         raise FileNotFoundError(f"file {file_id} is not in the {kind.label} list; refresh the list first")
     if not it.source.is_file():
         raise FileNotFoundError(f"{it.meta.get('display_name')} has not been fetched yet")
-    current = it.fixes or {}
-    if kind.fixes_name == "map.json":
-        fixes = normalize_map(incoming)
-        fixes["saved_at"] = now_iso()
-    else:
-        fixes = _merge_human(current, incoming or {})
-    write_json(it.fixes_path, fixes)
+    from . import review
+    with review.FIXES_LOCK:
+        current = read_json(it.fixes_path) or {}
+        if kind.fixes_name == "map.json":
+            fixes = normalize_map(incoming)
+            fixes["saved_at"] = now_iso()
+        else:
+            fixes = _merge_human(current if isinstance(current, dict) else {}, incoming or {})
+        write_json(it.fixes_path, fixes)
     it.fixes = fixes
     return {"file_id": it.id, "fixes": fixes, "state": it.state(), "row": it.row()}
 
 
 def _merge_human(current: dict, incoming: dict) -> dict:
+    """A person's edits, key by key.
+
+    Keys the page did not send are kept, so a page opened before a describe
+    run cannot wipe the drafts that run added. A picture's text that is the
+    same as Claude's draft for it is NOT a person's: the page sends every
+    picture back, drafts included, and an untouched draft must stay a draft.
+    Accepting Claude's words is its own action on the review screen.
+    """
+    from . import review
     out = dict(current)
     for field_name, src_name in (("alts", "sources"), ("titles", "title_sources")):
         new = incoming.get(field_name)
@@ -997,24 +1051,43 @@ def _merge_human(current: dict, incoming: dict) -> dict:
             continue
         old = current.get(field_name) or {}
         sources = dict(current.get(src_name) or {})
-        merged = {}
+        merged = dict(old)
+        recs = {k: dict(v) for k, v in (current.get("review") or {}).items()} \
+            if field_name == "alts" else {}
         for k, v in new.items():
+            k = str(k)
             if v is None:
+                merged.pop(k, None)
                 sources.pop(k, None)
                 continue
-            merged[k] = v
+            if field_name == "alts":
+                draft = review.draft_text(current, k)
+                state = review.item_state(current, k)
+                if draft is not None and isinstance(v, str) and \
+                        review.clip(v) == review.clip(draft) and state not in review.REVIEWED:
+                    continue              # Claude's words sent back untouched
             if k not in old or old.get(k) != v:
+                merged[k] = v
                 sources[k] = "human"
+                if field_name == "alts":
+                    rec = recs.get(k) or {}
+                    if rec:
+                        rec.update(state="decoration" if v == "" else "edited", at=now_iso())
+                        recs[k] = rec
             else:
+                merged[k] = v
                 sources.setdefault(k, "human")
         out[field_name] = merged
         out[src_name] = {k: s for k, s in sources.items() if k in merged}
+        if field_name == "alts" and recs:
+            out["review"] = recs
     if "headings" in incoming:
         out["headings"] = {str(k): v for k, v in (incoming.get("headings") or {}).items()
                            if v not in (None, "", 0, "0")}
     if "table_headers" in incoming:
         out["table_headers"] = bool(incoming["table_headers"])
     out.setdefault("table_headers", True)
+    out.setdefault("review_version", review.REVIEW_VERSION)
     out["saved_at"] = now_iso()
     return out
 
@@ -1024,6 +1097,12 @@ def prepare(app, cid, kind: Kind, it: Item, options: dict | None = None, log=QUI
     options = options or {}
     name = it.meta.get("display_name") or it.id
     fixes = it.fixes if it.fixes is not None else ({"table_headers": True} if kind.fixes_name == "fixes.json" else {})
+    if kind.has_alt:
+        # Claude's drafts never go into the copy that is uploaded: only what a
+        # person accepted or wrote. A picture still on a draft keeps what the
+        # file has now.
+        from . import review
+        fixes = review.applied(fixes)
     result = {"file_id": it.id, "name": name, "fixes_sha": it.fixes_sha, "at": now_iso()}
     try:
         if it.fixed.exists():
@@ -1098,6 +1177,16 @@ def plan(app, cid, kind: Kind, file_ids=None, options: dict | None = None, log=Q
             "already_pushed": bool(it.push and (it.push.get("replace") if it.converts
                                                  else it.push.get("fixes_sha") == it.fixes_sha)),
         }
+        if kind.has_alt:
+            row["pictures"] = _unreviewed_pictures(it)
+            pics = row["pictures"]
+            if not res["ok"] and (pics["drafts"] or pics["none"]):
+                # Held back, and said plainly: a Word or PowerPoint file goes
+                # up only once every flagged picture has a description a person
+                # accepted (or is marked decoration). Claude's drafts do not count.
+                row["held_for_pictures"] = True
+                row["problems"] = [_held_sentence(pics)] + [
+                    p for p in row["problems"] if "hard Ally issue" not in str(p)]
         if it.converts:
             r = refs.get(it.id)
             row["still_to_fix"] = res.get("still_to_fix") or 0
@@ -1106,10 +1195,67 @@ def plan(app, cid, kind: Kind, file_ids=None, options: dict | None = None, log=Q
                        module_items=len(r["module_items"]) if r else None)
         (rows if res["ok"] else blocked).append(row)
     fresh = [r for r in rows if not r["already_pushed"]]
+    unreviewed = {"drafts": sum((r.get("pictures") or {}).get("drafts", 0) for r in fresh),
+                  "none": sum((r.get("pictures") or {}).get("none", 0) for r in fresh),
+                  "files": [{"name": r["name"], **r["pictures"]} for r in fresh
+                            if (r.get("pictures") or {}).get("drafts") or
+                            (r.get("pictures") or {}).get("none")]}
+    held = [b for b in blocked if b.get("held_for_pictures")]
+    unreviewed["held"] = [{"name": b["name"], **b["pictures"]} for b in held]
+    unreviewed["held_drafts"] = sum(b["pictures"]["drafts"] for b in held)
+    unreviewed["held_none"] = sum(b["pictures"]["none"] for b in held)
+    sentence = _plan_sentence(app, cid, kind, fresh)
+    if kind.has_alt and (unreviewed["drafts"] or unreviewed["none"]):
+        sentence += " " + _unreviewed_sentence(unreviewed)
+    if held:
+        sentence += " " + _held_files_sentence(unreviewed)
     return {"kind": kind.id, "course_id": str(cid), "rows": rows, "blocked": blocked,
             "uploads": fresh, "count": len(fresh), "dry_run": True,
-            "sentence": _plan_sentence(app, cid, kind, fresh),
+            "sentence": sentence, "unreviewed": unreviewed,
             "fingerprint": _fingerprint(cid, kind, fresh, app)}
+
+
+def _held_sentence(pics: dict) -> str:
+    from . import review
+    bits = []
+    if pics.get("drafts"):
+        bits.append(review._plural(pics["drafts"], "picture") + " with only a draft from Claude")
+    if pics.get("none"):
+        bits.append(review._plural(pics["none"], "picture") + " with no description")
+    return ("held back: " + " and ".join(bits) + ". It goes up once each one has a description a "
+            "person accepted or is marked decoration (Review picture descriptions)")
+
+
+def _held_files_sentence(u: dict) -> str:
+    from . import review
+    n = len(u.get("held") or [])
+    bits = []
+    if u.get("held_drafts"):
+        bits.append(review._plural(u["held_drafts"], "picture") + " with only a draft from Claude")
+    if u.get("held_none"):
+        bits.append(review._plural(u["held_none"], "picture") + " with no description")
+    return (f"{review._plural(n, 'file')} {'is' if n == 1 else 'are'} held back and not uploaded: "
+            + " and ".join(bits) + ". Claude's drafts are never uploaded; review the pictures, "
+            "then upload.")
+
+
+OFFICE_CARRIES = ("they go up without a usable description (each keeps what the file has "
+                  "now); Claude's drafts are never uploaded")
+
+
+def _unreviewed_pictures(it: Item) -> dict:
+    """Of one file's flagged pictures: how many only have a draft, how many
+    have nothing, how many a person has settled."""
+    from . import review
+    keys = [im["key"] for im in (it.report or {}).get("images") or [] if im.get("needs_alt")]
+    return review.picture_counts(it.fixes, keys)
+
+
+def _unreviewed_sentence(u: dict) -> str:
+    from . import review
+    files = len(u.get("files") or [])
+    note = review.unreviewed_note(u.get("drafts", 0), u.get("none", 0), OFFICE_CARRIES)
+    return (f"In {files} of these files, " + note + ".") if note else ""
 
 
 def _fingerprint(cid, kind: Kind, rows: list[dict], app) -> dict:
@@ -1172,14 +1318,23 @@ def push(app, cid, kind: Kind, file_ids=None, apply: bool = False,
     # A JSON string, not a list: the confirm dialog parses the detail back
     # into rows a person reads. Handed a list, it printed "[object Object]"
     # for every file about to be overwritten.
+    def _pics(r):
+        p = r.get("pictures") or {}
+        bits = []
+        if p.get("drafts"):
+            bits.append(f"{p['drafts']} picture(s) with only a draft")
+        if p.get("none"):
+            bits.append(f"{p['none']} with no description")
+        return ("; " + " and ".join(bits) + ": they go up without one") if bits else ""
+
     def _note(r):
         if not r.get("replaces"):
-            return ", ".join(r["changes"])
+            return ", ".join(r["changes"]) + _pics(r)
         where = ("" if r.get("links") is None else
                  f"; {r['links']} link(s) and {r['module_items']} module item(s) repointed")
         left = (f"; {r['still_to_fix']} accessibility issue(s) still to fix after"
                 if r.get("still_to_fix") else "")
-        return f"becomes {r['new_name']}{where}; the old file is hidden{left}"
+        return f"becomes {r['new_name']}{where}; the old file is hidden{left}" + _pics(r)
     detail = json.dumps([{"label": r["name"], "from": _kb(r["from"]), "to": _kb(r["to"]),
                           "note": _note(r)} for r in p["uploads"]])
     if gate is not None:
@@ -1377,6 +1532,8 @@ def state(app, cid, kind: Kind) -> dict:
         "fetched": sum(1 for r in rows if r["state"] not in ("not fetched", "unsupported")),
         "with_issues": sum(1 for r in rows if (r.get("hard_issues") or 0) > 0),
         "alt_todo": sum(r.get("alt_todo") or 0 for r in rows),
+        "alt_drafts": sum(r.get("alt_drafts") or 0 for r in rows),
+        "alt_missing": sum(r.get("alt_missing") or 0 for r in rows),
         "alt_done": sum(r.get("alt_done") or 0 for r in rows),
         "hits": sum(r.get("hits") or 0 for r in rows),
         "fixes_ready": sum(1 for r in rows if r["state"] in ("fixes ready", "verified", "failed")),
@@ -1409,11 +1566,14 @@ def report_for(app, cid, kind: Kind, file_id) -> dict:
     it = next((i for i in items(app, cid, kind, [file_id])), None)
     if it is None:
         raise FileNotFoundError(f"file {file_id} is not in the {kind.label} list")
+    from . import review
     images = []
     for im in (it.report or {}).get("images") or []:
         images.append({k: im.get(k) for k in ("key", "hash", "slide", "current_alt", "decorative",
                                                "needs_alt", "slide_context", "name", "size_px", "ext")}
-                      | {"has_picture": bool(im.get("path")) and Path(im["path"]).is_file()})
+                      | {"has_picture": bool(im.get("path")) and Path(im["path"]).is_file(),
+                         "review_state": review.item_state(it.fixes, im.get("key")) if kind.has_alt else "",
+                         "draft": (review.draft_text(it.fixes, im.get("key")) or "") if kind.has_alt else ""})
     return {"meta": _saved_meta(it.meta) | {"folder": it.meta.get("folder", "")},
             "row": it.row(), "report": it.report, "fixes": it.fixes, "verify": it.verify,
             "push": it.push, "images": images}
@@ -1438,10 +1598,16 @@ def hub_status(app, cid) -> dict:
             continue
         bits = [f"{n} {kind.plural if n != 1 else kind.singular}"]
         if kind.has_alt:
-            todo = sum(r.get("alt_todo") or 0 for r in rows)
-            if todo:
-                bits.append(f"{todo} need alt text")
-                badge += todo
+            drafts = sum(r.get("alt_drafts") or 0 for r in rows)
+            missing = sum(r.get("alt_missing") or 0 for r in rows)
+            done = sum(r.get("alt_done") or 0 for r in rows)
+            if drafts:
+                bits.append(f"{drafts} draft{'' if drafts == 1 else 's'} to review")
+            if missing:
+                bits.append(f"{missing} picture{'' if missing == 1 else 's'} with no description")
+            if done and (drafts or missing):
+                bits.append(f"{done} described")
+            badge += drafts + missing
         else:
             hits = sum(r.get("hits") or 0 for r in rows)
             if hits:

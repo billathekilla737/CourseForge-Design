@@ -135,6 +135,89 @@ class WhatComesNext(unittest.TestCase):
                             self.assertTrue(n["href"].startswith("#/c/7/visit/") and n["label"] and n["text"])
 
 
+BUILD = dict(LIVE, purpose="build")
+
+
+def built(**over):
+    b = {"has_plan": True, "total": 20, "planned": 0, "failed": 0, "to_fix": 0, "written": 0,
+         "in_canvas": 0, "changed": 0}
+    b.update(over)
+    return b
+
+
+class AVisitThatBuildsTheCourse(unittest.TestCase):
+    """A visit is for one thing: making the course accessible, or building it.
+    In the demo the room lost track when the two were mixed. A build visit's
+    path is the steps of Build a whole course, with the instructor's approval
+    before anything goes to Canvas."""
+
+    def g(self, build, so=NOTHING_WAITING, sess=BUILD, **card_over):
+        return core.guide_from(card(session=sess, **card_over), so, build)
+
+    def test_its_steps_are_the_build_steps_and_lead_into_build(self):
+        g = self.g(built())
+        self.assertEqual([s["id"] for s in g["steps"]], ["setup", "outline", "write", "signoff", "canvas", "wrap"])
+        hrefs = {s["id"]: s["href"] for s in g["steps"]}
+        self.assertEqual(hrefs["setup"], "#/c/7/build/course/setup")
+        self.assertEqual(hrefs["write"], "#/c/7/build/course/write")
+        self.assertEqual(hrefs["canvas"], "#/c/7/build/course/canvas")
+        self.assertEqual(hrefs["signoff"], "#/c/7/visit/signoff")
+        self.assertEqual(g["purpose"], "build")
+
+    def test_the_accessibility_findings_do_not_steer_a_build_visit(self):
+        n = self.g(None, questions={"open": 9, "total": 9}, sections=FOUND, needs_prep=True)["next"]
+        self.assertEqual((n["step"], n["label"]), ("setup", "Set up the course"))      # not "ask" or "get ready"
+
+    def test_it_walks_set_up_write_approve_put_in_wrap_up(self):
+        self.assertEqual(self.g(built(has_plan=False, total=0))["next"]["step"], "setup")
+        n = self.g(built(planned=12, failed=1))["next"]
+        self.assertEqual((n["step"], n["label"]), ("write", "Go to Write"))
+        self.assertIn("13 pieces", n["text"])
+        self.assertEqual(self.g(built(to_fix=2, written=18))["next"]["step"], "write")
+        n = self.g(built(written=20), waiting(20))["next"]
+        self.assertEqual(n["step"], "signoff")                                          # approval before Canvas
+        n = self.g(built(written=20), waiting(20, covered=True, at="2026-12-14T15:30:00+00:00"))["next"]
+        self.assertEqual((n["step"], n["label"]), ("canvas", "Put it in Canvas"))
+        n = self.g(built(in_canvas=20))["next"]
+        self.assertEqual((n["step"], n["action"]), ("wrap", "end"))
+
+    def test_a_piece_changed_after_it_went_in_goes_back_to_canvas(self):
+        n = self.g(built(in_canvas=19, changed=1))["next"]
+        self.assertEqual(n["step"], "canvas")
+
+    def test_without_the_build_tools_numbers_it_still_gives_a_path(self):
+        g = self.g(None)
+        self.assertEqual(g["next"]["step"], "setup")
+        self.assertTrue(all(s["href"] for s in g["steps"]))
+
+    def test_an_ordinary_visit_is_unchanged_and_an_old_session_has_no_purpose(self):
+        g = core.guide_from(card(session=LIVE, questions={"open": 2, "total": 2}), NOTHING_WAITING, built())
+        self.assertEqual([s["id"] for s in g["steps"]], ["ready", "ask", "fix", "signoff", "wrap"])
+        self.assertEqual(g["purpose"], "")
+        g = core.guide_from(card(session=dict(LIVE, purpose="fix")), NOTHING_WAITING)
+        self.assertEqual(g["purpose"], "fix")
+        # A build visit that has ended is an ordinary ended visit: the summary is next.
+        g = core.guide_from(card(session=dict(ENDED, purpose="build")), NOTHING_WAITING, built())
+        self.assertEqual(g["next"]["label"], "Open the summary")
+
+    def test_the_session_remembers_what_it_is_for_and_can_be_switched(self):
+        import shutil
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        app = SimpleNamespace()
+        with mock.patch.object(core, "vdir", lambda a, c: tmp), \
+                mock.patch.object(core.score, "forecast", lambda a, c: {}):
+            self.assertEqual(core.start_session(app, 7, "Avery Chen", "build")["purpose"], "build")
+            self.assertEqual(core.set_purpose(app, 7, "fix")["purpose"], "fix")
+            self.assertEqual(core.set_purpose(app, 7, "nonsense")["purpose"], "fix")       # ignored
+            self.assertEqual(core.start_session(app, 7, "", "nonsense")["purpose"], "")
+            core.end_session(app, 7)
+            self.assertEqual(core.set_purpose(app, 7, "build")["purpose"], "")             # not after it ended
+
+
 class OddInput(unittest.TestCase):
     """The path must not fall over on a sign-off state it did not expect."""
 
@@ -207,7 +290,9 @@ class OnThePage(unittest.TestCase):
 
     def test_the_path_is_on_every_visit_tab_and_holds_start_and_end(self):
         self.assertIn("paintGuide(cid, guide, guideAt);", self.JS)
-        self.assertIn('id="vgStart"', self.JS)
+        self.assertIn('data-start="fix"', self.JS)                 # the visit starts with a question
+        self.assertIn('data-start="build"', self.JS)
+        self.assertIn("What does the instructor need today?", self.JS)
         self.assertIn('id="vgEnd"', self.JS)
         self.assertNotIn('id="vsStart"', self.JS)                  # no second Start on the card
 
@@ -216,7 +301,7 @@ class OnThePage(unittest.TestCase):
         self.assertIn("Then: ${esc(then.label)}", self.JS)
 
     def test_starting_goes_to_the_first_thing_to_do(self):
-        at = self.JS.index("if (start) start.onclick")
+        at = self.JS.index("starts.forEach(start => { start.onclick")
         self.assertIn("fresh.next.href", self.JS[at:at + 900])
 
     def test_the_questions_page_no_longer_sends_you_back_to_the_card(self):

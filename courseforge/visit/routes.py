@@ -7,7 +7,7 @@
     /api/visit/{cid}/ask/answer     POST  {id, text, decorative, skip, heading}
     /api/visit/{cid}/ask/polish     POST  {said, context, what}    Claude turns it into alt text
     /api/visit/{cid}/ask/finish     POST                           (job) write PDF answers in
-    /api/visit/{cid}/session        POST  {action: start|end, instructor}
+    /api/visit/{cid}/session        POST  {action: start|end|purpose, instructor, purpose: fix|build}
     /api/visit/{cid}/session        GET   whether a visit is in progress (the strip in other areas)
     /api/visit/{cid}/guide          GET   the order of the visit and the one thing to do next
     /api/visit/{cid}/summary        GET   ?since=session|today|week|all
@@ -124,7 +124,20 @@ def guide(req):
         signoff = safety.signoff_state(req.app, cid)
     except Exception:  # noqa: BLE001
         signoff = None
-    return core.guide(req.app, cid, signoff)
+    return core.guide(req.app, cid, signoff, build_state(req.app, cid))
+
+
+def build_state(app, cid) -> dict | None:
+    """Where Build a whole course stands for this course, in the few numbers the
+    path needs. From this computer only. None when it cannot be read."""
+    try:
+        from ..content import buildout
+        st = buildout.status(app, cid)
+    except Exception:  # noqa: BLE001 -- the path works without it
+        return None
+    counts = st.get("counts") or {}
+    return {"has_plan": bool(st.get("plan")), "total": len(st.get("items") or []),
+            **{k: int(counts.get(k) or 0) for k in ("planned", "failed", "to_fix", "written", "in_canvas", "changed")}}
 
 
 def hub_status(app, cid) -> dict:
@@ -136,7 +149,7 @@ def hub_status(app, cid) -> dict:
         signoff = safety.signoff_state(app, cid)
     except Exception:  # noqa: BLE001
         signoff = None
-    g = core.guide(app, cid, signoff)
+    g = core.guide(app, cid, signoff, build_state(app, cid))
     v, nx = g["visit"], g["next"]
     if v["live"]:
         first = "A visit is in progress" + (f" with {v['instructor']}" if v["instructor"] else "") + "."
@@ -160,7 +173,8 @@ def session_now(req):
     sess = core.session(req.app, req.params["cid"])
     return {"live": bool(sess.get("started_at") and not sess.get("ended_at")),
             "started_at": sess.get("started_at"), "ended_at": sess.get("ended_at"),
-            "instructor": sess.get("instructor") or ""}
+            "instructor": sess.get("instructor") or "",
+            "purpose": sess.get("purpose") if sess.get("purpose") in core.PURPOSES else ""}
 
 
 @route("POST", PREFIX + "/session", AREA)
@@ -169,7 +183,10 @@ def session(req):
     body = req.body or {}
     if body.get("action") == "end":
         return core.end_session(req.app, cid)
-    return core.start_session(req.app, cid, instructor=body.get("instructor") or "")
+    if body.get("action") == "purpose":
+        return core.set_purpose(req.app, cid, str(body.get("purpose") or ""))
+    return core.start_session(req.app, cid, instructor=body.get("instructor") or "",
+                              purpose=str(body.get("purpose") or ""))
 
 
 @route("GET", PREFIX + "/summary", AREA)

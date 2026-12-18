@@ -49,7 +49,11 @@ import re
 import sys
 from datetime import datetime, timezone
 
-LOOKS = ("clean", "hybrid", "rich")
+LOOKS = ("clean", "hybrid", "rich", "fixes")
+# "fixes" is Fixes only (fixes_only.py): the accessibility repairs without the
+# college look. It is a choice beside the three looks everywhere a look is
+# offered or accepted, though it styles nothing.
+STYLE_LOOKS = ("clean", "hybrid", "rich")
 
 
 def _default_brand_path():
@@ -356,10 +360,186 @@ def strip_fills(h):
     return OPEN_TAG.sub(per_tag, h), n
 
 
+# ---------------- buttons (home pages built from links styled as buttons) ----
+
+# Canvas's own button classes (btn, btn-primary, Button, Button--primary) and
+# anything an author called a button.
+BTN_CLASS = re.compile(r"\b(?:btn|button)\b", re.I)
+_BG_DECL = re.compile(r"(?<![-\w])background(?:-color)?\s*:\s*([^;\"']+);?", re.I)
+_HEX_IN = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+VOID_TAGS = {"br", "hr", "img", "input", "meta", "link", "wbr", "area", "base", "col",
+             "embed", "source", "track", "param"}
+
+
+def _style(open_tag):
+    m = re.search(r'style\s*=\s*"([^"]*)"', open_tag, re.I)
+    return m.group(1) if m else ""
+
+
+def _with_style(open_tag, style):
+    style = style.strip().strip(";").strip()
+    if re.search(r'style\s*=\s*"[^"]*"', open_tag, re.I):
+        return re.sub(r'style\s*=\s*"[^"]*"', lambda _m: 'style="%s"' % style, open_tag,
+                      count=1, flags=re.I)
+    return open_tag[:-1].rstrip("/").rstrip() + ' style="%s">' % style
+
+
+def _set_decl(open_tag, prop, value):
+    """Set one declaration, in place when it is already there (idempotent)."""
+    st = _style(open_tag)
+    rx = re.compile(r"((?:^|;)\s*%s\s*:\s*)[^;]*" % re.escape(prop), re.I)
+    if rx.search(st):
+        st = rx.sub(lambda m: m.group(1) + value, st, count=1)
+    else:
+        st = (st.strip().rstrip(";") + "; " if st.strip() else "") + "%s: %s" % (prop, value)
+    return _with_style(open_tag, st)
+
+
+def _elements(h):
+    """[(tag, start, open_end, close_start, end, parent_index)], nesting-aware."""
+    els, stack = [], []
+    for m in TAG.finditer(h):
+        closing, tag = m.group(1), m.group(2).lower()
+        if closing:
+            if any(els[i][0] == tag for i in stack):
+                while stack:
+                    i = stack.pop()
+                    els[i][3], els[i][4] = m.start(), m.end()
+                    if els[i][0] == tag:
+                        break
+            continue
+        els.append([tag, m.start(), m.end(), m.end(), m.end(), stack[-1] if stack else None])
+        if tag not in VOID_TAGS and not m.group(0).endswith("/>"):
+            stack.append(len(els) - 1)
+    for i in stack:
+        els[i][3] = els[i][4] = len(h)
+    return els
+
+
+def _boxy(style):
+    s = style.lower()
+    return bool(_BG_DECL.search(s)) or ("padding" in s and ("border" in s or "border-radius" in s)) \
+        or ("inline-block" in s and "padding" in s)
+
+
+def find_buttons(h):
+    """Every link styled as a button, as dicts {"link": i, "box": i}.
+
+    `link` is the <a>; `box` is the element that draws the button: the <a>
+    itself (a btn class or a filled / padded-and-bordered style), a filled
+    element inside it, or a filled block around it that holds nothing but
+    that one link (a <td>, <div>, <p>, <li> or <span>). Indexes are into
+    `_elements(h)`."""
+    els = _elements(h)
+    out = []
+    for i, (tag, s0, oe, cs, e, parent) in enumerate(els):
+        if tag != "a":
+            continue
+        open_tag = h[s0:oe]
+        cls = re.search(r'class\s*=\s*"([^"]*)"', open_tag, re.I)
+        if (cls and BTN_CLASS.search(cls.group(1))) or _boxy(_style(open_tag)):
+            out.append({"link": i, "box": i})
+            continue
+        inner = next((j for j in range(i + 1, len(els)) if els[j][1] < e and els[j][5] is not None
+                      and _BG_DECL.search(_style(h[els[j][1]:els[j][2]]))
+                      and els[j][0] in ("span", "div", "strong", "b", "em")), None)
+        if inner is not None:
+            out.append({"link": i, "box": inner})
+            continue
+        if parent is not None:
+            ptag, p0, poe, pcs, pe, _pp = els[parent]
+            if ptag in ("td", "div", "p", "li", "span") and \
+                    _BG_DECL.search(_style(h[p0:poe])) and \
+                    not visible_text(h[poe:s0] + " " + h[e:pcs]) and \
+                    not re.search(r"<a\b", h[poe:s0] + h[e:pcs], re.I):
+                out.append({"link": i, "box": parent})
+    return out, els
+
+
+def _own_fill_buttons(h):
+    """(start, end) of each button that sits on a light fill of its own."""
+    buttons, els = find_buttons(h)
+    out = []
+    for b in buttons:
+        box = els[b["box"]]
+        fill = _BG_DECL.search(_style(h[box[1]:box[2]]))
+        hx = _HEX_IN.search(fill.group(1)) if fill else None
+        if hx and _passes("#061e3f", hx.group(0), 4.5):
+            a = els[b["link"]]
+            out.append((min(a[1], box[1]), max(a[4], box[4])))
+    return out
+
+
+def button_regions(h):
+    """(start, end) of each button's outermost element."""
+    buttons, els = find_buttons(h)
+    regions = []
+    for b in buttons:
+        a, box = els[b["link"]], els[b["box"]]
+        regions.append((min(a[1], box[1]), max(a[4], box[4])))
+    return regions
+
+
+def _passes(fg, bg, need):
+    try:
+        from . import contrast
+        return contrast.ratio(fg, bg) >= need
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def outline_buttons(h):
+    """CLEAN look: restyle each button AS a button, without a fill.
+
+    The fill becomes a 2px border in the same colour (navy if that colour is
+    too light to draw an edge on white), the link text takes that colour (navy
+    if it would not read at 4.5:1), and coloured text inside the button is let
+    go so it inherits the link's. Padding, radius, classes, the row or grid
+    around the buttons: all untouched. Without this, clean stripped the fill
+    and left white link text on a white page."""
+    buttons, els = find_buttons(h)
+    edits = {}                                   # element index -> new open tag
+    strip_colour = []                            # (start, end) regions
+    for b in buttons:
+        box_i, link_i = b["box"], b["link"]
+        box_tag = edits.get(box_i, h[els[box_i][1]:els[box_i][2]])
+        st = _style(box_tag)
+        fill = _BG_DECL.search(st)
+        if not fill:
+            continue                              # an outline or class-only button already
+        hx = _HEX_IN.search(fill.group(1))
+        edge = hx.group(0) if hx and _passes(hx.group(0), "#ffffff", 3.0) else NAVY
+        text = hx.group(0) if hx and _passes(hx.group(0), "#ffffff", 4.5) else NAVY
+        st = _BG_DECL.sub("", st)
+        box_tag = _with_style(box_tag, st)
+        if not re.search(r"(?<![-\w])border(?:-width|-style)?\s*:", st, re.I):
+            box_tag = _set_decl(box_tag, "border", "2px solid " + edge)
+        edits[box_i] = box_tag
+        link_tag = edits.get(link_i, h[els[link_i][1]:els[link_i][2]])
+        edits[link_i] = _set_decl(link_tag, "color", text)
+        lo = min(els[box_i][1], els[link_i][1])
+        hi = max(els[box_i][4], els[link_i][4])
+        strip_colour.append((lo, hi, {link_i}))
+    if not edits:
+        return h
+    # coloured non-link text inside a button: let it inherit the link colour
+    for lo, hi, skip in strip_colour:
+        for j, el in enumerate(els):
+            if j in skip or el[0] in ("a", "h2", "h3") or not (lo <= el[1] < hi):
+                continue
+            tag = edits.get(j, h[el[1]:el[2]])
+            st = _style(tag)
+            if COLOR_DECL.search(st):
+                edits[j] = _with_style(tag, COLOR_DECL.sub("", st))
+    for j in sorted(edits, key=lambda k: -els[k][1]):
+        h = h[:els[j][1]] + edits[j] + h[els[j][2]:]
+    return h
+
+
 def transform_components(h, look):
     """Inject fills per look into a templated body. Only style attrs change."""
     if look == "clean":
-        return strip_fills(h)
+        return strip_fills(outline_buttons(h))
     wanted = {"hybrid": {"HERO", "FOOTER"},
               "rich": {"HERO", "FOOTER", "CARD", "GOAL", "ALERT", "CALLOUT"}}[look]
     spans = find_div_spans(h)
@@ -387,8 +567,16 @@ def transform_components(h, look):
                                  C["on_navy_text"])
             # DETECTOR_NOTE applies: this matches the template's own
             # dark text colours so they can be lifted off a navy fill.
+            # A button keeps its own colours: it sits on its own fill, not
+            # on the navy, and lifting its text would wash it out.
+            regions = button_regions(rest)
+
+            def lift(mm, regions=regions):
+                if any(a <= mm.start() < b for a, b in regions):
+                    return mm.group(0)
+                return "color:" + C["on_navy_muted"]
             rest = re.sub(r"color:\s*#(061e3f|2c3a4d|4b5563|1565c0|236192)",
-                          "color:" + C["on_navy_muted"], rest, flags=re.I)
+                          lift, rest, flags=re.I)
         else:
             open_tag = add_prop(open_tag, "background:" + FILLS[c])
         added += 1
@@ -411,6 +599,7 @@ def wrap_body(h, title, eyebrow, look):
     it). Clean now drops both the fill and the colour and inherits Canvas's
     default text colour, which is what "no use of colour" means anyway."""
     if look == "clean":
+        h = outline_buttons(h)          # buttons keep being buttons, without a fill
         hero = HERO_CLEAN.format(eyebrow=esc(eyebrow), title=esc(title))
         wrap_open = WRAP_OPEN.replace("; color: " + C["body_text"], "")
         card_open = (CARD_OPEN
@@ -456,13 +645,33 @@ def item_key(it):
     return it.get("key") or "%s_%s" % (str(it.get("kind", "")).lower(), it.get("id"))
 
 
+def leave_out_tests(workdir):
+    """The course's "Leave quizzes and tests out" setting, kept on this
+    computer in <workdir>/fixes.json beside the per-item opt-outs."""
+    try:
+        with open(os.path.join(str(workdir), "fixes.json"), encoding="utf-8-sig") as f:
+            return bool((json.load(f) or {}).get("leave_out_tests"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def is_test(it):
+    from . import fixes_only
+    return fixes_only.is_test(it)
+
+
 # ---------------- commands ----------------
 
-def scan(workdir):
-    """Hard a11y issues per item, from the dumped bodies. No files change."""
+def scan(workdir, skip_tests=None):
+    """Hard a11y issues per item, from the dumped bodies. No files change.
+    Quizzes and tests are left out when the course says so."""
     m = load_manifest(workdir)
+    if skip_tests is None:
+        skip_tests = leave_out_tests(workdir)
     out = []
     for it in m["items"]:
+        if skip_tests and is_test(it):
+            continue
         out.append({"key": item_key(it), "kind": it["kind"], "id": it["id"],
                     "name": it.get("name"), "issues": a11y_issues(read_body(it, workdir))})
     return out
@@ -479,18 +688,68 @@ def cmd_scan(workdir):
     return 0
 
 
-def transform(workdir, look="clean", log=None):
+def _clear(it):
+    for k in ("styled_file", "fills_added", "fixes_made", "fixes_left", "fixes_kept"):
+        it.pop(k, None)
+
+
+def transform(workdir, look="clean", log=None, skip_tests=None):
     """Write styled/<file> for every non-empty body. Returns a summary dict.
-    Only style attributes change; visible text is untouched (verify proves it)."""
+    Only style attributes change; visible text is untouched (verify proves it).
+
+    look "fixes" (Fixes only) makes the accessibility repairs and keeps each
+    page's own design; a page with nothing to fix gets no styled file
+    ("unchanged") and so is never sent. `skip_tests` (default: the course's
+    saved setting) leaves quizzes and tests out ("left-out")."""
     if look not in LOOKS:
-        raise ValueError("unknown look %r (choose clean, hybrid or rich)" % (look,))
+        raise ValueError("unknown look %r (choose clean, hybrid, rich or fixes)" % (look,))
+    if skip_tests is None:
+        skip_tests = leave_out_tests(workdir)
     m = load_manifest(workdir)
     styled_dir = os.path.join(str(workdir), "styled")
     os.makedirs(styled_dir, exist_ok=True)
     label = m.get("course_label") or ("Course %s" % m.get("course_id"))
     n_styled = n_wrapped = n_skipped = fills_total = 0
+    n_fixed = n_unchanged = n_left_out = 0
     for it in m["items"]:
+        if skip_tests and is_test(it):
+            it["transform_note"] = "left-out"
+            _clear(it)
+            n_left_out += 1
+            continue
         body = read_body(it, workdir)
+        if look == "fixes":
+            from . import fixes_only
+            new, made, kept = fixes_only.repair(body)
+            _clear(it)
+            if not made:
+                it["transform_note"] = "unchanged"
+                it["fixes_made"] = []
+                it["fixes_left"] = [f["text"] for f in kept] + [
+                    f["text"] for f in fixes_only.left_on(body, m.get("base_url") or "")]
+                n_unchanged += 1
+                if log:
+                    log("unchanged: %s" % (it.get("name") or it.get("file")))
+                continue
+            it["transform_note"] = "fixed"
+            it["fixes_made"] = made
+            it["fixes_left"] = [f["text"] for f in kept] + [
+                f["text"] for f in fixes_only.left_on(new, m.get("base_url") or "")]
+            it["fixes_kept"] = kept
+            it["fills_added"] = 0
+            n_fixed += 1
+            out_name = os.path.basename(str(it["file"]))
+            out_abs = os.path.join(styled_dir, out_name)
+            with open(out_abs, "w", encoding="utf-8", newline="") as f:
+                f.write(asciify(new))
+            it["styled_file"] = (out_abs if os.path.isabs(str(it["file"]))
+                                 else os.path.join("styled", out_name))
+            if log:
+                log("fixed: %s (%s)" % (it.get("name") or out_name, "; ".join(made)))
+            continue
+        it.pop("fixes_made", None)
+        it.pop("fixes_left", None)
+        it.pop("fixes_kept", None)
         text = visible_text(body)
         templated = "max-width: 980px" in body.lower() or any(
             k in body.lower() for k in ("border-top: 5px solid #e9a821",
@@ -521,16 +780,29 @@ def transform(workdir, look="clean", log=None):
         if log:
             log("%s: %s" % (it["transform_note"], it.get("name") or out_name))
     m["look"] = look
+    m["left_out_tests"] = bool(skip_tests)
     m["transformed_at"] = _now()
     m.pop("verified_at", None)
     m.pop("verify_fails", None)
     save_manifest(workdir, m)
     return {"look": look, "items": len(m["items"]), "styled": n_styled,
-            "wrapped": n_wrapped, "skipped": n_skipped, "fills": fills_total}
+            "wrapped": n_wrapped, "skipped": n_skipped, "fills": fills_total,
+            "fixed": n_fixed, "unchanged": n_unchanged, "left_out": n_left_out}
 
 
-def cmd_transform(workdir, look):
-    s = transform(workdir, look)
+def cmd_transform(workdir, look, skip_tests=None):
+    s = transform(workdir, look, skip_tests=skip_tests)
+    if s["left_out"]:
+        print("Left out %d quiz and test item(s), as this course asks." % s["left_out"])
+    if look == "fixes":
+        print("TRANSFORM (Fixes only): %d fixed, %d unchanged (nothing to fix; not sent); "
+              "the pages keep their own design" % (s["fixed"], s["unchanged"]))
+        for it in load_manifest(workdir)["items"]:
+            if it.get("transform_note") == "fixed":
+                print("  %s: %s" % (it.get("name") or it.get("id"), "; ".join(it["fixes_made"])))
+            for left in it.get("fixes_left") or []:
+                print("    left for you: %s" % left)
+        return 0
     if look == "clean":
         # in clean mode `fills` is the count of fills REMOVED (strip_fills)
         print("TRANSFORM (--look clean): %d styled, %d wrapped, %d skipped-empty; %d fill(s) removed"
@@ -546,6 +818,15 @@ def cmd_transform(workdir, look):
 
 def verify_item(orig, new, transform_note, look):
     """The checks for one item. Returns (issues, a11y_issues_after)."""
+    if look == "fixes" or transform_note == "fixed":
+        # Fixes only: text identical (both measures), headings' words kept,
+        # links unchanged but for empty ones it removed, every picture tag
+        # unchanged, ASCII, and no template structure introduced.
+        from . import fixes_only
+        issues = fixes_only.verify_fixes(orig, new)
+        if any(ord(c) >= 128 for c in new):
+            issues.append("non-ASCII survived (emoji-500 risk)")
+        return issues, a11y_issues(new)
     issues = []
     vo, vn = visible_text(orig), visible_text(new)
     if transform_note == "styled":
@@ -579,11 +860,15 @@ def verify_item(orig, new, transform_note, look):
                 issues.append("clean look: colored non-heading <%s> text survived" % tg)
                 break
     # dark-on-navy: inside every navy-FILLED div (exact span, nesting-aware),
-    # no dark text colors may remain
+    # no dark text colors may remain. A button with a light fill of its own
+    # is not on the navy: its dark words are right, so it is cut out first.
     for (s0, e, style) in find_div_spans(new):
         if not re.search(r"background:\s*#061e3f", style, re.I):
             continue
-        if re.search(r'color:\s*#(061e3f|2c3a4d|4b5563)', new[s0:e], re.I):
+        inside = new[s0:e]
+        for a, b in sorted(_own_fill_buttons(inside), reverse=True):
+            inside = inside[:a] + inside[b:]
+        if re.search(r'color:\s*#(061e3f|2c3a4d|4b5563)', inside, re.I):
             issues.append("dark-on-navy text")
             break
     after = a11y_issues(new)

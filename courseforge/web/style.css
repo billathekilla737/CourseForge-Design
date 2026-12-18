@@ -1647,7 +1647,7 @@ a.card,a.card:visited{color:var(--ink);text-decoration:none}
 /* ---------------- pills ----------------
    Every pill carries words. The colour is a second signal, never the only one. */
 .pill.ok,.pill.pass,.pill.v-pass,.pill.st-verified,.pill.st-clean,
-.pill.st-pushed,.pill.st-applied,.pill.st-uploaded,.pill.st-fixed,
+.pill.st-pushed,.pill.st-applied,.pill.st-uploaded,.pill.st-fixed,.pill.st-unchanged,
 .pill.lane-full{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .pill.err,.pill.bad,.pill.v-fail,.pill.v-error,.pill.st-failed,.pill.st-error,
 .pill.lane-refused{background:var(--danger-soft);border-color:var(--danger);color:var(--danger)}

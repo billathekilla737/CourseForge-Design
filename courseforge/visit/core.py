@@ -19,6 +19,7 @@ from .. import ledger, llm, policies, score
 from ..a11y import dump as a11y_dump
 from ..a11y.workdir import load_manifest, workdir as a11y_workdir
 from ..docs import gateway
+from ..docs import review as docs_review
 from ..pdf import course_pdfs
 
 MAX_ALT = 110
@@ -205,7 +206,11 @@ def _office_section(app, cid, kind_id) -> dict:
     scanned = [r for r in rows if r.get("scanned")]
     old = [r for r in rows if r.get("legacy")]
     unconverted = [r for r in old if not r.get("converted")]
-    pictures = sum(r.get("alt_todo") or 0 for r in scanned)
+    # A picture Claude has drafted words for is not the same as one with nothing:
+    # the draft is not in the file until a person accepts it, and says so here.
+    drafts = sum(r.get("alt_drafts") or 0 for r in scanned)
+    pictures = sum((r.get("alt_missing") if r.get("alt_missing") is not None
+                    else max(0, (r.get("alt_todo") or 0) - (r.get("alt_drafts") or 0))) or 0 for r in scanned)
     findings = []
     if unconverted:
         findings.append({"severity": 3, "count": len(unconverted),
@@ -219,6 +224,9 @@ def _office_section(app, cid, kind_id) -> dict:
     if pictures:
         findings.append({"severity": 3, "count": pictures,
                          "text": _n(pictures, "picture") + " with no description"})
+    if drafts:
+        findings.append({"severity": 2, "count": drafts,
+                         "text": _n(drafts, "picture description") + " drafted by Claude, waiting for a person to check"})
     no_headings = sum(1 for r in scanned if (r.get("problem") or {}).get("label") == "No headings")
     if no_headings:
         findings.append({"severity": 3, "count": no_headings,
@@ -268,10 +276,17 @@ def _pdf_section(app, cid) -> dict:
     if by.get("encrypted"):
         findings.append({"severity": 2, "count": by["encrypted"],
                          "text": _n(by["encrypted"], "locked PDF") + " that cannot be opened"})
-    waiting = (st.get("counts") or {}).get("alt_waiting") or 0
+    counts = st.get("counts") or {}
+    pdf_drafts = counts.get("alt_drafts") or 0
+    waiting = counts.get("alt_missing") if counts.get("alt_missing") is not None \
+        else max(0, (counts.get("alt_waiting") or 0) - pdf_drafts)
     if waiting:
         findings.append({"severity": 2, "count": waiting,
                          "text": _n(waiting, "picture") + " in PDFs with no description"})
+    if pdf_drafts:
+        findings.append({"severity": 2, "count": pdf_drafts,
+                         "text": _n(pdf_drafts, "PDF picture description")
+                         + " drafted by Claude, waiting for a person to check"})
     return {"id": "pdf", "label": "PDFs", "href": f"#/c/{cid}/a11y/pdf",
             "listed": len(rows), "looked_at": sum(by.values()), "clean": by.get("tagged", 0),
             "fixed": fixed, "findings": findings,
@@ -406,6 +421,11 @@ def ask_items(app, cid) -> list[dict]:
                     continue
                 key = str(im.get("key"))
                 val = alts.get(key)
+                # Claude's words are a draft until a person accepts them, and the
+                # instructor is the best person to say whether they are right:
+                # a draft is an open question, with the draft there to correct.
+                state = docs_review.item_state(fixes, key)
+                draft = state in ("draft", "skipped")
                 has_pic = bool(im.get("path")) and Path(im["path"]).is_file()
                 out.append({
                     "id": f"{kind_id}:{it.id}:img:{key}", "type": "image",
@@ -415,8 +435,9 @@ def ask_items(app, cid) -> list[dict]:
                                 f"&key={quote(key)}") if has_pic else "",
                     "context": im.get("slide_context") or "",
                     "answer": val if isinstance(val, str) else "",
-                    "decorative": val == "", "by": sources.get(key) or "",
-                    "done": val is not None})
+                    "decorative": val == "" and not draft, "by": sources.get(key) or "",
+                    "draft": draft,
+                    "done": state in ("accepted", "written", "decoration")})
             titles = fixes.get("titles") or {}
             for u in rep.get("untitled") or []:
                 slide = str(u.get("slide"))
@@ -444,15 +465,17 @@ def ask_items(app, cid) -> list[dict]:
         figures = []
     for row in figures:
         iid = f"pdf:img:{row['key']}"
-        human = row.get("source") == "human"
-        if not human and row.get("source") != "placeholder":
-            continue                        # Claude described it; that is the alt grid's job
+        state = row.get("review_state") or ""
+        final = row.get("source") in ("human", "accepted") or state in ("accepted", "written", "decoration")
+        draft = not final and state in ("draft", "skipped") and bool((row.get("alt") or "").strip())
         out.append({
             "id": iid, "type": "image", "source": "PDF", "file": row.get("file") or "",
             "where": f"page {row['page']}" if row.get("page") else "",
             "picture": row.get("picture") or "", "context": row.get("context") or "",
-            "answer": row.get("alt") or "", "decorative": bool(row.get("decorative")) and human,
-            "by": "human" if human else "", "done": human})
+            # A draft from Claude is shown to be corrected; it is not an answer yet.
+            "answer": (row.get("alt") or "") if (final or draft) else "",
+            "decorative": bool(row.get("decorative")) and final,
+            "by": "human" if final else ("model" if draft else ""), "draft": draft, "done": final})
     for q in out:
         q["skipped"] = marks.get(q["id"], {}).get("how") == "skipped" and not q["done"]
         q["open"] = not q["done"] and not q["skipped"]
@@ -496,9 +519,12 @@ def answer(app, cid, item_id: str, text: str = "", decorative: bool = False,
         if what == "img":
             if not decorative and not clip(text):
                 raise ValueError("Type what the picture shows, or mark it decorative.")
-            alts = dict(fixes.get("alts") or {})
-            alts[key] = "" if decorative else clip(text)
-            gateway.save_fixes(app, cid, kind, fid, {"alts": alts})
+            words = clip(text)
+            was = docs_review.draft_text(fixes, key)
+            is_draft = docs_review.item_state(fixes, key) in ("draft", "skipped")
+            action = ("decoration" if decorative
+                      else "accept" if is_draft and was and words == docs_review.clip(was) else "edit")
+            docs_review.office_decide(app, cid, kind, fid, key, action, "" if decorative else words)
         elif what == "title":
             if not str(text).strip():
                 raise ValueError("Type a title for the slide.")
@@ -595,7 +621,91 @@ PATH = (("ready", "Get ready"), ("ask", "Ask the instructor"), ("fix", "Fix it")
         ("signoff", "Sign off"), ("wrap", "Wrap up"))
 
 
-def guide_from(c: dict, signoff: dict | None = None) -> dict:
+BUILD_PATH = (("setup", "Set up"), ("outline", "Outline"), ("write", "Write"),
+              ("signoff", "Sign off"), ("canvas", "Put it in Canvas"), ("wrap", "Wrap up"))
+
+
+def _build_guide(c: dict, signoff: dict | None, build: dict | None) -> dict:
+    """The path of a visit that is for building the course. Its steps are the
+    steps of Build a whole course, with the instructor's approval before
+    anything goes to Canvas. `build` is that tool's own count of where it stands."""
+    cid = str(c.get("course_id") or "")
+    here, there = f"#/c/{cid}/visit", f"#/c/{cid}/build/course"
+    sess = c.get("session") or {}
+    b = build if isinstance(build, dict) else {}
+    has_plan = bool(b.get("has_plan"))
+    total, planned, failed = _int(b.get("total")), _int(b.get("planned")), _int(b.get("failed"))
+    to_fix, written = _int(b.get("to_fix")), _int(b.get("written"))
+    in_canvas, changed = _int(b.get("in_canvas")), _int(b.get("changed"))
+    to_write = planned + failed
+    waiting = written + changed                       # written here, not (or not yet again) in Canvas
+    so = signoff if isinstance(signoff, dict) else {}
+    unsigned = sum(_int(w.get("count")) for w in so.get("not_covered") or [] if isinstance(w, dict)) \
+        if "not_covered" in so else (0 if so.get("covered") else _int(so.get("waiting_total")))
+    href = {"setup": there + "/setup", "outline": there + "/outline", "write": there + "/write",
+            "signoff": here + "/signoff", "canvas": there + "/canvas", "wrap": here + "/summary"}
+
+    def step(sid, done, note):
+        return {"id": sid, "label": dict(BUILD_PATH)[sid], "state": "done" if done else "todo",
+                "note": note, "href": href[sid]}
+
+    started_writing = (written + in_canvas + to_fix + changed) > 0
+    steps = [step("setup", has_plan, "the term is laid out" if has_plan else "not set up yet"),
+             step("outline", has_plan and started_writing,
+                  _n(total, "piece") + " planned" if has_plan else "after step 1"),
+             step("write", has_plan and total > 0 and not to_write and not to_fix,
+                  (_n(to_write, "piece") + " to write" if to_write else
+                   _n(to_fix, "piece") + " to fix" if to_fix else
+                   "everything is written" if total else "nothing planned yet") if has_plan else "after step 1")]
+    if signoff is not None:
+        steps.append(step("signoff", bool(waiting) and not unsigned,
+                          _n(unsigned, "thing") + " to approve" if unsigned
+                          else "approved" if waiting else "nothing waiting yet"))
+    steps.append(step("canvas", has_plan and total > 0 and in_canvas >= total and not changed,
+                      (_n(waiting, "piece") + " not in Canvas yet" if waiting else
+                       "everything is in Canvas" if in_canvas and in_canvas >= total else "nothing to put in yet")
+                      if has_plan else "after step 1"))
+    ended = bool(sess.get("ended_at"))
+    steps.append(step("wrap", ended, "visit ended" if ended else "the summary"))
+    by_id = {x["id"]: x for x in steps}
+
+    def nxt(sid, text, label, action=""):
+        return {"step": sid, "text": text, "label": label, "action": action, "href": by_id[sid]["href"]}
+
+    if ended:
+        nx = nxt("wrap", "The visit has ended. Hand the instructor the summary, then set where the "
+                 "course stands on the report card.", "Open the summary")
+    elif not has_plan:
+        nx = nxt("setup", "Open Build a whole course and set the course up: its term, how far to go "
+                 "today, and what the instructor brought.", "Set up the course")
+    elif to_write:
+        nx = nxt("write", _n(to_write, "piece") + (" is" if to_write == 1 else " are")
+                 + " planned and not written yet. Check the outline with the instructor, then write them.",
+                 "Go to Write")
+    elif to_fix:
+        nx = nxt("write", _n(to_fix, "piece") + (" does" if to_fix == 1 else " do")
+                 + " not pass the checks yet. Fix them on the Write step.", "Go to Write")
+    elif unsigned and "signoff" in by_id:
+        nx = nxt("signoff", _n(unsigned, "thing") + (" is" if unsigned == 1 else " are")
+                 + " written on this computer and waiting to go to Canvas. Show the instructor and "
+                 "record their approval.", "Go to sign-off")
+    elif waiting:
+        nx = nxt("canvas", _n(waiting, "piece") + (" is" if waiting == 1 else " are")
+                 + " written and not in Canvas yet. Check what would happen, then put "
+                 + ("it" if waiting == 1 else "them") + " in.", "Put it in Canvas")
+    else:
+        nx = nxt("wrap", "That is everything for this visit. End it to open the summary for the instructor.",
+                 "End the visit", "end")
+    return {"course_id": cid, "course": c.get("course") or "", "purpose": "build",
+            "visit": {"live": True, "started_at": sess.get("started_at"), "ended_at": sess.get("ended_at"),
+                      "instructor": sess.get("instructor") or "", "purpose": "build"},
+            "needs_prep": bool(c.get("needs_prep")), "steps": steps, "next": nx}
+
+
+def guide_from(c: dict, signoff: dict | None = None, build: dict | None = None) -> dict:
+    sess0 = c.get("session") or {}
+    if sess0.get("purpose") == "build" and sess0.get("started_at") and not sess0.get("ended_at"):
+        return _build_guide(c, signoff, build)
     cid = str(c.get("course_id") or "")
     here = f"#/c/{cid}/visit"
     sess = c.get("session") or {}
@@ -673,14 +783,15 @@ def guide_from(c: dict, signoff: dict | None = None) -> dict:
         left = f" {_n(found, 'thing')} still found can wait for another day or be fixed now." if found else ""
         nx = nxt("wrap", "That is everything for this visit." + left
                  + " End it to open the summary for the instructor.", "End the visit", "end")
-    return {"course_id": cid, "course": c.get("course") or "",
+    purpose = sess.get("purpose") if sess.get("purpose") in PURPOSES else ""
+    return {"course_id": cid, "course": c.get("course") or "", "purpose": purpose if live else "",
             "visit": {"live": live, "started_at": sess.get("started_at"), "ended_at": sess.get("ended_at"),
-                      "instructor": sess.get("instructor") or ""},
+                      "instructor": sess.get("instructor") or "", "purpose": purpose if live else ""},
             "needs_prep": needs, "steps": steps, "next": nx}
 
 
-def guide(app, cid, signoff: dict | None = None) -> dict:
-    return guide_from(card(app, cid), signoff)
+def guide(app, cid, signoff: dict | None = None, build: dict | None = None) -> dict:
+    return guide_from(card(app, cid), signoff, build)
 
 
 # ------------------------------------------------------- session and summary
@@ -688,7 +799,10 @@ def session(app, cid) -> dict:
     return _read(vdir(app, cid) / "session.json") or {}
 
 
-def start_session(app, cid, instructor: str = "") -> dict:
+PURPOSES = ("fix", "build")       # make the course accessible | build the course
+
+
+def start_session(app, cid, instructor: str = "", purpose: str = "") -> dict:
     old = session(app, cid)
     if old.get("started_at"):
         past = _read(vdir(app, cid) / "sessions.json") or []
@@ -699,8 +813,20 @@ def start_session(app, cid, instructor: str = "") -> dict:
     except Exception:  # noqa: BLE001
         fc = {}
     rec = {"started_at": now_iso(), "instructor": " ".join(str(instructor or "").split())[:80],
-           "score_at_start": fc.get("after"), "ended_at": None}
+           "score_at_start": fc.get("after"), "ended_at": None,
+           # What the instructor came for. A visit follows one path, not both at
+           # once: in the demo the room lost track when the two were mixed.
+           "purpose": purpose if purpose in PURPOSES else ""}
     _write(vdir(app, cid) / "session.json", rec)
+    return rec
+
+
+def set_purpose(app, cid, purpose: str) -> dict:
+    """Change what a visit in progress is for (an instructor often needs the other one too)."""
+    rec = session(app, cid)
+    if rec.get("started_at") and not rec.get("ended_at") and purpose in PURPOSES:
+        rec["purpose"] = purpose
+        _write(vdir(app, cid) / "session.json", rec)
     return rec
 
 

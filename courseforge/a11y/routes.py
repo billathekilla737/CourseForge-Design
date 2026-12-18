@@ -22,8 +22,8 @@ from datetime import datetime, timezone
 
 from .. import htmlclean, ledger
 from ..routing import HTTPError, route
-from . import (batch, batch_files, bold_structure, bordered_boxes, dump, locate,
-               preview, push, restyle)
+from . import (batch, batch_files, bold_structure, bordered_boxes, dump,
+               fixes_only, locate, preview, push, restyle)
 from .workdir import (LOOKS, course_label, load_fixes, load_listing,
                       load_manifest, load_push_result, load_report, read_text,
                       save_fixes, workdir)
@@ -52,6 +52,21 @@ def _label(app, cid, manifest=None) -> str:
 
 def _base_url(app) -> str:
     return getattr(app.cfg, "base_url", "") or ""
+
+
+def _default_look(app) -> str:
+    """The saved default look (config `a11y_look`), "fixes" included; a value
+    this version does not know falls back to clean."""
+    look = getattr(app.cfg, "a11y_look", "clean") or "clean"
+    return look if look in LOOKS else "clean"
+
+
+def look_words(look) -> str:
+    return "Fixes only" if look == "fixes" else "%s look" % (look or "clean")
+
+
+def _bad_look(look) -> HTTPError:
+    return HTTPError(400, "Unknown look %r. Choose clean, hybrid, rich or fixes (Fixes only)." % (look,))
 
 
 def _claim(cid: str) -> None:
@@ -127,8 +142,15 @@ def build_state(app, cid: str) -> dict:
     with _BUSY_LOCK:
         busy = cid in _BUSY
 
+    tests_out = bool(fixes.get("leave_out_tests"))
+    tests: dict[str, str] = {}             # key -> title, every quiz and test seen
+
     items: dict[str, dict] = {}
     for row in (listing or {}).get("items", []):
+        if restyle.is_test(row):
+            tests[row["key"]] = row.get("title") or ""
+            if tests_out:
+                continue
         items[row["key"]] = {
             "key": row["key"], "kind": row["kind"], "id": row.get("id"),
             "title": row.get("title") or "", "url": row.get("url"),
@@ -138,6 +160,11 @@ def build_state(app, cid: str) -> dict:
         }
     for it in (manifest or {}).get("items", []):
         key = restyle.item_key(it)
+        if restyle.is_test(it):
+            tests[key] = it.get("title") or it.get("name") or ""
+            if tests_out:
+                items.pop(key, None)
+                continue
         rec = by_file.get(str(it.get("styled_file"))) if it.get("styled_file") else None
         verify = None
         if rec:
@@ -146,7 +173,9 @@ def build_state(app, cid: str) -> dict:
             verify = {"ok": bool(rec.get("ok")), "issues": issues,
                       "checks": {"text": ("TEXT" not in joined and "headings changed" not in joined),
                                  "links": "href set changed" not in issues,
-                                 "images": "src set changed" not in issues},
+                                 "images": ("src set changed" not in issues
+                                            and "image tag changed" not in issues),
+                                 "design": "template structure added" not in joined},
                       "a11y_after": rec.get("a11y_after") or []}
         is_excluded = key in excluded
         if is_excluded:
@@ -159,6 +188,8 @@ def build_state(app, cid: str) -> dict:
             state = "verified"
         elif it.get("transform_note") == "skipped-empty":
             state = "empty"
+        elif it.get("transform_note") == "unchanged":
+            state = "unchanged"
         elif it.get("issues"):
             state = "issues"
         else:
@@ -172,6 +203,8 @@ def build_state(app, cid: str) -> dict:
             "fills_added": it.get("fills_added"), "styled": bool(it.get("styled_file")),
             "verify": verify, "excluded": is_excluded, "pushed": key in pushed_keys,
             "pushed_at": it.get("pushed_at"),
+            "fixes_made": list(it.get("fixes_made") or []),
+            "fixes_left": list(it.get("fixes_left") or []),
         }
     rows = list(items.values())
     counts = {
@@ -184,13 +217,20 @@ def build_state(app, cid: str) -> dict:
         "failed": sum(1 for r in rows if r["verify"] and not r["verify"]["ok"]),
         "excluded": sum(1 for r in rows if r["excluded"]),
         "pushed": len(pushed_keys),
+        "unchanged": sum(1 for r in rows if r["state"] == "unchanged"),
+        "tests_left_out": len(tests) if tests_out else 0,
     }
-    look = (manifest or {}).get("look") or getattr(app.cfg, "a11y_look", "clean") or "clean"
+    look = (manifest or {}).get("look") or _default_look(app)
     return {
         "course_id": str(cid), "kind": "html",
         "course_label": _label(app, cid, manifest), "base_url": _base_url(app),
-        "look": look, "default_look": getattr(app.cfg, "a11y_look", "clean") or "clean",
+        "look": look, "default_look": _default_look(app),
         "looks": list(LOOKS),
+        # "Leave quizzes and tests out": the setting, and what it leaves out,
+        # so nothing disappears from the list without a count saying so.
+        "leave_out_tests": tests_out,
+        "tests": {"count": len(tests), "left_out": len(tests) if tests_out else 0,
+                  "titles": sorted(t for t in tests.values() if t)[:50]},
         "fetched": bool(manifest), "listed": bool(listing), "busy": busy,
         "dumped_at": (manifest or {}).get("dumped_at"),
         "transformed_at": (manifest or {}).get("transformed_at"),
@@ -215,9 +255,13 @@ def _summary_sentence(manifest, counts, look, pushed_keys) -> str:
     if counts["with_issues"]:
         parts.append("%d with hard accessibility issues" % counts["with_issues"])
     if manifest.get("verified_at"):
-        parts.append("%d verified (%s look)%s" % (
-            counts["verified"], look,
+        parts.append("%d verified (%s)%s" % (
+            counts["verified"], look_words(look),
             ", %d failing" % counts["failed"] if counts["failed"] else ""))
+        if counts.get("unchanged"):
+            parts.append("%d with nothing to fix" % counts["unchanged"])
+    if counts.get("tests_left_out"):
+        parts.append("%d quizzes and tests left out" % counts["tests_left_out"])
     if pushed_keys:
         parts.append("%d sent to Canvas" % len(pushed_keys))
     return ", ".join(parts) + "."
@@ -251,9 +295,13 @@ def fetch(req):
         log("fetching the text of every page and item (pages need one request each)")
         manifest = dump.dump(app.content, cid, _wd(app, cid), log,
                              course_label=_label(app, cid), base_url=_base_url(app))
-        issues = sum(len(it.get("issues") or []) for it in manifest["items"])
-        log("fetched %d items; %d hard accessibility issue(s) found. Nothing is sent to Canvas."
-            % (len(manifest["items"]), issues))
+        skip = restyle.leave_out_tests(_wd(app, cid))
+        scanned = [it for it in manifest["items"] if not (skip and restyle.is_test(it))]
+        issues = sum(len(it.get("issues") or []) for it in scanned)
+        log("fetched %d items; %d hard accessibility issue(s) found%s. Nothing is sent to Canvas."
+            % (len(manifest["items"]), issues,
+               ("; %d quizzes and tests left out" % (len(manifest["items"]) - len(scanned)))
+               if skip else ""))
         st = build_state(app, cid)
         return {"fetched": len(manifest["items"]), "issues": issues, "state": st}
     return _locked_job(req, cid, "a11y.fetch", job)
@@ -269,15 +317,19 @@ def transform(req):
     manifest = load_manifest(wd)
     if not manifest:
         raise HTTPError(400, "Nothing has been fetched for this course yet. Fetch first.")
-    look = (req.body.get("look") or manifest.get("look")
-            or getattr(app.cfg, "a11y_look", "clean") or "clean")
+    look = (req.body.get("look") or manifest.get("look") or _default_look(app))
     if look not in LOOKS:
-        raise HTTPError(400, "Unknown look %r. Choose clean, hybrid or rich." % (look,))
+        raise _bad_look(look)
 
     def job(log):
-        log("restyling %d items with the %s look" % (len(manifest["items"]), look), 0, 2)
+        if look == "fixes":
+            log("Fixes only: repairing %d items and keeping each page's own design"
+                % len(manifest["items"]), 0, 2)
+        else:
+            log("restyling %d items with the %s look" % (len(manifest["items"]), look), 0, 2)
         summary = restyle.transform(wd, look)
-        log("verifying: visible text, links, images, ASCII, background colours", 1, 2)
+        log("verifying: visible text, links, images, ASCII, %s"
+            % ("no template structure added" if look == "fixes" else "background colours"), 1, 2)
         report = restyle.verify(wd, log=lambda line: log(line))
         log("verify: %d item(s), %d failed. Nothing is sent to Canvas."
             % (report["count"], report["fails"]), 2, 2)
@@ -307,6 +359,10 @@ def fixes(req):
     for extra in ("notes",):
         if extra in body:
             current[extra] = body[extra]
+    # "Leave quizzes and tests out", remembered for this course on this
+    # computer. It takes effect on the next restyle; the push honours it now.
+    if "leave_out_tests" in body:
+        current["leave_out_tests"] = bool(body["leave_out_tests"])
     save_fixes(wd, current)
     return build_state(req.app, cid)
 
@@ -334,10 +390,20 @@ def item(req):
     # Each finding carries its own place: a data-cf-find marker on the element
     # in the sanitised preview, or where "page" with words saying it has none.
     finds, html = locate.findings(raw, htmlclean.clean(raw, _base_url(req.app)))
-    return {"key": key, "which": which, "kind": found["kind"],
-            "title": found.get("title") or found.get("name"), "url": found.get("url"),
-            "chars": len(raw), "issues": restyle.a11y_issues(raw),
-            "findings": finds, "html": html}
+    out = {"key": key, "which": which, "kind": found["kind"],
+           "title": found.get("title") or found.get("name"), "url": found.get("url"),
+           "chars": len(raw), "issues": restyle.a11y_issues(raw),
+           "findings": finds, "html": html}
+    note = found.get("transform_note")
+    if note in ("fixed", "unchanged") and (which == "after" or note == "unchanged"):
+        # Fixes only: what was fixed on this page, and what is left and why.
+        # "left" carries the findings' own ids, so the Review can mark each
+        # one's place in this very preview.
+        out["fixes"] = {"made": list(found.get("fixes_made") or []),
+                        "kept": list(found.get("fixes_kept") or []),
+                        "left": fixes_only.explain(finds, raw),
+                        "unchanged": note == "unchanged"}
+    return out
 
 
 # -------------------------------------------------------------------- push
@@ -359,13 +425,22 @@ def _exclude(wd, body) -> list:
     return sorted(out)
 
 
+def _kinds(wd, kinds):
+    """The kinds to send: the ones asked for, less the quiz kinds when the
+    course leaves quizzes and tests out (the same path as the command line's
+    --kinds). The plan also leaves out New Quizzes assignments by key."""
+    if not restyle.leave_out_tests(wd):
+        return kinds
+    return [k for k in (kinds or push.KINDS) if k not in fixes_only.TEST_KINDS]
+
+
 @route("POST", PREFIX + "/push", AREA)
 def push_(req):
     cid = req.params["cid"]
     app = req.app
     body = req.body or {}
     wd = _wd(app, cid)
-    kinds = body.get("kinds") or None
+    kinds = _kinds(wd, body.get("kinds") or None)
     exclude = _exclude(wd, body)
     try:
         p = push.plan(wd, kinds=kinds, exclude=exclude)
@@ -400,8 +475,8 @@ def push_(req):
                            exclude=_exclude(wd, body))
         if result["written_count"]:
             ledger.record(app.course_dir(cid), AREA,
-                          "Replaced the page text of %s with restyled versions (%s look)"
-                          % (result["phrase"], result["look"]),
+                          "Replaced the page text of %s with %s"
+                          % (result["phrase"], push.look_phrase(result["look"])),
                           url="%s/courses/%s/pages" % (_base_url(app), cid),
                           count=result["written_count"], kind="a11y.push",
                           undo={"route": "/a11y/%s/html/restore" % cid, "body": {"apply": True}})
@@ -557,10 +632,13 @@ def batch_run(req):
     course_ids = [str(c).strip() for c in (body.get("course_ids") or []) if str(c).strip()]
     if not course_ids:
         raise HTTPError(400, "Pick at least one course.")
-    look = body.get("look") or getattr(app.cfg, "a11y_look", "clean") or "clean"
+    look = body.get("look") or _default_look(app)
     if look not in LOOKS:
-        raise HTTPError(400, "Unknown look %r. Choose clean, hybrid or rich." % (look,))
+        raise _bad_look(look)
     apply = bool(body.get("apply"))
+    # true leaves quizzes and tests out of every course in the run; otherwise
+    # each course's own saved setting holds
+    tests_out = bool(body.get("leave_out_tests"))
 
     def gate(payload, sentence, detail):
         app._gate("a11y.batch", payload, sentence, req.confirm, detail=detail,
@@ -568,7 +646,7 @@ def batch_run(req):
 
     def job(log):
         return batch.run(app, course_ids, look=look, apply=apply, log=log,
-                         gate=gate if apply else None)
+                         gate=gate if apply else None, leave_out_tests=tests_out)
     return req.job("a11y.batch", job)
 
 
@@ -656,11 +734,11 @@ def hub_status(app, course_id) -> dict:
     line = "HTML: %d items" % len(items)
     fails = m.get("verify_fails")
     if m.get("verified_at"):
-        line += ", verified %s (%s look)" % (_ago(m["verified_at"]), m.get("look") or "clean")
+        line += ", verified %s (%s)" % (_ago(m["verified_at"]), look_words(m.get("look") or "clean"))
         if fails:
             line += ", %d failing" % fails
     elif m.get("look"):
-        line += ", restyled (%s look), not verified" % m["look"]
+        line += ", restyled (%s), not verified" % look_words(m["look"])
     else:
         line += ", fetched %s" % _ago(m.get("dumped_at"))
     last_push = load_push_result(wd)

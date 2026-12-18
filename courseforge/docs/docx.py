@@ -75,6 +75,37 @@ def iter_drawings(doc):
         idx += 1
 
 
+def _para_text(p) -> str:
+    return " ".join("".join(t.text or "" for t in p.iter(qn("w:t"))).split())
+
+
+def near_text(docPr, limit: int = 300) -> str:
+    """The text around a picture: the nearest non-empty paragraph before it,
+    the paragraph it sits in, and the nearest non-empty one after."""
+    try:
+        p = docPr
+        while p is not None and p.tag != qn("w:p"):
+            p = p.getparent()
+        if p is None:
+            return ""
+        own = _para_text(p)
+        before = after = ""
+        sib = p.getprevious()
+        while sib is not None and not before:
+            if sib.tag == qn("w:p"):
+                before = _para_text(sib)
+            sib = sib.getprevious()
+        sib = p.getnext()
+        while sib is not None and not after:
+            if sib.tag == qn("w:p"):
+                after = _para_text(sib)
+            sib = sib.getnext()
+        text = " / ".join(x for x in (before, own, after) if x)
+        return text[:limit]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def get_image_blob(doc, blip):
     if blip is None:
         return None, None
@@ -171,7 +202,11 @@ def scan_report(path, workdir):
         problem = alt_problem(alt)
         images.append({"key": key, "path": img_path, "ext": ext or "", "hash": digest,
                        "current_alt": alt, "needs_alt": bool(problem),
-                       "decorative": False, "name": docPr.get("name") or ""})
+                       "decorative": False, "name": docPr.get("name") or "",
+                       # The paragraph before, the one holding the picture,
+                       # and the one after: what the describer and the review
+                       # screen read beside the picture.
+                       "slide_context": near_text(docPr)})
         if problem:
             issues.append({"type": problem.split(":")[0], "detail": problem, "key": key})
 

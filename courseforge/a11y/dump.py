@@ -41,6 +41,21 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def is_test_assignment(a: dict) -> bool:
+    """A New Quizzes assignment: Canvas lists it as an assignment, but it is a
+    quiz or test, so "Leave quizzes and tests out" covers it too."""
+    return bool(a.get("is_quiz_lti_assignment") or a.get("is_quiz_assignment")
+                or "online_quiz" in (a.get("submission_types") or []))
+
+
+def _test_keys(client, course_id) -> set:
+    try:
+        return {"assignment_%s" % a["id"] for a in client.assignments_content(course_id)
+                if is_test_assignment(a)}
+    except Exception:  # noqa: BLE001 - a listing failure must not stop the fetch
+        return set()
+
+
 def list_items(client, course_id, wd, log=None) -> dict:
     """The cheap listing for the gateway's first step: titles, kinds and
     publish state without fetching page bodies. Four paged calls."""
@@ -59,7 +74,7 @@ def list_items(client, course_id, wd, log=None) -> dict:
         rows.append({"kind": "assignment", "id": a["id"], "key": "assignment_%s" % a["id"],
                      "title": a.get("name"), "url": a.get("html_url"),
                      "published": a.get("published"), "updated_at": a.get("updated_at"),
-                     "chars": len(a.get("description") or "")})
+                     "chars": len(a.get("description") or ""), "test": is_test_assignment(a)})
     for d in client.discussions(course_id):
         rows.append({"kind": "discussion", "id": d["id"], "key": "discussion_%s" % d["id"],
                      "title": d.get("title"), "url": d.get("html_url"),
@@ -126,6 +141,11 @@ def dump(client, course_id, wd, log=None, course_label: str = "",
                 len(items), None)
     # Bodies of items that no longer exist would otherwise linger and confuse
     # the review pane; the styled files and the report described old bodies.
+    if any(it["kind"] == "assignment" for it in items):
+        tests = _test_keys(client, course_id)
+        for it in items:
+            if it["key"] in tests:
+                it["test"] = True
     keep = {Path(it["file"]).name for it in items}
     for stale in bodies.glob("*.html"):
         if stale.name not in keep:

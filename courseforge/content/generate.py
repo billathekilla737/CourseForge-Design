@@ -29,6 +29,15 @@ from .paths import BuildDir
 
 KINDS = ("page", "syllabus", "assignment", "discussion", "quiz", "study-guide")
 LOOKS = ("clean", "hybrid", "rich")
+
+
+def default_look(cfg) -> str:
+    """The look a new page is written in when none is chosen: the one saved from
+    Accessibility, if it is a look a page can be written in. "Fixes only" is a
+    way of repairing a page that exists, not a look for a new one, so it (and
+    anything else unknown) falls back to hybrid."""
+    look = getattr(cfg, "a11y_look", "hybrid") or "hybrid"
+    return look if look in LOOKS else "hybrid"
 ITEM_TYPE = {"page": "Page", "study-guide": "Page", "assignment": "Assignment",
              "discussion": "Discussion", "quiz": "Quiz", "syllabus": None}
 
@@ -342,7 +351,7 @@ def redraft(cfg, build: BuildDir, draft_id: str, brief: str | None = None, mode:
 def compose(cfg, form: dict, log=None, course_label: str = "") -> dict:
     """Ask Claude and scan, without saving. The record `draft` saves."""
     kind = form.get("kind") if form.get("kind") in KINDS else "page"
-    look = form.get("look") if form.get("look") in LOOKS else getattr(cfg, "a11y_look", "hybrid") or "hybrid"
+    look = form.get("look") if form.get("look") in LOOKS else default_look(cfg)
     title = (form.get("title") or "").strip()
     if not title:
         raise ValueError("A title is needed before drafting.")

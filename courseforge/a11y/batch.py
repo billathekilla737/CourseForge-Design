@@ -63,11 +63,14 @@ def _age_s(iso: str | None) -> float:
         return 1e12
 
 
-def _fresh(wd, look) -> bool:
-    """A recent dump already restyled with this look and verified clean. Used
-    so the second pass (with the confirm token) does not refetch everything."""
+def _fresh(wd, look, tests_out=False) -> bool:
+    """A recent dump already restyled with this look (and the same choice
+    about quizzes and tests) and verified clean. Used so the second pass (with
+    the confirm token) does not refetch everything."""
     m = load_manifest(wd)
     if not m or m.get("look") != look or m.get("verify_fails") not in (0,):
+        return False
+    if bool(m.get("left_out_tests")) != bool(tests_out):
         return False
     if load_report(wd) is None:
         return False
@@ -83,9 +86,12 @@ def _log(log, message, done=None, total=None):
 
 
 def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
-        gate=None, stop_on_error: bool = False) -> dict:
+        gate=None, stop_on_error: bool = False, leave_out_tests: bool = False) -> dict:
     """gate(payload, sentence, detail) is called once before the first write
-    when `apply` is set; the route wraps app._gate, the CLI wraps confirm_apply."""
+    when `apply` is set; the route wraps app._gate, the CLI wraps confirm_apply.
+
+    look may be "fixes" (Fixes only). `leave_out_tests` leaves quizzes and
+    tests out of every course; without it each course's saved setting holds."""
     if look not in LOOKS:
         raise ValueError("unknown look %r" % (look,))
     course_ids = [str(c).strip() for c in course_ids if str(c).strip()]
@@ -96,20 +102,24 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
     total = len(course_ids)
     for n, cid in enumerate(course_ids, 1):
         row = {"course": cid, "name": "", "items": 0, "styled": 0, "wrapped": 0,
-               "skipped": 0, "fills": 0, "verify": "-", "push": "-", "error": ""}
+               "skipped": 0, "fills": 0, "fixed": 0, "unchanged": 0, "left_out": 0,
+               "verify": "-", "push": "-", "error": ""}
         rows.append(row)
         try:
             wd = workdir(ctx.course_dir(cid))
             label = course_label(ctx, cid)
-            if _fresh(wd, look):
+            tests_out = bool(leave_out_tests) or restyle.leave_out_tests(wd)
+            if _fresh(wd, look, tests_out):
                 _log(log, "course %s: reusing the verified restyle from a moment ago" % cid, n, total)
                 v = {"fails": 0}
             else:
                 _log(log, "course %s: fetching" % cid, n, total)
                 dump.dump(ctx.content, cid, wd, course_label=label,
                           base_url=getattr(ctx.cfg, "base_url", ""))
-                _log(log, "course %s: restyling (%s look)" % (cid, look), n, total)
-                restyle.transform(wd, look)
+                _log(log, "course %s: %s" % (cid, "making accessibility fixes only"
+                                             if look == "fixes" else "restyling (%s look)" % look),
+                     n, total)
+                restyle.transform(wd, look, skip_tests=tests_out)
                 _log(log, "course %s: verifying" % cid, n, total)
                 v = restyle.verify(wd)
             m = load_manifest(wd) or {}
@@ -123,12 +133,20 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
                     row["wrapped"] += 1
                 elif note == "skipped-empty":
                     row["skipped"] += 1
+                elif note == "fixed":
+                    row["fixed"] += 1
+                elif note == "unchanged":
+                    row["unchanged"] += 1
+                elif note == "left-out":
+                    row["left_out"] += 1
                 row["fills"] += int(it.get("fills_added") or 0)
             row["verify"] = "PASS" if v["fails"] == 0 else "FAIL(%d)" % v["fails"]
             if v["fails"]:
                 raise BatchSkip("verify failed; not sent to Canvas")
-            p = push.plan(wd, exclude=load_fixes(wd).get("excluded"))
+            kinds = _kinds(tests_out)
+            p = push.plan(wd, kinds=kinds, exclude=_exclude(wd, tests_out))
             plans[cid] = p
+            row["kinds"] = kinds
             row["push"] = "would send %d" % p["count"]
             row["plan_count"] = p["count"]
             row["phrase"] = p["phrase"]
@@ -139,6 +157,7 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
                 break
 
     summary = {"ran_at": now_iso(), "look": look, "applied": False,
+               "leave_out_tests": bool(leave_out_tests),
                "course_ids": course_ids, "rows": rows,
                "total_fills": sum(r["fills"] for r in rows),
                "total_planned": sum(int(r.get("plan_count") or 0) for r in rows)}
@@ -148,11 +167,12 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
         if total_items:
             names = ", ".join((r["name"] or r["course"]) for r in rows if r["course"] in plans)
             sentence = ("Replace the page text of %d items across %d courses (%s) with the "
-                        "restyled versions (%s look). Visible text is verified unchanged in "
+                        "%s. Visible text is verified unchanged in "
                         "every course. Modules and publish state are not touched. Each course "
                         "keeps its previous page text here and can be restored on its own."
-                        % (total_items, len(plans), names, look))
+                        % (total_items, len(plans), names, push.look_phrase(look)))
             payload = {"course_ids": sorted(plans), "look": look,
+                       "leave_out_tests": bool(leave_out_tests),
                        "keys": {cid: sorted(r["key"] for r in p["rows"]) for cid, p in plans.items()}}
             detail = json.dumps([{"label": (r["name"] or r["course"]), "from": "current page text",
                                   "to": r.get("phrase") or "%d items" % r.get("plan_count", 0)}
@@ -164,15 +184,16 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
                 wd = workdir(ctx.course_dir(cid))
                 try:
                     _log(log, "course %s: sending %s to Canvas" % (cid, p["phrase"]))
-                    result = push.push(ctx.content, cid, wd, log=log,
-                                       exclude=load_fixes(wd).get("excluded"))
+                    result = push.push(ctx.content, cid, wd, log=log, kinds=row.get("kinds"),
+                                       exclude=_exclude(wd, bool(leave_out_tests)
+                                                        or restyle.leave_out_tests(wd)))
                     row["push"] = "sent %d" % result["written_count"]
                     if result["errors"] or result["live_fails"]:
                         row["push"] += " (%d error(s), %d live check(s) failed)" % (
                             len(result["errors"]), result["live_fails"])
                     ledger.record(ctx.course_dir(cid), "a11y",
-                                  "Replaced the page text of %s with restyled versions (%s look), "
-                                  "as part of a batch run" % (result["phrase"], look),
+                                  "Replaced the page text of %s with %s, "
+                                  "as part of a batch run" % (result["phrase"], push.look_phrase(look)),
                                   url="%s/courses/%s/pages" % (getattr(ctx.cfg, "base_url", ""), cid),
                                   count=result["written_count"], kind="a11y.push",
                                   undo={"route": "/a11y/%s/html/restore" % cid, "body": {"apply": True}})
@@ -189,8 +210,27 @@ def run(ctx, course_ids, look: str = "clean", apply: bool = False, log=None,
     return summary
 
 
+def _kinds(tests_out):
+    """The --kinds path: every kind, less the quiz kinds when tests are out."""
+    if not tests_out:
+        return None
+    from .fixes_only import TEST_KINDS
+    return [k for k in push.KINDS if k not in TEST_KINDS]
+
+
+def _exclude(wd, tests_out):
+    """What the review set aside, plus New Quizzes assignments when tests are
+    out (push.plan also leaves those out under the course's own setting)."""
+    out = set(load_fixes(wd).get("excluded") or [])
+    if tests_out:
+        out |= {restyle.item_key(it) for it in (load_manifest(wd) or {}).get("items") or []
+                if restyle.is_test(it)}
+    return sorted(out)
+
+
 def table(summary: dict) -> str:
-    cols = ("course", "name", "items", "styled", "wrapped", "skipped", "fills", "verify", "push", "error")
+    cols = ("course", "name", "items", "styled", "wrapped", "skipped", "fixed", "unchanged",
+            "left_out", "fills", "verify", "push", "error")
     rows = [[str(r.get(c, "")) for c in cols] for r in summary.get("rows", [])]
     widths = [max(len(c), *(len(r[i]) for r in rows)) if rows else len(c) for i, c in enumerate(cols)]
     line = "  ".join(c.ljust(widths[i]) for i, c in enumerate(cols))

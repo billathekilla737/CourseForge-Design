@@ -167,6 +167,23 @@
       + '</label>';
   }
 
+  /* Whether the college's breaks move the dates. With a course build plan it
+     decides (Build > Build a whole course), and the page only says so; with
+     none, the same toggle as there, defaulting off for an online course. */
+  function breaksField(facts, plan) {
+    const follow = facts.follow_breaks !== false;
+    const said = (plan && plan.breaks_note) || '';
+    if (facts.follow_breaks_fixed) {
+      return '<p class="toolsHint" id="dt_breaksSaid">' + esc(said) + '</p>';
+    }
+    return '<div class="toolsVerbs">'
+      + '<label class="tick"><input type="checkbox" id="dt_follow"' + (follow ? ' checked' : '')
+      + ' aria-describedby="dt_followHint"> Follow the college\'s breaks</label>'
+      + '<span class="toolsHint" id="dt_followHint">On: a week the college is closed is stepped over and a due '
+      + 'day on a day off moves to the next class day. Off: due dates run week after week, as online (MSVCC) '
+      + 'courses do. ' + esc(said) + '</span></div>';
+  }
+
   /* The plan saved on disk paints at once; with none, it is computed. Either
      way the Compute button re-reads the course. */
   function renderDates(cid, host, state) {
@@ -239,6 +256,7 @@
       + '<input id="dt_time" type="time" value="' + esc(facts.time || '23:59') + '">'
       + '<span class="toolsHint">Your own clock, turned into the right instant for Canvas.</span></label>'
       + '</div>'
+      + breaksField(facts, plan)
       + '<div class="toolsVerbs"><button class="btn primary" id="dtCompute">Compute the week table</button>'
       + '<span class="toolsHint">Reads the modules. Nothing is written.</span></div>'
       + '</section>'
@@ -262,14 +280,28 @@
         + (S.tools.lastResult && S.tools.lastResult.sub === 'dates' ? '' : failuresHtml(last.failures)) : '')
       + '</section>';
 
-    $('#dtCompute').onclick = () => {
+    const overridesNow = () => {
       const overrides = {
         start: val('dt_start'), weeks: val('dt_weeks'), term: val('dt_term'),
         finals_end: val('dt_finals_end'), breaks: val('dt_breaks'),
         weekday: val('dt_weekday'), time: val('dt_time'),
       };
       Object.keys(overrides).forEach(k => { if (overrides[k] === '') delete overrides[k]; });
-      loadDatesPlan(cid, host, overrides);
+      const follow = $('#dt_follow');
+      if (follow) overrides.follow_breaks = follow.checked;
+      return overrides;
+    };
+    $('#dtCompute').onclick = () => loadDatesPlan(cid, host, overridesNow());
+    // The breaks toggle (offered only when no build plan decides it) works the
+    // table out again at once: the change is in the dates, not just a setting.
+    const followBox = $('#dt_follow');
+    if (followBox) followBox.onchange = () => {
+      announce(followBox.checked ? 'College breaks followed. Working the dates out again.'
+        : 'College breaks not followed. Working the dates out again.');
+      loadDatesPlan(cid, host, overridesNow()).then(() => {
+        const again = $('#dt_follow');
+        if (again) again.focus();
+      });
     };
     const applyBtn = $('#dtApply');
     if (applyBtn) applyBtn.onclick = () => applyDates(cid, host, plan);

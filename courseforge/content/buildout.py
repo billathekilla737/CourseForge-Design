@@ -28,6 +28,13 @@ and last day of class), or type the dates; a typed number of weeks counts
 either the weeks with class in them (a week off is added on top) or the weeks
 on the calendar, a week off included.
 
+The college's breaks (plan["follow_breaks"], on unless the plan says False):
+in-person, hybrid and Choice sections follow the campus calendar; online
+sections run through the state's virtual college (MSVCC) and do not, so the
+toggle defaults off for them. Off, no week is a week off: the weeks run
+straight through and nothing says "no class". A plan saved before the toggle
+has no key and follows the breaks, as it always did.
+
 A course can be organised by weeks (plan["by"] == "weeks", the default) or by
 units (plan["by"] == "units", the units in plan["units"]). A unit is one
 module, "Unit 2 (Sep 14 - Oct 2): Topic", and every piece is per unit. Units
@@ -333,7 +340,8 @@ def suggest_format(formats: list[dict], start, how: str = "") -> str:
     day the course opens, not the first class). A tie goes to the longer
     format. Formats of every term are considered (a course that opens Jul 31
     is a Fall course), but only one that starts within about three weeks of
-    the course: "" when none does."""
+    the course: "" when none does. Choice is in person here (meets_like)."""
+    how = meets_like(how)
     day = parse_day(start)
     if day is None or not formats:
         return ""
@@ -573,11 +581,67 @@ def course_info(app, cid) -> dict:
 # and Mechanics (Online)". The catalogue number, then the section.
 _AFTER_CODE = re.compile(r"\b[A-Z]{2,4}\s*-?\s*\d{3,4}\b\s*(.*)$", re.S)
 _MODE = (
+    # Choice first: a bracket that explains it ("Choice: in person or online")
+    # names the other two as well.
+    (re.compile(r"\bchoice\b", re.I), "Choice"),
     (re.compile(r"\b(online|web|remote|virtual|a?synchronous)\b", re.I), "Online"),
     (re.compile(r"\b(hybrid|blended)\b", re.I), "Hybrid"),
     (re.compile(r"\b(in[- ]?person|face[- ]?to[- ]?face|f2f|on[- ]?campus)\b", re.I), "In person"),
 )
 _CANVAS_FORMAT = {"online": "Online", "on_campus": "In person", "blended": "Hybrid"}
+# "Choice" outside brackets, where the registrar puts a delivery word: right
+# after the catalogue number (and section), or tacked on at the end after a
+# dash. A title that only contains the word ("Public Choice and Policy") is not read.
+_CHOICE_CODE = re.compile(r"\bchoice\b", re.I)
+_CHOICE_NAME = re.compile(r"\b[A-Z]{2,4}\s*-?\s*\d{3,4}(?:\s+[A-Z0-9]{1,4})??\s*[-:|]?\s*choice\b"
+                          r"|\s[-–:|]\s*choice\s*$", re.I)
+
+# How a course can meet at this college. "Choice": each student picks, class
+# by class, to come in person or join online. For the calendar it is in person.
+HOW_MEETS = ("Online", "In person", "Hybrid", "Choice")
+FORMAT_WORDS = {"Choice": "Choice (each student chooses, class by class, to attend in person or online)"}
+
+# What "How it meets" changes, and nothing else. The help text under the
+# control is made from this list, and tests/test_breaks_toggle.py checks each
+# entry against the code that does it (suggest_format, default_follow_breaks,
+# _info_lines in the syllabus and Start Here briefs, outline_prompt).
+HOW_MEETS_EFFECTS = (
+    ("dates", "which term dates are suggested (online formats for Online; face-to-face ones otherwise)"),
+    ("breaks", "whether the college's breaks are followed at first (not for Online)"),
+    ("syllabus", "what the syllabus and the Start Here page say about how the course meets"),
+    ("outline", "what Claude is told when it proposes the outline"),
+)
+HOW_MEETS_HELP = ("This decides two things: which term dates are suggested, and whether the college's "
+                  "breaks are followed at first (not for Online). It is also written on the syllabus and "
+                  "the Start Here page, and Claude is told it when proposing the outline. Choice counts "
+                  "as in person for the dates and the breaks.")
+BREAKS_HELP = ("On: a week the college is closed (fall break, Thanksgiving week and the like) gets a "
+               "\"no class\" module and is not counted. Off: the weeks run straight through from the first "
+               "day to the last, as online (MSVCC) courses do.")
+
+
+def meets_like(how) -> str:
+    """How the course meets, for the calendar: Choice behaves as In person."""
+    how = str(how or "").strip()
+    return "In person" if how == "Choice" else how
+
+
+def default_follow_breaks(how) -> bool:
+    """The breaks toggle's default: off for Online, on for every other way of
+    meeting (In person, Hybrid, Choice) and when it is not said."""
+    return meets_like(how) != "Online"
+
+
+def follows_breaks(plan: dict | None) -> bool:
+    """Whether the plan follows the college's breaks. A plan saved before the
+    toggle existed has no "follow_breaks" key and follows them, as it always did."""
+    return (plan or {}).get("follow_breaks", True) is not False
+
+
+def format_words(how) -> str:
+    """How the course meets, as the syllabus and Claude read it."""
+    how = str(how or "").strip()
+    return FORMAT_WORDS.get(how, how)
 
 
 def section_of(course: dict) -> str:
@@ -602,13 +666,22 @@ def section_of(course: dict) -> str:
 
 def format_of(course: dict) -> tuple[str, str]:
     """(how the course meets, where that came from). Only what Canvas says: a
-    delivery word in brackets in the course's code or name, or the Format set
-    in its Canvas settings. A section number is not read as a clue."""
+    delivery word in brackets in the course's code or name, the word "Choice"
+    where the registrar puts a delivery word (_CHOICE_CODE, _CHOICE_NAME), or
+    the Format set in its Canvas settings. A section number is not read as a
+    clue. "its name" means it was read from the name: a guess to check."""
     for field, said in (("course_code", "its course code"), ("code", "its course code"), ("name", "its name")):
         for inner in re.findall(r"\(([^)]*)\)", str(course.get(field) or "")):
             for pattern, word in _MODE:
                 if pattern.search(inner):
                     return word, said
+    # Choice has no Canvas setting of its own (such a course is set on campus
+    # or blended there), so the word in the code or name wins over the setting.
+    for field in ("course_code", "code"):
+        if _CHOICE_CODE.search(re.sub(r"\(.*?\)", " ", str(course.get(field) or ""))):
+            return "Choice", "its course code"
+    if _CHOICE_NAME.search(re.sub(r"\(.*?\)", " ", str(course.get("name") or "")).rstrip()):
+        return "Choice", "its name"
     fmt = _CANVAS_FORMAT.get(str(course.get("course_format") or "").lower())
     return (fmt, "its Canvas settings") if fmt else ("", "")
 
@@ -686,7 +759,14 @@ def new_plan(app, cid, form: dict) -> dict:
     included), `by` ("weeks" or "units"), `units` (how many), `unit_weeks`
     (weeks with class in each unit, an entry left empty taking an even share)
     and `lesson_each_week` (a course by units gets a lesson page for each week
-    of a unit instead of one per unit)."""
+    of a unit instead of one per unit).
+
+    `follow_breaks` (with `follow_breaks_chosen`, see _follow_choice) is
+    whether the college's breaks shape the term; it is kept on the plan as
+    plan["follow_breaks"] and plan["follow_breaks_chosen"]. Off, no day is a
+    day off (neither the calendar's nor `days_off`): the weeks run straight
+    through, a counted number of weeks is that many calendar weeks, and
+    finals week is still the last. The first and last day are unchanged."""
     form = form or {}
     build = BuildDir(app.course_dir(cid), cid)
     known = course_info(app, cid)
@@ -715,12 +795,15 @@ def new_plan(app, cid, form: dict) -> dict:
                          "yet, so give the last day of the term or the number of weeks.")
     if end is not None and end < start:
         raise ValueError("The last day of the term is before the first day of class.")
+    with _lock(build):
+        before = load(build)
+    follow, follow_chosen = _follow_choice(form, before)
     breaks = {}
-    for iso, name in (cal["breaks"] or {}).items():
+    for iso, name in (cal["breaks"] or {}).items() if follow else ():
         d = parse_day(iso)
         if d:
             breaks[d] = name
-    for line in str(form.get("days_off") or "").replace(",", "\n").splitlines():
+    for line in str(form.get("days_off") or "").replace(",", "\n").splitlines() if follow else ():
         d = parse_day(line)
         if d:
             breaks[d] = line.split(None, 1)[1].strip() if len(line.split(None, 1)) > 1 else "No class"
@@ -759,8 +842,7 @@ def new_plan(app, cid, form: dict) -> dict:
     for k, v in (form.get("points") or {}).items():
         if k in points and num(v, -1) >= 0:
             points[k] = num(v)
-    look = form.get("look") if form.get("look") in generate.LOOKS else \
-        (getattr(app.cfg, "a11y_look", "hybrid") or "hybrid")
+    look = form.get("look") if form.get("look") in generate.LOOKS else generate.default_look(app.cfg)
 
     with _lock(build):
         old = load(build) or {}
@@ -827,8 +909,10 @@ def new_plan(app, cid, form: dict) -> dict:
                      "description": str(form.get("description") or "").strip()[:6000],
                      "textbook": str(form.get("textbook") or "").strip()[:600]},
             "level": lv["id"], "options": options, "points": points, "look": look,
-            "calendar_note": cal["note"], "term_note": term_note, "weeks": weeks,
+            "calendar_note": cal["note"] if follow else NO_BREAKS_NOTE,
+            "term_note": term_note, "weeks": weeks,
             "weeks_count": "calendar" if count_calendar else "class",
+            "follow_breaks": follow, "follow_breaks_chosen": follow_chosen,
             "by": by, "units": units, "unit_weeks_given": unit_weeks_given,
             "items": old.get("items") or {}, "material": old.get("material") or [],
             "outline": old.get("outline"), "sent": old.get("sent") or {},
@@ -849,6 +933,44 @@ def new_plan(app, cid, form: dict) -> dict:
         _carry_shared(build, plan, old)
         save(build, plan)
     return plan
+
+
+NO_BREAKS_NOTE = ("The college's breaks are not followed: the weeks run straight through from the first "
+                  "day to the last, and no week is a week off.")
+
+
+def _follow_choice(form: dict, old: dict | None) -> tuple[bool, bool]:
+    """(follow the college's breaks, the designer chose it). A choice sent
+    from the form (follow_breaks with follow_breaks_chosen not false) is kept
+    from then on, whatever "How it meets" later says. Untouched, the default
+    follows how the course meets. An old plan saved before the toggle existed
+    keeps following the breaks, as it did, until the designer says otherwise."""
+    if "follow_breaks" in form and form.get("follow_breaks_chosen", True) is not False:
+        return form["follow_breaks"] is not False and str(form["follow_breaks"]).lower() not in ("0", "false", ""), True
+    if old and old.get("follow_breaks_chosen"):
+        return follows_breaks(old), True
+    if old and "follow_breaks" not in old:
+        return True, False
+    return default_follow_breaks(form.get("format")), False
+
+
+def term_summary(plan: dict) -> str:
+    """The line under the steps: "15 weeks, college breaks not followed",
+    "16 weeks and 1 week with no class, college breaks followed", or for a
+    course by units "5 units over 15 weeks, finals week included, ..."."""
+    weeks = plan.get("weeks") or []
+    teach = sum(1 for w in weeks if w.get("kind") != "break")
+    off = len(weeks) - teach
+    if by_units(plan):
+        units = [u for u in plan.get("units") or [] if u.get("kind") == "unit"]
+        line = f"{_n(len(units), 'unit')} over {_n(teach, 'week')}"
+        if any(u.get("kind") == "finals" for u in plan.get("units") or []):
+            line += ", finals week included"
+    else:
+        line = _n(teach, "week")
+    if off:
+        line += f" and {_n(off, 'week')} with no class"
+    return line + (", college breaks followed" if follows_breaks(plan) else ", college breaks not followed")
 
 
 def _finals_quiz_key(weeks: list[dict] | None) -> str | None:
@@ -1506,8 +1628,10 @@ def outline_prompt(plan: dict, material_digest: str) -> str:
     units = by_units(plan)
     lines = [f"Course: {info.get('code') or ''} {info.get('title') or ''}".strip(),
              f"Term: {info.get('term') or ''}, {info['start']} to {info['end']}",
-             f"Format: {info.get('format') or '(not given)'}", "",
-             "UNITS TO PLAN:" if units else "WEEKS TO PLAN:"]
+             f"Format: {format_words(info.get('format')) or '(not given)'}"]
+    if not follows_breaks(plan):
+        lines.append("College breaks: not followed. Every week has class; there is no week off.")
+    lines += ["", "UNITS TO PLAN:" if units else "WEEKS TO PLAN:"]
     each = units and bool((plan.get("options") or {}).get("lesson_each_week"))
     for w in slots(plan):
         fixed = f'  FIXED topic: "{w["topic"]}"' if w.get("topic") and w.get("topic_source") in FIXED_TOPICS else ""
@@ -1626,9 +1750,17 @@ def _info_lines(plan: dict) -> str:
     pairs = [("Course", f"{info.get('code') or ''} {info.get('title') or ''}".strip()),
              ("Section", info.get("section")), ("Term", info.get("term")),
              ("Dates", f"{info.get('start')} to {info.get('end')}"),
-             ("Format", info.get("format")), ("Instructor", info.get("instructor")),
+             ("Format", format_words(info.get("format"))), ("Instructor", info.get("instructor")),
              ("Instructor email", info.get("email")), ("Textbook and materials", info.get("textbook"))]
-    return "\n".join(f"{k}: {v if v else '[not given: leave a bracketed placeholder]'}" for k, v in pairs)
+    out = "\n".join(f"{k}: {v if v else '[not given: leave a bracketed placeholder]'}" for k, v in pairs)
+    if not follows_breaks(plan):
+        out += "\n" + BREAKS_NOT_FOLLOWED
+    return out
+
+
+BREAKS_NOT_FOLLOWED = ("College breaks: not followed. This section runs straight through the term and does "
+                       "not take the college's campus breaks, so do not add campus holidays or a week off "
+                       "to the schedule or the dates.")
 
 
 def _grading(plan: dict, items: list[dict]) -> str:
@@ -1823,7 +1955,9 @@ def status(app, cid) -> dict:
             "levels": [{k: lv[k] for k in ("id", "label", "blurb", "options")} for lv in LEVELS],
             "looks": list(generate.LOOKS), "template": template_info(app),
             "default_points": DEFAULT_POINTS, "piece_words": PIECE_WORDS, "all_weeks": ALL_WEEKS,
-            "level_units": LEVEL_UNIT_WORDS, "formats": term_formats(None)}
+            "level_units": LEVEL_UNIT_WORDS, "formats": term_formats(None),
+            "how_meets": list(HOW_MEETS), "how_meets_help": HOW_MEETS_HELP, "breaks_help": BREAKS_HELP,
+            "breaks_default": {h: default_follow_breaks(h) for h in ("",) + HOW_MEETS}}
     if not plan:
         return {**base, "plan": None}
     items = planned_items(plan)
@@ -1871,6 +2005,7 @@ def status(app, cid) -> dict:
             "needs_outline": needs_outline(plan), "missing_topics": missing_topics(plan),
             "missing_names": slot_names(plan, missing_topics(plan)),
             "term_note": plan.get("term_note") or "",
+            "follow_breaks": follows_breaks(plan), "term_summary": term_summary(plan),
             "counts": counts, "to_write": counts["planned"] + counts["failed"],
             "minutes": estimate_minutes(counts["planned"] + counts["failed"])}
 
@@ -2124,6 +2259,17 @@ def _module_target(m: dict, recorded_id, by_id: dict, adopted) -> tuple[dict | N
     return recorded, False, None
 
 
+def _claimed(ours: dict, planned_modules: list[dict]) -> set[str]:
+    """Ids of modules this tool made that another of the plan's slots still
+    holds. Such a module is never taken over by name: laid out again (breaks
+    no longer followed, say), "Finals Week (Nov 30 - Dec 3)" can move from
+    week 14 to week 15, and week 14's own module is about to be renamed.
+    Worked out from the record before the send, the same for the dry run and
+    the send."""
+    keys = {m.get("key") for m in planned_modules or []}
+    return {str(v) for k, v in (ours or {}).items() if k in keys}
+
+
 def send_plan(app, cid, client=None, replace_syllabus: bool = False, publish: bool = False) -> dict:
     """What putting the course in Canvas would do. Reads Canvas; writes nothing."""
     client = client or app.content
@@ -2190,6 +2336,7 @@ def send_plan(app, cid, client=None, replace_syllabus: bool = False, publish: bo
     by_name = {(m.get("name") or "").strip(): m for m in existing_mods}
     ours_mods = st.get("buildout_modules") or {}
     by_id = {str(m.get("id")): m for m in existing_mods}
+    claimed = _claimed(ours_mods, manifest["modules"])
     mod_rows = []
     adopted_ids = set()
     in_use = set()                                         # modules the plan will be using
@@ -2200,7 +2347,8 @@ def send_plan(app, cid, client=None, replace_syllabus: bool = False, publish: bo
             released.append((m["key"], gone_from))
         if mine is not None:
             action = "rename" if (mine.get("name") or "").strip() != m["name"] else "keep"
-        elif m["name"] in by_name and manifest.get("reuse_names", True):
+        elif m["name"] in by_name and manifest.get("reuse_names", True) \
+                and str(by_name[m["name"]].get("id")) not in claimed:
             action = "use"                                  # same name already there: add to it
         else:
             action = "create"
@@ -2418,6 +2566,7 @@ def merge_modules(client, cid, manifest: dict, state: dict, publish: bool, log=N
     """
     log = quiet_log(log)
     mine = state.setdefault("buildout_modules", {})
+    claimed = _claimed(mine, manifest.get("modules") or [])
     adopted = [str(x) for x in state.get("buildout_adopted") or []]
     existing = sorted(client.modules(cid, include_items=True), key=lambda m: int(m.get("position") or 0))
     by_id = {str(m.get("id")): m for m in existing}
@@ -2440,7 +2589,8 @@ def merge_modules(client, cid, manifest: dict, state: dict, publish: bool, log=N
         if mod is not None and (mod.get("name") or "").strip() != name:
             client.update_module(cid, mod["id"], name=name)
             action = "renamed"
-        elif mod is None and name in by_name and manifest.get("reuse_names", True):
+        elif mod is None and name in by_name and manifest.get("reuse_names", True) \
+                and str(by_name[name].get("id")) not in claimed:
             mod = by_name[name]
             action = "used"
         elif mod is None:
@@ -2640,4 +2790,5 @@ __all__ = ["LEVELS", "PIECES", "canvas_facts", "slots", "slot_key", "slot_of", "
            "calendar_rows", "term_formats", "suggest_format", "section_of", "format_of", "new_plan", "edit_plan", "status", "outline", "write", "send_plan",
            "send", "merge_modules", "term_weeks", "planned_items", "modules", "add_material",
            "remove_material", "extract_text", "set_template", "clear_template", "template_info",
-           "discard", "to_manifest", "relevant"]
+           "discard", "to_manifest", "relevant", "HOW_MEETS", "meets_like", "default_follow_breaks",
+           "follows_breaks", "term_summary"]

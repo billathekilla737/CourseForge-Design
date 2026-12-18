@@ -3,7 +3,9 @@
     GET  course                 the plan, its pieces and what is known about the course, the
                                 college calendar's term formats and format_suggested
     POST course/start           {start, end|weeks, weeks_count, format_id, by, units,
-                                 unit_weeks, lesson_each_week, level, title, ...}  make or remake the plan
+                                 unit_weeks, lesson_each_week, level, title, format,
+                                 follow_breaks, follow_breaks_chosen, ...}  make or remake the plan;
+                                changing follow_breaks lays the term out again, like a date
     POST course/plan            {weeks: [...], points, look}           the designer's outline edits
     POST course/material        {name, data: base64 | text}            add something the instructor brought
     POST course/material/remove {id}

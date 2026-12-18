@@ -114,5 +114,14 @@
 
 @media print{.boSteps,.boPanel .bdActs,.boActs{display:none}}
 
+/* How it meets, with its help under it, and the college's breaks toggle. */
+.boLbl{text-transform:uppercase;letter-spacing:.04em}
+.boMeets #boFormatSaid:empty{display:none}
+.boBreaks{max-width:86ch;padding:10px 12px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel)}
+.boBreaks .tick{color:var(--ink);font-size:13px;font-weight:650}
+.boBreaks .tick input:focus-visible,#dt_follow:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.boBreaks .callout{margin:4px 0 0;font-weight:400}
+.boBreaks [hidden]{display:none}   /* .bdField and .tick set display, which beats [hidden] */
+
 .boExtra{margin:0 0 16px}
 .boExtra:empty{display:none}

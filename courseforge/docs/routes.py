@@ -3,7 +3,12 @@
     /api/a11y/{cid}/<kind>/state                 GET   items with state, counts, needs
     /api/a11y/{cid}/<kind>/list                  POST  refresh the file list      (job)
     /api/a11y/{cid}/<kind>/fetch                 POST  {file_ids?, pattern?}      (job) download + scan
-    /api/a11y/{cid}/<kind>/describe              POST  {file_ids?}                (job) alt text via Claude
+    /api/a11y/{cid}/<kind>/describe              POST  {file_ids?}                (stoppable job) drafts from Claude
+    /api/a11y/{cid}/<kind>/review?filter=        GET   every flagged picture, its draft and state
+    /api/a11y/{cid}/<kind>/review                POST  {file_id, key, action, text?, note?} a person decides
+    /api/docs/bad-descriptions                   GET   {count, folder} examples kept on this computer
+    /api/docs/bad-descriptions/open              POST  show that folder
+    /api/docs/bad-descriptions/zip               GET   the examples as one zip
     /api/a11y/{cid}/<kind>/fixes                 POST  {file_id, fixes}           save a person's edits
     /api/a11y/{cid}/<kind>/push                  POST  {file_ids?, apply, confirm} (job) dry run / upload
     /api/a11y/{cid}/<kind>/restore               POST  {file_ids?, confirm}       (job) originals back
@@ -124,7 +129,43 @@ def _register(kind: gateway.Kind) -> None:
             out = _describe.describe(req.app, cid, kind, ids, log)
             out["state"] = gateway.state(req.app, cid, kind)
             return out
+        # Started here so Stop is offered: it runs in batches, each saved as
+        # drafts, and checks for Stop between them.
+        jobs = getattr(req.app, "jobs", None)
+        if jobs is not None and hasattr(jobs, "start"):
+            return {"job": jobs.start(f"docs.{kind.id}.describe", job,
+                                      key=f"docs.{kind.id}.describe.{cid}", cancellable=True)}
         return req.job(f"docs.{kind.id}.describe", job)
+
+    @route("GET", f"{base}/review", area="docs")
+    def review_list(req):
+        """Every flagged picture, for the one-at-a-time review screen."""
+        if not kind.has_alt:
+            raise HTTPError(400, f"{kind.label} has no pictures to review.")
+        from . import review
+        return review.office_review(req.app, req.params["cid"], kind, req.q("filter") or None)
+
+    @route("POST", f"{base}/review", area="docs")
+    def review_decide(req):
+        """{file_id, key, action: accept|edit|decoration|skip|report, text?, note?}.
+        Saved on this computer only; nothing is uploaded."""
+        if not kind.has_alt:
+            raise HTTPError(400, f"{kind.label} has no pictures to review.")
+        from . import review
+        body = req.body or {}
+        fid, key, action = body.get("file_id"), body.get("key"), str(body.get("action") or "")
+        if fid in (None, "") or key in (None, ""):
+            raise HTTPError(400, "Say which picture: file_id and key.")
+        if action not in ("accept", "edit", "decoration", "skip", "report"):
+            raise HTTPError(400, "action is accept, edit, decoration, skip or report.")
+        try:
+            return review.office_decide(req.app, req.params["cid"], kind, str(fid), str(key),
+                                        action, str(body.get("text") or ""),
+                                        str(body.get("note") or ""))
+        except FileNotFoundError as exc:
+            raise HTTPError(404, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPError(400, str(exc)) from None
 
     @route("POST", f"{base}/fixes", area="docs")
     def fixes(req):
@@ -266,3 +307,29 @@ def _class_help() -> dict:
 
 for _kind in gateway.KINDS.values():
     _register(_kind)
+
+
+# ------------------------------------------------------ bad descriptions
+# Examples a designer reported, kept on this computer for the developer.
+# Shared by Word, PowerPoint and PDFs. Nothing here sends anything anywhere.
+
+@route("GET", "/api/docs/bad-descriptions", area="docs")
+def bad_descriptions(req):
+    from . import review
+    return review.bad_summary(req.app)
+
+
+@route("POST", "/api/docs/bad-descriptions/open", area="docs")
+def bad_descriptions_open(req):
+    from . import review
+    return review.open_bad_folder(req.app)
+
+
+@route("GET", "/api/docs/bad-descriptions/zip", area="docs")
+def bad_descriptions_zip(req):
+    from . import review
+    try:
+        path = review.bad_zip(req.app)
+    except FileNotFoundError as exc:
+        raise HTTPError(404, str(exc)) from None
+    return FileResponse(path, "application/zip", download=True)
