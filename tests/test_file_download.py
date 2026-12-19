@@ -84,6 +84,102 @@ class RedirectChain(unittest.TestCase):
         self.assertIn("login", str(caught.exception))
 
 
+PDF = b"%PDF-1.7\n" + b"x" * 64
+
+
+class ACourseFileOnAnotherPartOfCanvas(unittest.TestCase):
+    """download_file, which the PDF, Word and PowerPoint areas use.
+
+    A file that lives on another part of Canvas (its id reads 1613~113236383)
+    takes one more redirect than usual, and that extra stop is ON Canvas, so it
+    needs the token again. Following one hop only reported it as "Not allowed:
+    HTTP 302 from /files/1613~113236383/download"."""
+    FIRST = CANVAS + "/files/113236383/download?download_frd=1&verifier=abc"
+    SHARD = CANVAS + "/files/1613~113236383/download?download_frd=1&verifier=abc"
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        self.tmp = Path(tempfile.mkdtemp(prefix="cf-shard-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.client = CanvasClient(CANVAS, "token", scope="content")
+        self.seen = []
+
+    def chain(self, steps):
+        """steps: {url: next url, bytes, or an exception}."""
+        def open_url(url, use_token, timeout, cookies=None):
+            self.seen.append((url, use_token))
+            nxt = steps[url]
+            if isinstance(nxt, BaseException):
+                raise nxt
+            if isinstance(nxt, bytes):
+                return _Resp(nxt, "application/pdf")
+            return _raise(_redirect(url, nxt))
+        self.client._open_url = open_url
+
+    def test_the_extra_stop_on_canvas_is_followed_with_the_token(self):
+        self.chain({self.FIRST: self.SHARD, self.SHARD: INST, INST: S3, S3: REGIONAL, REGIONAL: PDF})
+        dest = self.client.download_file(self.FIRST, self.tmp / "original.pdf", len(PDF))
+        self.assertEqual(dest.read_bytes(), PDF)
+        self.assertEqual([u for u, _t in self.seen], [self.FIRST, self.SHARD, INST, S3, REGIONAL])
+        self.assertEqual([t for _u, t in self.seen], [True, True, False, False, False],
+                         "the token goes on the Canvas stops and nowhere else")
+
+    def test_the_usual_one_redirect_still_works(self):
+        self.chain({self.FIRST: INST, INST: PDF})
+        dest = self.client.download_file(self.FIRST, self.tmp / "original.pdf", len(PDF))
+        self.assertEqual(dest.read_bytes(), PDF)
+        self.assertEqual(self.seen, [(self.FIRST, True), (INST, False)])
+
+    def test_a_redirect_to_somewhere_that_is_not_a_canvas_file_host_is_refused(self):
+        from courseforge.canvas_files import DownloadError
+        self.chain({self.FIRST: "https://files.elsewhere.example/x"})
+        with self.assertRaises(DownloadError) as cm:
+            self.client.download_file(self.FIRST, self.tmp / "original.pdf")
+        self.assertEqual((cm.exception.cls, cm.exception.reason), ("denied", "redirect"))
+        self.assertTrue(all(u == self.FIRST for u, _t in self.seen), "nothing was sent to the other host")
+        self.assertFalse((self.tmp / "original.pdf").exists())
+
+    def test_a_redirect_to_the_sign_in_page_says_so(self):
+        from courseforge.canvas_files import DownloadError, classify_failure
+        self.chain({self.FIRST: CANVAS + "/login/canvas"})
+        with self.assertRaises(DownloadError) as cm:
+            self.client.download_file(self.FIRST, self.tmp / "original.pdf")
+        self.assertEqual((cm.exception.cls, cm.exception.reason), ("denied", "login"))
+        self.assertIn("sign in", classify_failure(cm.exception, "file", ".pdf")["sentence"])
+        self.assertFalse(any("/login" in u for u, _t in self.seen), "the sign-in page was never asked for")
+
+    def test_a_redirect_on_canvas_still_has_to_pass_the_content_policy(self):
+        from courseforge.canvas_files import DownloadError
+        self.chain({self.FIRST: CANVAS + "/api/v1/courses/1/users"})
+        with self.assertRaises(DownloadError) as cm:
+            self.client.download_file(self.FIRST, self.tmp / "original.pdf")
+        self.assertEqual(cm.exception.cls, "denied")
+        self.assertTrue(all(u == self.FIRST for u, _t in self.seen), "the token never went to a people endpoint")
+
+    def test_a_circle_and_an_endless_chain_both_stop(self):
+        from courseforge.canvas_files import DownloadError
+        self.chain({self.FIRST: self.SHARD, self.SHARD: self.FIRST})
+        with self.assertRaises(DownloadError) as cm:
+            self.client.download_file(self.FIRST, self.tmp / "original.pdf")
+        self.assertEqual(cm.exception.reason, "redirect_loop")
+        steps = {self.FIRST: INST + "&n=0"}
+        for n in range(12):
+            steps[INST + "&n=%d" % n] = INST + "&n=%d" % (n + 1)
+        self.seen.clear()
+        self.chain(steps)
+        with self.assertRaises(DownloadError):
+            self.client.download_file(self.FIRST, self.tmp / "original.pdf")
+        self.assertLessEqual(len(self.seen), 2 * (self.client.MAX_HOPS + 1))     # both tries, bounded
+
+    def test_a_redirect_nobody_could_follow_no_longer_reads_as_locked_or_hidden(self):
+        from courseforge.canvas_files import _sentence
+        said = _sentence("denied", "redirect", "file", ".pdf")
+        self.assertNotIn("locked", said)
+        self.assertIn("never arrived", said)
+
+
 def _raise(exc):
     raise exc
 

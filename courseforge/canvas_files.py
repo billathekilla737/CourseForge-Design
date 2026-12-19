@@ -78,6 +78,13 @@ def _sentence(cls: str, reason: str, where: str, ext: str = "") -> str:
         return ("Canvas did not accept this app's Canvas token: it has expired or was "
                 "replaced. Set the token again with the Canvas token button at the top of "
                 "the app, then try again. Nothing is wrong with the course.")
+    if cls == DENIED and reason == "login":
+        return ("Canvas asked this account to sign in instead of sending this file, so it was "
+                "not downloaded. Open the file in Canvas to check this account can see it.")
+    if cls == DENIED and reason == "redirect":
+        return ("Canvas passed this download on to another address and the file never arrived. "
+                "Try again; if it keeps happening, the file may be stored somewhere this app "
+                "does not follow: send the line below to whoever looks after this app.")
     if cls == DENIED:
         if where == "list":
             return ("Canvas would not let this account open the course's Files area, so no "
@@ -457,6 +464,71 @@ class FilesOps:
         return list(self.paged(f"/folders/{folder_id}/files"))
 
     # ------------------------------------------------------------ download
+    MAX_HOPS = 5
+
+    def _open_following(self, url: str, use_token: bool, timeout: int):
+        """Open a file link and follow its redirects by hand, up to five.
+
+        A Canvas download link does not answer with the file. It redirects to
+        the file service, which may redirect to storage, which may redirect
+        once more to a regional bucket; and a file that lives on another part
+        of Canvas (its id reads like 1613~113236383) is first redirected to
+        that address ON Canvas, which needs the token again. Following only
+        one hop reported such a file as "not allowed".
+
+        Three rules hold on every hop:
+          * the token goes only on a request to the Canvas host itself;
+          * a hop on the Canvas host must pass the content policy;
+          * a redirect may only lead to Canvas or one of its file hosts, and
+            never to a sign-in page.
+        """
+        from .canvas import _keep_cookies          # here: canvas.py imports this module
+        redirects = (301, 302, 303, 307, 308)
+        allowed_hosts = getattr(self, "allowed_hosts", None)
+        target = url
+        cookies: dict = {}
+        seen: set[str] = set()
+        for hop in range(self.MAX_HOPS + 1):
+            if target in seen:
+                raise DownloadError(BUSY, "redirect_loop", "Canvas sent the download round in a circle "
+                                    f"at {short_url(target) or _host(target)}")
+            seen.add(target)
+            on_canvas = canvas_policy.same_host(self.base, target)
+            if hop:
+                if not canvas_policy.file_url_allowed(target, self.base, allowed_hosts):
+                    raise DownloadError(DENIED, "redirect", "Canvas sent the download to "
+                                        f"{_host(target) or 'an address'} which is not one of its file hosts")
+                path = (urllib.parse.urlsplit(target).path or "").lower()
+                if on_canvas and (path == "/login" or path.startswith("/login/")):
+                    raise DownloadError(DENIED, "login", "Canvas asked this account to sign in "
+                                        "instead of sending the file")
+                if on_canvas:
+                    canvas_policy.check_scope(self.scope, "GET", target)
+            try:
+                resp = self._open_url(target, bool(use_token and on_canvas), timeout, cookies)
+            except urllib.error.HTTPError as exc:
+                loc = (exc.headers.get("Location") or "").strip() if exc.code in redirects else ""
+                if not loc or hop >= self.MAX_HOPS:
+                    raise
+                _keep_cookies(exc.headers, target, cookies)
+                target = urllib.parse.urljoin(target, loc)
+                continue
+            code = getattr(resp, "status", None) or 200
+            if code in redirects:                      # an opener that hands the 3xx back
+                loc = (resp.headers.get("Location") or "").strip()
+                try:
+                    if not loc or hop >= self.MAX_HOPS:
+                        raise DownloadError(BUSY, "redirect", f"HTTP {code} with nowhere to go from "
+                                            f"{short_url(target) or _host(target)}")
+                    _keep_cookies(resp.headers, target, cookies)
+                finally:
+                    resp.close()
+                target = urllib.parse.urljoin(target, loc)
+                continue
+            return resp
+        raise DownloadError(BUSY, "redirect_loop", "Canvas redirected the download more than "
+                            f"{self.MAX_HOPS} times")
+
     def download_file(self, url: str, dest: Path, expect_size: int | None = None) -> Path:
         """Fetch a Canvas file URL to `dest`, atomically, verifying the byte count.
 
@@ -481,20 +553,17 @@ class FilesOps:
                                 f"{FILE_LIMIT // (1024 * 1024)} MB limit", dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".part")
-        if canvas_policy.same_host(self.base, url):
+        on_canvas = canvas_policy.same_host(self.base, url)
+        if on_canvas:
             canvas_policy.check_scope(self.scope, "GET", url)
-        attempts = [False] + ([True] if canvas_policy.same_host(self.base, url) else [])
+        # With the token first when the link is on Canvas: without it Canvas
+        # may answer with its sign-in page. The token is only ever put on a
+        # request to the Canvas host itself (see _open_following).
+        attempts = [True, False] if on_canvas else [False]
         last: BaseException | None = None
         for use_token in attempts:
             try:
-                try:
-                    resp = self._open_url(url, use_token, max(self.timeout, 300))
-                except urllib.error.HTTPError as exc:
-                    loc = exc.headers.get("Location") if exc.code in (301, 302, 303, 307, 308) else ""
-                    if use_token and loc:
-                        resp = self._open_url(loc, False, max(self.timeout, 300))
-                    else:
-                        raise
+                resp = self._open_following(url, use_token, max(self.timeout, 300))
                 with resp:
                     declared = resp.headers.get("Content-Length")
                     if limit and declared and declared.isdigit() and int(declared) > limit:
