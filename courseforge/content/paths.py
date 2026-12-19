@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from .. import fsutil
 
 
 # Set by content.routes.install so a draft save also copies to Canvas user files.
@@ -66,7 +67,7 @@ class BuildDir:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
+        fsutil.replace(tmp, path)
         return path
 
     # -------------------------------------------------------------- drafts

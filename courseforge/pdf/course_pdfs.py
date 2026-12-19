@@ -52,6 +52,7 @@ from pathlib import Path
 
 from .. import canvas_files, llm, style, tools
 from . import fastlane as engine
+from .. import fsutil
 
 AREA = "pdf"
 MAX_ALT = 110
@@ -128,7 +129,7 @@ def write_json(path, data) -> None:
     tmp = path.with_name(path.name + ".part")
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=1, ensure_ascii=False)
-    os.replace(tmp, path)
+    fsutil.replace(tmp, path)
 
 
 def workdir(app, cid) -> Path:

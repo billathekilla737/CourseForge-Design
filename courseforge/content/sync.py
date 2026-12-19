@@ -60,6 +60,7 @@ from pathlib import Path
 
 from .. import statesync
 from .paths import BuildDir
+from .. import fsutil
 
 FORMAT = 2
 JSON_FILES = ("state.json", "manifest.json", "rubrics.json")
@@ -311,7 +312,7 @@ def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    fsutil.replace(tmp, path)
 
 
 def _apply_buildout(build: BuildDir, section) -> None:

@@ -38,6 +38,7 @@ from typing import Any, Callable
 
 from .. import canvas_files
 from ..canvas_files import file_ext
+from .. import fsutil
 
 AREA = "docs"
 
@@ -457,7 +458,7 @@ def write_json(path: Path, data) -> None:
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=1, ensure_ascii=False)
-    tmp.replace(path)
+    fsutil.replace(tmp, path)
 
 
 def sha_of(data) -> str:

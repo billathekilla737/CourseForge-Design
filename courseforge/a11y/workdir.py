@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import restyle
+from .. import fsutil
 
 AREA = "a11y"
 LOOKS = restyle.LOOKS
@@ -116,7 +117,7 @@ def _write_json(path: Path, data) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=1, ensure_ascii=False)
-    tmp.replace(path)
+    fsutil.replace(tmp, path)
 
 
 def load_manifest(wd) -> dict | None:

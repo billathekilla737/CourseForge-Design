@@ -313,6 +313,120 @@ class TheSearch(Base):
             self.assertIn(want, seen)
 
 
+class AnInstructorByNameAndTerm(Base):
+    """'Brian Donegan Fall 2026' found nothing, though he taught three sections
+    that term. The whole line went to Canvas as a name, and 'Fall 2026' is in
+    nobody's name. Three more ways it could miss are closed here too."""
+
+    COURSES = [
+        {"id": 734704, "name": "202630 DDT 2153 06A Civil Planning and Design (Online)", "course_code": "DDT 2153",
+         "term": {"name": "Fall 2026 (MSVCC)"}, "teachers": [{"display_name": "Brian Donegan"}]},
+        {"id": 735206, "name": "202630 DDT 2623 06A Architectural Design II (Online)", "course_code": "DDT 2623",
+         "term": {"name": "Fall 2026 (MSVCC)"}, "teachers": [{"display_name": "Brian Donegan"}]},
+        {"id": 735489, "name": "202630 DDT 1163 06A Engineering Graphics (Online)", "course_code": "DDT 1163",
+         "term": {"name": "Fall 2026 (MSVCC)"}, "teachers": [{"display_name": "Brian Donegan"}]},
+        {"id": 701001, "name": "202530 DDT 1163 06A Engineering Graphics (Online)", "course_code": "DDT 1163",
+         "term": {"name": "Fall 2025 (MSVCC)"}, "teachers": [{"display_name": "Brian Donegan"}]},
+    ]
+
+    def canvas(self, answer, accounts=None):
+        """answer(search, by, ends_after) -> courses."""
+        client = self.app.client
+        asked = []
+
+        def account_courses(account_id, search, by="course", limit=25, ends_after=None):
+            asked.append((account_id, search, by, ends_after))
+            return [dict(c) for c in answer(search, by, ends_after)]
+        client.account_courses = account_courses
+        if accounts is not None:
+            client.admin_accounts = lambda: accounts
+        return asked
+
+    def by_teacher(self, name="brian donegan"):
+        return lambda search, by, after: self.COURSES if by == "teacher" and search.lower() == name else []
+
+    def search(self, q, **kw):
+        from datetime import date
+        from unittest import mock
+        from courseforge import terms
+        real = terms.current_code
+        with mock.patch.object(terms, "current_code", lambda today=None: real(today or date(2026, 12, 18))):
+            return hub.search_courses(self.app, q, **kw)
+
+    def test_the_term_typed_with_the_name_is_read_as_the_term(self):
+        asked = self.canvas(self.by_teacher())
+        out = self.search("Brian Donegan Fall 2026")
+        self.assertEqual(sorted(c["id"] for c in out["courses"]), [734704, 735206, 735489])
+        self.assertEqual((out["q"], out["term"], out["term_from_query"]), ("Brian Donegan", "202630", True))
+        self.assertTrue(all(a[1] == "Brian Donegan" for a in asked), "Canvas was asked for the name alone")
+        self.assertIn("Looking in Fall 2026", out["notes"][0])
+        for typed in ("fall 2026 Brian Donegan", "Brian Donegan, Fall 26", "Brian Donegan fall'26"):
+            self.canvas(self.by_teacher())
+            self.assertEqual(len(self.search(typed)["courses"]), 3, typed)
+
+    def test_how_a_term_is_read_out_of_a_line(self):
+        from courseforge import terms
+        self.assertEqual(terms.from_text("Brian Donegan Fall 2026"), ("202630", "Brian Donegan"))
+        self.assertEqual(terms.from_text("spring 27 Rivers"), ("202710", "Rivers"))
+        self.assertEqual(terms.from_text("Summer 2026 BIO 1134"), ("202620", "BIO 1134"))
+        self.assertEqual(terms.from_text("Autumn 2026 Lee"), ("202630", "Lee"))
+        self.assertEqual(terms.from_text("202630 DDT 2153"), ("202630", "202630 DDT 2153"))   # a code stays in
+        self.assertEqual(terms.from_text("Brian Donegan"), (None, "Brian Donegan"))
+        self.assertEqual(terms.from_text("Fall Prevention"), (None, "Fall Prevention"))       # no year, no term
+        self.assertEqual(terms.from_text("Springfield 2026"), (None, "Springfield 2026"))
+
+    def test_a_term_and_nothing_else_asks_for_a_name(self):
+        from courseforge.routing import HTTPError
+        with self.assertRaises(HTTPError) as cm:
+            self.search("Fall 2026")
+        self.assertIn("as well as the term", str(cm.exception))
+
+    def test_a_course_code_in_the_line_sets_the_term_so_its_own_course_is_not_filtered_out(self):
+        self.canvas(lambda search, by, after: [self.COURSES[3]] if by == "course" and "202530" in search else [])
+        out = self.search("202530 DDT 1163")
+        self.assertEqual([c["id"] for c in out["courses"]], [701001])
+
+    def test_when_canvas_leaves_it_out_by_date_it_is_asked_again_and_kept_to_the_term_here(self):
+        """Canvas's term dates are not dependable: a Fall term can carry an end date in the past."""
+        answer = lambda search, by, after: ([] if after else (self.COURSES if by == "teacher" else []))  # noqa: E731
+        asked = self.canvas(answer)
+        out = self.search("Brian Donegan", term="202630")
+        self.assertEqual(sorted(c["id"] for c in out["courses"]), [734704, 735206, 735489])   # not the 2025 one
+        self.assertEqual([a[3] for a in asked], ["2026-08-01", "2026-08-01", None, None])
+
+    def test_a_name_canvas_holds_differently_is_still_found_and_a_namesake_is_not(self):
+        held = [dict(c, teachers=[{"display_name": "Donegan, Brian K."}]) for c in self.COURSES[:3]]
+        other = {"id": 800001, "name": "202630 NUR 1113 01 Nursing I", "course_code": "NUR 1113",
+                 "teachers": [{"display_name": "Mary Donegan"}]}
+        asked = self.canvas(lambda search, by, after: held + [other]
+                            if by == "teacher" and search.lower() == "donegan" else [])
+        out = self.search("Brian Donegan", term="202630")
+        self.assertEqual(sorted(c["id"] for c in out["courses"]), [734704, 735206, 735489])
+        self.assertEqual(asked[-1][1:3], ("donegan", "teacher"))
+
+    def test_a_sub_account_is_not_searched_twice_and_more_than_five_accounts_are_reached(self):
+        accounts = [{"id": 46, "name": "CareerTech-HC"}, {"id": 198, "name": "DDT", "parent_account_id": 46}] + \
+                   [{"id": 300 + n, "name": "Campus %d" % n} for n in range(6)]
+        asked = self.canvas(lambda search, by, after: [], accounts=accounts)
+        self.search("Brian Donegan", term="all")
+        seen = {a[0] for a in asked}
+        self.assertNotIn(198, seen, "its parent's search already covers it")
+        self.assertEqual(seen, {46, 300, 301, 302, 303, 304, 305})
+
+    def test_finding_nothing_says_what_was_looked_for_and_where(self):
+        self.canvas(lambda search, by, after: [],
+                    accounts=[{"id": 46, "name": "CareerTech-HC"}])
+        out = self.search("Brian Donegan Fall 2026")
+        said = " ".join(out["notes"])
+        self.assertIn('Nothing in Fall 2026 matches "Brian Donegan".', said)
+        self.assertIn("Looked in your own courses and in CareerTech-HC, by course name and by teacher.", said)
+        self.assertEqual(out["courses"], [])
+
+    def test_a_course_id_and_a_link_are_never_read_as_a_term(self):
+        out = self.search("202630")                                   # all digits: a course id
+        self.assertFalse(out.get("term_from_query"))
+
+
 class CanIChangeThisCourse(Base):
     """The demo: "Apply to Canvas" failed on a course the designer could not
     edit, after the work was done. Canvas is asked when the course is opened."""

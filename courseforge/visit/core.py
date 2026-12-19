@@ -21,6 +21,7 @@ from ..a11y.workdir import load_manifest, workdir as a11y_workdir
 from ..docs import gateway
 from ..docs import review as docs_review
 from ..pdf import course_pdfs
+from .. import fsutil
 
 MAX_ALT = 110
 OFFICE = ("pptx", "docx")
@@ -56,7 +57,7 @@ def _write(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    fsutil.replace(tmp, path)
 
 
 def _n(n: int, one: str, many: str | None = None) -> str:

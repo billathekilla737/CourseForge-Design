@@ -315,11 +315,22 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
     mattered were somewhere in the pile or cut off the end of it. A course id
     or a pasted link names one course outright and is never filtered."""
     q = (q or "").strip()
-    if len(q) < 2 and not q.isdigit():
-        raise HTTPError(400, "Type at least two letters of a course name, code or teacher.")
+    typed = q
     term = (term or TERM_CURRENT).strip().lower()
     if term not in (TERM_CURRENT, TERM_ALL) and terms.parse_code(term) != term:
         term = TERM_CURRENT
+    # "Brian Donegan Fall 2026": the term is read out of what was typed. Sent
+    # to Canvas whole it matched nothing, because "Fall 2026" is in nobody's
+    # name. A link or a bare course id is left exactly as typed.
+    said_term = None
+    if not q.isdigit() and not course_from_link(app, q):
+        said_term, rest = terms.from_text(q)
+        if said_term:
+            if len(rest) < 2:
+                raise HTTPError(400, "Type a course name, code or teacher's name as well as the term.")
+            q, term = rest, said_term
+    if len(q) < 2 and not q.isdigit():
+        raise HTTPError(400, "Type at least two letters of a course name, code or teacher.")
     now = terms.current_code()
     # Asked of Canvas as well as checked here: the limit on how many courses
     # come back is spent on the ones that can match, not on 2019.
@@ -383,29 +394,70 @@ def search_courses(app, q: str, term: str = TERM_CURRENT) -> dict:
                      "not administer a sub-account, so Canvas's own course search "
                      "is not available to it; open someone else's course by its "
                      "Canvas course id.")
-    for account in accounts[:5]:
-        for by in ("course", "teacher"):
-            try:
-                for c in app.client.account_courses(
-                        account["id"], q, by=by, ends_after=ends_after,
-                        # More than will be shown when a term is being kept to: Canvas's
-                        # own term dates are often a year off, so last year's sections
-                        # come back too and must not use up the places.
-                        limit=SEARCH_LIMIT if term == TERM_ALL else SEARCH_LIMIT * 4):
-                    add(_row(c, f"account:{by}"))
-            except Exception as exc:  # noqa: BLE001
-                notes.append(f"{account.get('name') or account['id']}: {str(exc).splitlines()[0][:160]}")
+    # A sub-account's courses are already in its parent's search: asking both
+    # spends the calls twice. Twelve accounts is more than any designer holds.
+    ids = {str(a.get("id")) for a in accounts}
+    searched = [a for a in accounts if str(a.get("parent_account_id") or "") not in ids][:12]
+    failed: set = set()
+
+    def sweep(text, after, bys=("course", "teacher"), keep=None):
+        for account in searched:
+            for by in bys:
+                try:
+                    for c in app.client.account_courses(
+                            account["id"], text, by=by, ends_after=after,
+                            # More than will be shown when a term is being kept to: Canvas's
+                            # own term dates are often a year off, so last year's sections
+                            # come back too and must not use up the places.
+                            limit=SEARCH_LIMIT if term == TERM_ALL else SEARCH_LIMIT * 4):
+                        row = _row(c, f"account:{by}")
+                        if keep is None or keep(row):
+                            add(row)
+                except Exception as exc:  # noqa: BLE001
+                    line = f"{account.get('name') or account['id']}: {str(exc).splitlines()[0][:160]}"
+                    if line not in failed:
+                        failed.add(line)
+                        notes.append(line)
+
+    sweep(q, ends_after)
+    if searched and not out and ends_after:
+        # Canvas left out by date what the term code says belongs: its term
+        # dates are not dependable (see terms.py). Asked again with no date;
+        # the term is still kept to here, by each course's own code.
+        sweep(q, None)
+    words = [w for w in re.split(r"[\s,]+", q.lower()) if len(w) >= 2]
+    if searched and not out and len(words) >= 2:
+        # A full name Canvas holds differently ("Donegan, Brian", a middle
+        # initial): look for the longest word as a teacher and keep the courses
+        # whose teachers' names carry every word typed.
+        def all_words(row):
+            names = " ".join(row.get("teachers") or []).lower()
+            return all(w in names for w in words)
+        sweep(max(words, key=len), None, bys=("teacher",), keep=all_words)
     # Newest term first, then by name: the order a person scans for "this fall's".
     rows = sorted(out.values(), key=lambda r: (-(r.get("term_sort") if isinstance(r.get("term_sort"), int)
                                                  else terms.OTHER_SORT), str(r.get("title") or r.get("name") or "").lower()))
+    where = ""
+    if searched:
+        names = [str(a.get("name") or a.get("id")) for a in searched]
+        where = (" Looked in your own courses and in " + _and_words(names[:4])
+                 + (f" and {len(names) - 4} more accounts" if len(names) > 4 else "")
+                 + ", by course name and by teacher.")
+    if said_term:
+        notes.insert(0, f"Looking in {terms.label_for(term)} for \"{q}\": the term was read from what you typed.")
     if term != TERM_ALL and not rows:
         which = "the current or coming terms" if term == TERM_CURRENT else terms.label_for(term)
-        notes.insert(0, f"Nothing in {which} matches. Choose All terms to look further back.")
+        notes.insert(0, f"Nothing in {which} matches \"{q}\"."
+                     + (f" {len(older)} in other terms {'does' if len(older) == 1 else 'do'}: choose All terms "
+                        "to see them." if older else " Choose All terms to look further back.") + where)
+    elif not rows:
+        notes.insert(0, f"Nothing matches \"{q}\"." + where)
     elif term != TERM_ALL and older:
         notes.append(f"{len(older)} from other terms {'is' if len(older) == 1 else 'are'} not shown. "
                      "Choose All terms to see them.")
-    return {"q": q, "courses": rows, "admin": bool(accounts), "notes": notes,
-            "term": term, "terms": term_choices(), "older": len(older)}
+    return {"q": q, "typed": typed, "courses": rows, "admin": bool(accounts), "notes": notes,
+            "term": term, "terms": term_choices(), "older": len(older),
+            "term_from_query": bool(said_term)}
 
 
 # ----------------------------------------------------------------- access

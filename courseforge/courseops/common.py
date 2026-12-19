@@ -14,6 +14,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
+from .. import fsutil
 
 # gate(kind, payload, sentence, detail_rows) -> None, or raises.
 Gate = Callable[[str, Any, str, list | None], None]
@@ -49,7 +50,7 @@ def save_json(path: Path, data) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
-    tmp.replace(path)
+    fsutil.replace(tmp, path)
     return path
 
 

@@ -40,6 +40,28 @@ def parse_code(text: str) -> str | None:
     return match.group(0) if match else None
 
 
+_SEASON_WORDS = {"spring": "10", "summer": "20", "fall": "30", "autumn": "30", "winter": "40"}
+_TERM_WORDS = re.compile(r"\b(spring|summer|fall|autumn|winter)\s*[,']?\s*(20\d{2}|\d{2})\b", re.I)
+
+
+def from_text(text: str) -> tuple[str | None, str]:
+    """A term somebody typed along with what they are looking for.
+
+    "Brian Donegan Fall 2026" is (202630, "Brian Donegan"): the words that
+    name the term are taken out, because Canvas is asked for a name and
+    "Fall 2026" is in nobody's name. A bare code such as 202630 is also read
+    as the term but left in the text: it is part of every course's own name.
+    (None, text) when no term is named."""
+    text = str(text or "")
+    m = _TERM_WORDS.search(text)
+    if m:
+        year = m.group(2)
+        year = year if len(year) == 4 else "20" + year
+        rest = re.sub(r"\s{2,}", " ", (text[:m.start()] + " " + text[m.end():])).strip(" ,;-")
+        return year + _SEASON_WORDS[m.group(1).lower()], rest
+    return parse_code(text), text.strip()
+
+
 def label_for(code: str) -> str:
     year, season = code[:4], code[4:6]
     name = SEASONS.get(season, ("Term " + season, 9))[0]

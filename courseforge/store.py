@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import folders
+from . import fsutil
 
 
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -78,7 +79,7 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)          # atomic-ish: never leave a half-written file
+        fsutil.replace(tmp, path)  # atomic-ish: never leave a half-written file
         return path
 
     def read_text(self, path: Path, default: str = "") -> str:
