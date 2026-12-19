@@ -432,9 +432,17 @@ class _ConcatReader(io.RawIOBase):
 
 class FilesOps:
     # ---------------------------------------------------------------- list
-    def course_files(self, course_id) -> list[dict]:
-        """Every file in the course. Filter on the caller's side (see file_ext)."""
-        return list(self.paged(f"/courses/{course_id}/files"))
+    def course_files(self, course_id, on_progress=None) -> list[dict]:
+        """Every file in the course. Filter on the caller's side (see file_ext).
+        `on_progress(n)` is told how many have arrived so far, a page at a time."""
+        out: list[dict] = []
+        for f in self.paged(f"/courses/{course_id}/files"):
+            out.append(f)
+            if on_progress is not None and len(out) % 50 == 0:
+                on_progress(len(out))
+        if on_progress is not None:
+            on_progress(len(out))
+        return out
 
     def course_documents(self, course_id, exts: set[str] | None = None) -> list[dict]:
         exts = exts or DOC_EXT

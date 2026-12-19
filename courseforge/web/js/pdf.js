@@ -162,7 +162,8 @@
   /* A cheap fingerprint so the poller repaints only when something moved. */
   function signature(st) {
     const c = st.counts || {};
-    return [st.listed_at, st.busy, c.files, c.fetched, c.fixed, c.verified, c.compliant,
+    const reading = S.fileListing && !st.listed_at ? 'reading' + S.fileListing.seen : '';
+    return [st.listed_at, reading, st.busy, c.files, c.fetched, c.fixed, c.verified, c.compliant,
       c.queued, c.not_uploaded, c.uploaded, c.alt_waiting, c.alt_drafts, c.alt_missing,
       (st.alt_items || []).length, (st.census || {}).compliant,
       (st.files || []).filter(r => r.problem).length, noteKey(st)].join('|');
@@ -387,13 +388,18 @@
     if (!rows.length) {
       host.innerHTML = '<div id="pdfEmpty"></div><div id="pdfQueue"></div>';
       const empty = $('#pdfEmpty');
+      // Opening a course reads the file names in the background: say so while it runs.
+      const reading = !st.listed_at && S.fileListing && String(S.fileListing.cid) === String(cid);
       const text = st.listed_at
         ? 'No PDFs in this course. Nothing has been sent to Canvas.'
+        : reading ? 'Reading this course’s file names from Canvas'
+          + (S.fileListing.seen ? ' (' + S.fileListing.seen + ' so far)' : '')
+          + '. They appear here in a moment; there is nothing to press.'
         : 'Refresh file list reads this course’s files from Canvas. Back up and fix '
           + 'then downloads a copy of every PDF and repairs the copies on this computer. '
           + 'Nothing is sent to Canvas.';
       if (has('emptyState')) {
-        const node = emptyState(text, st.listed_at ? null : 'Refresh file list',
+        const node = emptyState(text, (st.listed_at || reading) ? null : 'Refresh file list',
           () => job(cid, 'Refresh file list', '/list', {}));
         empty.replaceChildren(node);
       } else empty.innerHTML = '<div class="empty"><p>' + esc(text) + '</p></div>';

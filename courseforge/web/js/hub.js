@@ -100,6 +100,35 @@
      tabs themselves re-read their state every few seconds, so they follow. */
   const listAsked = {};                      // course id -> when this page last asked
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const inCourse = cid => S.route && String(S.route.courseId) === String(cid);
+
+  /* Progress, where it is already looked for and costs no room: the status
+     line in the header, with a small spinner and a running count. Nothing to
+     click and nothing moves. A screen reader hears it once ("Reading this
+     course's file names from Canvas") and once more when it is done: the
+     spinner and the count are hidden from it, so it is not read out a page
+     at a time. It never writes over a message some other action put there. */
+  function listProgress(cid, st) {
+    const el = $('#status');
+    if (!el || !inCourse(cid)) return;
+    const mine = el.querySelector('.fileListing');
+    if (el.textContent.trim() && !mine) return;              // somebody else's message: left alone
+    const seen = st && st.progress && st.progress.seen;
+    const tail = seen ? ' · ' + seen + ' so far' : '…';
+    if (mine) { mine.querySelector('.flCount').textContent = tail; return; }
+    el.className = 'status';
+    el.innerHTML = '<span class="fileListing"><span class="spin" aria-hidden="true"></span>'
+      + 'Reading this course’s file names from Canvas<span class="flCount" aria-hidden="true">'
+      + esc(tail) + '</span></span>';
+  }
+  function listDone(cid, text, cls) {
+    S.fileListing = null;
+    const el = $('#status');
+    if (!el || !inCourse(cid)) return;
+    if (el.textContent.trim() && !el.querySelector('.fileListing')) return;
+    setStatus(text, cls);
+  }
+
   async function listCourseFiles(cid) {
     if (listAsked[cid] && Date.now() - listAsked[cid] < 60000) return;
     listAsked[cid] = Date.now();
@@ -108,14 +137,24 @@
     catch (err) { listAsked[cid] = 0; return; }
     if (st.busy) { listAsked[cid] = 0; return; }            // a job is running: ask on the next visit
     if (!(st.started || st.running)) return;
-    for (let i = 0; i < 60 && st.running; i++) {
-      await sleep(1500);
+    // The file tabs read this to say "reading the names" in place of "nothing listed yet".
+    S.fileListing = { cid: String(cid), seen: 0 };
+    listProgress(cid, st);
+    for (let i = 0; i < 150 && st.running; i++) {
+      await sleep(600);
       try { st = await api(`/courses/${encodeURIComponent(cid)}/files/list`); }
-      catch (err) { return; }
+      catch (err) { listDone(cid, '', ''); return; }
+      if (S.fileListing) S.fileListing.seen = (st.progress && st.progress.seen) || 0;
+      if (st.running) listProgress(cid, st);
     }
-    if (st.running || st.error || !st.result) return;
+    if (st.running) { listDone(cid, '', ''); return; }
+    if (st.error || !st.result) {
+      // Quiet: the tabs' own Refresh file list says why when it is pressed.
+      listDone(cid, 'The file names could not be read from Canvas just now', 'err');
+      return;
+    }
     const n = st.result.total || 0;
-    setStatus(n === 1 ? '1 file in this course, listed from Canvas'
+    listDone(cid, n === 1 ? '1 file in this course, listed from Canvas'
       : n + ' files in this course, listed from Canvas', 'ok');
     if (!stillHere(cid)) return;
     try {

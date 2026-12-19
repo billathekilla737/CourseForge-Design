@@ -186,6 +186,65 @@ class ItNeverGetsInTheWay(Base):
         self.assertEqual((out["listed"], out["total"]), (2, 6))
 
 
+class Progress(Base):
+    """A big course takes several seconds to list. The page shows how far the
+    read has got, in the status line, with nothing to click."""
+
+    def test_the_count_climbs_while_the_read_runs_and_ends_on_the_total(self):
+        seen = []
+
+        class Counting(Canvas):
+            def course_files(inner, cid, on_progress=None):         # noqa: N805 -- the real client's shape
+                files = Canvas.course_files(inner, cid)
+                for n in (2, 4, len(files)):
+                    on_progress(n)
+                    seen.append(dict(filelist._RUNS[filelist._key(self.app, "101")]["progress"]))
+                return files
+        self.app.content = self.app.client = Counting()
+        self.go()
+        self.assertEqual([p["seen"] for p in seen], [2, 4, 6])
+        self.assertTrue(all(p["stage"] == "files" for p in seen))
+        st = filelist.status(self.app, "101")
+        self.assertEqual((st["running"], st["progress"]["seen"], st["progress"]["stage"]), (False, 6, "saving"))
+
+    def test_a_client_that_cannot_count_is_still_read(self):
+        self.go()                                                    # Canvas above takes no on_progress
+        self.assertEqual(filelist.status(self.app, "101")["progress"]["seen"], 6)
+
+    def test_the_real_client_reports_a_page_at_a_time(self):
+        from courseforge.canvas_files import FilesOps
+
+        class Files(FilesOps):
+            def paged(self, path, **params):
+                return iter([{"id": n} for n in range(120)])
+        said = []
+        out = Files().course_files(7, on_progress=said.append)
+        self.assertEqual(len(out), 120)
+        self.assertEqual(said, [50, 100, 120])
+        self.assertEqual(len(Files().course_files(7)), 120)          # and with nobody listening
+
+    def test_the_page_shows_it_in_the_status_line_and_the_empty_tabs_with_nothing_to_click(self):
+        web = REPO / "courseforge" / "web" / "js"
+        hub = (web / "hub.js").read_text(encoding="utf-8")
+        at = hub.index("function listProgress")
+        block = hub[at:hub.index("async function listCourseFiles")]
+        self.assertIn("$('#status')", block)                         # the line already in the header
+        self.assertIn('class="spin" aria-hidden="true"', block)
+        self.assertIn('class="flCount" aria-hidden="true"', block)   # the count is not read out page by page
+        self.assertIn("left alone", block)                           # never over another action's message
+        self.assertNotIn("<button", block)
+        self.assertNotIn("modal", block.lower())
+        comp = (web / "components.js").read_text(encoding="utf-8")
+        pdf = (web / "pdf.js").read_text(encoding="utf-8")
+        for js in (comp, pdf):
+            self.assertIn("there is nothing to press", js)
+            self.assertIn("S.fileListing", js)
+        self.assertIn("in this course.`", comp)                      # a list that was read and is empty says so
+        css = (REPO / "courseforge" / "web" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("prefers-reduced-motion", css)
+        self.assertIn(".spin,", css[css.index("prefers-reduced-motion"):][:300])   # the spinner stops for them
+
+
 class OnThePage(unittest.TestCase):
     WEB = REPO / "courseforge" / "web" / "js"
 

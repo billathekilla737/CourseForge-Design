@@ -59,13 +59,29 @@ def fresh(app, cid) -> bool:
     return all(a is not None and a < FRESH_S for a in ages)
 
 
-def read_all(app, cid) -> dict:
-    """One read of the course's Files; every list is filled from it."""
+def _course_files(client, cid, tick) -> list:
+    """The course's files, telling `tick` how many have arrived when the
+    client can say (the real one can; a stand-in may not)."""
+    import inspect
+    try:
+        counts = "on_progress" in inspect.signature(client.course_files).parameters
+    except (TypeError, ValueError):
+        counts = False
+    return client.course_files(cid, on_progress=tick) if counts else client.course_files(cid)
+
+
+def read_all(app, cid, progress: dict | None = None) -> dict:
+    """One read of the course's Files; every list is filled from it.
+    `progress` is kept up to date as it goes: {"stage", "seen"}."""
     from ..docs import gateway
     from ..pdf import course_pdfs
     from ..pdf import routes as pdf_routes
-    raw = app.content.course_files(cid)
+    progress = progress if progress is not None else {}
+    progress.update(stage="files", seen=0)
+    raw = _course_files(app.content, cid, lambda n: progress.update(seen=int(n)))
+    progress.update(stage="folders", seen=len(raw))
     folders = gateway.folder_names(app, cid)
+    progress.update(stage="saving")
     kinds = {}
     for kind in gateway.KINDS.values():
         kinds[kind.id] = gateway.store_listing(app, cid, kind, raw, folders)["listed"]
@@ -88,7 +104,8 @@ def status(app, cid) -> dict:
     thread = run.get("thread")
     return {"course_id": str(cid), "running": bool(thread is not None and thread.is_alive()),
             "listed_at": listed_at(app, cid), "fresh": fresh(app, cid),
-            "error": run.get("error") or "", "result": run.get("result")}
+            "error": run.get("error") or "", "result": run.get("result"),
+            "progress": dict(run.get("progress") or {})}
 
 
 def start(app, cid, force: bool = False) -> dict:
@@ -107,11 +124,11 @@ def start(app, cid, force: bool = False) -> dict:
                 return {**_quiet_status(app, cid, run), "started": False, "running": False}
         if _jobs_running(app):
             return {**_quiet_status(app, cid, run), "started": False, "running": False, "busy": True}
-        run = {"error": "", "result": None, "ended": 0.0}
+        run = {"error": "", "result": None, "ended": 0.0, "progress": {"stage": "files", "seen": 0}}
 
         def work():
             try:
-                run["result"] = read_all(app, cid)
+                run["result"] = read_all(app, cid, run["progress"])
             except Exception as exc:  # noqa: BLE001 -- a background read never breaks a page
                 from .. import canvas_files
                 try:
@@ -128,7 +145,8 @@ def start(app, cid, force: bool = False) -> dict:
 
 def _quiet_status(app, cid, run: dict) -> dict:
     return {"course_id": str(cid), "listed_at": listed_at(app, cid), "fresh": fresh(app, cid),
-            "error": run.get("error") or "", "result": run.get("result")}
+            "error": run.get("error") or "", "result": run.get("result"),
+            "progress": dict(run.get("progress") or {})}
 
 
 def wait(app, cid, timeout: float = 30.0) -> None:

@@ -546,7 +546,13 @@
       }).join('')}</div>`;
       if (!gw.items.length) {
         return chips + `<div class="empty"><p>${esc(gw.error ? 'Could not read the state: ' + gw.error
-          : `No ${spec.label || 'items'} listed yet. Refresh the list reads the names from Canvas; nothing is written.`)}</p></div>`;
+          // Opening a course reads the file names in the background: say so
+          // while it runs, and once a list has been read say there are none.
+          : (S.fileListing && String(S.fileListing.cid) === String(spec.courseId) && E.list && spec.listLabel)
+            ? `Reading this course’s file names from Canvas${S.fileListing.seen ? ' (' + S.fileListing.seen + ' so far)' : ''}. They appear here in a moment; there is nothing to press.`
+          : (gw.state && gw.state.listed_at)
+            ? `No ${spec.label || 'items'} in this course.`
+          : `No ${spec.label || 'items'} listed yet. ${spec.listLabel || 'Refresh list'} reads the names from Canvas; nothing is written.`)}</p></div>`;
       }
       const head = cols ? cols.map(c => `<th scope="col">${esc(c.label)}</th>`).join('')
         : `<th scope="col">Name</th><th scope="col">Type</th><th scope="col">Size</th>
@@ -804,7 +810,11 @@
           const s = typeof gw.state.step === 'number' ? gw.state.step : STEP_OF[String(gw.state.step).toLowerCase()];
           if (s >= 1 && s <= LAST_STEP) gw.step = s;
         }
-        const print = JSON.stringify([gw.items, gw.state.summary]);
+        // Also when the list was read and whether the names are being read
+        // now: an empty list says different things in each case.
+        const reading = !!(S.fileListing && String(S.fileListing.cid) === String(spec.courseId));
+        const print = JSON.stringify([gw.items, gw.state.summary, gw.state.listed_at || '',
+          reading && !gw.items.length ? S.fileListing.seen : reading]);
         if (print !== gw.print) { gw.print = print; paintSteps(); paintPane(); }
         else paintFoot();
       } catch (err) {
