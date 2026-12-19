@@ -76,6 +76,22 @@ def access(req):
     return course_access(req.app, req.params["cid"], fresh=bool(req.q("fresh")))
 
 
+@route("POST", "/api/courses/{cid}/files/list", area="hub")
+def files_list_start(req):
+    """Opening a course reads the names of its files, once, in the background,
+    so the Word, PowerPoint and PDF tabs are not empty. Answers at once.
+    Body: {"force": true} to read again though the lists are fresh."""
+    from . import filelist
+    body = req.body if isinstance(req.body, dict) else {}
+    return filelist.start(req.app, req.params["cid"], force=bool(body.get("force")))
+
+
+@route("GET", "/api/courses/{cid}/files/list", area="hub")
+def files_list_status(req):
+    from . import filelist
+    return filelist.status(req.app, req.params["cid"])
+
+
 @route("GET", "/api/courses/{cid}/hub", area="hub")
 def hub(req):
     return build_hub(req.app, req.params["cid"])

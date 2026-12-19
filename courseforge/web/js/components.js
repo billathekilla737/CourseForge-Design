@@ -742,10 +742,13 @@
         // (spec.fetchesAll) never pretends to follow the ticks.
         const label = !total ? 'Fetch & scan'
           : (spec.fetchesAll || !n) ? `Fetch & scan all ${total}` : `Fetch & scan ${n}`;
-        html = (E.list ? btn('Refresh list', '', 'list', 'Read the names from Canvas; nothing is written') : '')
+        html = (E.list ? btn(spec.listLabel || 'Refresh list', '', 'list', 'Read the names from Canvas again; nothing is written') : '')
           + btn(label, 'primary', 'fetch', 'Download and scan for issues. Nothing is written to Canvas.');
       } else if (gw.step === 2) {
-        html = (E.describe ? btn((spec.describeLabel || 'Describe images with Claude') + (n ? ` (${n})` : ' (all)'), 'ai', 'describe') : '')
+        // The list is on this step too, so reading it again is offered here:
+        // a file added in Canvas since the scan should not need a trip back.
+        html = (E.list ? btn(spec.listLabel || 'Refresh list', '', 'list', 'Read the names from Canvas again; nothing is written') : '')
+          + (E.describe ? btn((spec.describeLabel || 'Describe images with Claude') + (n ? ` (${n})` : ' (all)'), 'ai', 'describe') : '')
           + btn(n ? `Review ${n}` : 'Review', 'primary', 'fixes', 'See the fixes for the ticked files. Nothing is sent.');
       } else if (gw.step === 3) {
         const m = applicable().length;
@@ -769,7 +772,8 @@
       const keys = keysFor();
       const body = { keys, kind: spec.kind };
       const after = step => res => { refresh().then(() => goto(step)); return res; };
-      if (id === 'list') runMaybeJob(`Listing ${spec.label || 'items'}`, () => api(E.list, { body: {} }), after(1), { autoClose: true });
+      if (id === 'list') runMaybeJob(`Listing ${spec.label || 'items'}`, () => api(E.list, { body: {} }),
+        after(gw.step === 2 ? 2 : 1), { autoClose: true });
       else if (id === 'fetch') runMaybeJob(`Fetching and scanning ${keys.length && !spec.fetchesAll ? keys.length : 'all'} ${spec.label || 'items'}`,
         () => api(E.fetch, { body }), after(2));
       else if (id === 'describe') runMaybeJob(spec.describeLabel || 'Describing images with Claude', () => api(E.describe, { body }), after(2));

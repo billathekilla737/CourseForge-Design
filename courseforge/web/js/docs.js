@@ -146,6 +146,7 @@
       kind: kindId,
       courseId: String(courseId),
       label: kind.many,
+      listLabel: 'Refresh file list',
       pollMs: 4000,
       endpoints: {
         state: docsBase(courseId, kindId) + '/state',

@@ -474,6 +474,14 @@ async function loadVersion(refresh) {
     VER.soon = setTimeout(() => { VER.soon = null; loadVersion(false); },
       info.updating ? 1500 : 6000);
   }
+  // "What changed" is asked for by this request and arrives a moment later:
+  // look again soon, a bounded number of times, so it never sits on "Fetching".
+  const waitingForList = info.changed && info.changed.items == null && !VER.changedGone;
+  if (waitingForList && !VER.soon && (VER.listTries || 0) < 12) {
+    VER.listTries = (VER.listTries || 0) + 1;
+    VER.soon = setTimeout(() => { VER.soon = null; loadVersion(false); },
+      VER.listTries < 4 ? 1500 : 8000);
+  }
   return info;
 }
 
@@ -555,7 +563,9 @@ function renderUpdateBanner() {
     const ch = info.changed;
     said = 'CourseForge Design was updated.';
     const items = Array.isArray(ch.items) ? ch.items : null;
-    const list = items === null ? '<span class="bannerHint">Fetching the list of changes…</span>'
+    const gaveUp = items === null && (VER.listTries || 0) >= 12;
+    const list = gaveUp ? '<span class="bannerHint">The list of changes could not be fetched.</span>'
+      : items === null ? '<span class="bannerHint">Fetching the list of changes…</span>'
       : items.length ? `<ul class="verChanges">${items.map(t => `<li>${esc(t)}</li>`).join('')}
           ${ch.more ? `<li>and ${esc(ch.more)} more</li>` : ''}</ul>`
         : '<span class="bannerHint">The list of changes could not be fetched.</span>';

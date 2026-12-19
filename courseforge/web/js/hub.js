@@ -91,6 +91,44 @@
     if (seq === accessSeq) paintAccess(cid, a);
   });
 
+  /* --------------------------------------------- the course's file list */
+  /* Opening a course reads the names of its files from Canvas, once, in the
+     background, so the Word, PowerPoint and PDF tabs are not empty and nobody
+     has to press a list button first. Names only: nothing is downloaded and
+     nothing is written. The server decides whether the lists are still fresh;
+     this only asks, and repaints the course page when new lists arrive. The
+     tabs themselves re-read their state every few seconds, so they follow. */
+  const listAsked = {};                      // course id -> when this page last asked
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function listCourseFiles(cid) {
+    if (listAsked[cid] && Date.now() - listAsked[cid] < 60000) return;
+    listAsked[cid] = Date.now();
+    let st;
+    try { st = await api(`/courses/${encodeURIComponent(cid)}/files/list`, { body: {} }); }
+    catch (err) { listAsked[cid] = 0; return; }
+    if (st.busy) { listAsked[cid] = 0; return; }            // a job is running: ask on the next visit
+    if (!(st.started || st.running)) return;
+    for (let i = 0; i < 60 && st.running; i++) {
+      await sleep(1500);
+      try { st = await api(`/courses/${encodeURIComponent(cid)}/files/list`); }
+      catch (err) { return; }
+    }
+    if (st.running || st.error || !st.result) return;
+    const n = st.result.total || 0;
+    setStatus(n === 1 ? '1 file in this course, listed from Canvas'
+      : n + ' files in this course, listed from Canvas', 'ok');
+    if (!stillHere(cid)) return;
+    try {
+      const hub = await api(`/courses/${cid}/hub`);
+      if (stillHere(cid)) { adopt(cid, hub); paint(cid, hub); }
+    } catch (err) { /* the page keeps what it had */ }
+  }
+  document.addEventListener('studio:view', ev => {
+    const d = ev.detail || {};
+    const r = d.route || {};
+    if (r.courseId && (d.view === 'hub' || d.view === 'area')) listCourseFiles(String(r.courseId));
+  });
+
   /* ---------------------------------------------------------------- open */
   async function openHub(courseId) {
     showView('hub');

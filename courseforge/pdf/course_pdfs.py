@@ -222,7 +222,6 @@ def _meta(f: dict, folders: dict) -> dict:
 def list_files(app, cid, log=QUIET) -> dict:
     """Every PDF in the course, matched here rather than by a server-side type
     filter (which drops files uploaded with an empty content type)."""
-    wd = workdir(app, cid)
     log("reading the file list of %s" % course_name(app, cid))
     raw = app.content.course_files(cid)
     folders: dict[str, str] = {}
@@ -231,6 +230,16 @@ def list_files(app, cid, log=QUIET) -> dict:
             folders[str(fo.get("id"))] = fo.get("full_name") or fo.get("name") or ""
     except Exception as exc:  # noqa: BLE001
         log("could not read folder names (%s); files are listed without them" % exc)
+    out = store_listing(app, cid, raw, folders)
+    log("%s among %d files in the course" % (_plural(out["listed"], "PDF"), len(raw)))
+    return out
+
+
+def store_listing(app, cid, raw: list, folders: dict) -> dict:
+    """Keep the PDFs of a course file list already read from Canvas. Apart
+    from list_files so one read of the course can fill every area's list
+    (hub/filelist.py does that when a course is opened)."""
+    wd = workdir(app, cid)
     files = [_meta(f, folders) for f in raw if canvas_files.file_ext(f) == ".pdf"]
     files.sort(key=lambda m: (m["folder"], m["display_name"].lower()))
     data = {"at": now_iso(), "files": files, "folders": folders, "total_files": len(raw)}
@@ -238,7 +247,6 @@ def list_files(app, cid, log=QUIET) -> dict:
     # The list reads again, so a note saying it could not be read is out of date.
     if (last_fetch(app, cid) or {}).get("list_failed"):
         (wd / LAST_FETCH).unlink(missing_ok=True)
-    log("%s among %d files in the course" % (_plural(len(files), "PDF"), len(raw)))
     return {"listed": len(files), "total": len(raw), "at": data["at"]}
 
 

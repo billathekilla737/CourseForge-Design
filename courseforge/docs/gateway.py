@@ -860,20 +860,34 @@ def list_files(app, cid, kind: Kind, log=QUIET) -> dict:
     """Refresh the course file list from Canvas and keep the ones this kind handles."""
     log(f"reading the file list of {course_name(app, cid)}")
     raw = app.content.course_files(cid)
-    match = set(kind.exts) | set(kind.legacy_exts)
-    files = [_meta_from_canvas(f) for f in raw if file_ext(f) in match]
+    folders = folder_names(app, cid, log)
+    out = store_listing(app, cid, kind, raw, folders)
+    log(f"{out['listed']} {kind.plural if out['listed'] != 1 else kind.singular} among {len(raw)} files")
+    return out
+
+
+def folder_names(app, cid, log=QUIET) -> dict[str, str]:
+    """Folder id to its path in the course's Files. Empty when Canvas will not say."""
     folders: dict[str, str] = {}
     try:
         for fo in app.content.course_folders(cid):
             folders[str(fo.get("id"))] = fo.get("full_name") or fo.get("name") or ""
     except Exception as exc:  # noqa: BLE001
         log(f"could not read folder names ({exc}); files are listed without them")
+    return folders
+
+
+def store_listing(app, cid, kind: Kind, raw: list, folders: dict) -> dict:
+    """Keep, of a course file list already read from Canvas, the files this
+    kind handles. Apart from list_files so one read of the course can fill
+    every kind's list (hub/filelist.py does that when a course is opened)."""
+    match = set(kind.exts) | set(kind.legacy_exts)
+    files = [_meta_from_canvas(f) for f in raw if file_ext(f) in match]
     data = {"at": now_iso(), "files": files, "folders": folders, "total_files": len(raw)}
     write_json(kind_dir(app, cid, kind) / "files.json", data)
     # The list reads again, so a note saying it could not be read is out of date.
     if (last_fetch(app, cid, kind) or {}).get("list_failed"):
         (kind_dir(app, cid, kind) / LAST_FETCH).unlink(missing_ok=True)
-    log(f"{len(files)} {kind.plural if len(files) != 1 else kind.singular} among {len(raw)} files")
     return {"listed": len(files), "total": len(raw), "at": data["at"]}
 
 

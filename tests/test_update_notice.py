@@ -423,6 +423,71 @@ class WhatChanged(Base):
         m._fill_changes()
         self.assertEqual(m.changed()["items"], ["New report"])
 
+    def test_the_page_asking_is_what_fetches_them_even_right_after_the_launchers_check(self):
+        """The list sat on 'Fetching the list of changes' for good: it was only
+        fetched after this monitor's own check, which the launcher's check at
+        start-up puts off for an hour."""
+        self.monitor(SHA_OLD)
+        m = self.monitor(SHA_NEW)
+        m.record(update.Status(checked=True, current=SHA_NEW[:7], latest=SHA_NEW[:7],
+                               checked_at=update._now_iso()))          # the launcher just checked
+        self.assertFalse(m.due(), "so the monitor's own check is not due")
+        update._get = github(compare={"ahead_by": 1, "commits": [commit("New report")]})
+        self.cfg.check_updates = False
+        snap = m.snapshot()                                             # the page asks
+        self.assertIsNotNone(snap["changed"])
+        m._fill_thread.join(10)
+        self.assertEqual(m.snapshot()["changed"]["items"], ["New report"])
+
+    def test_this_copys_own_history_is_read_first_with_no_network(self):
+        self.monitor(SHA_OLD)
+        m = self.monitor(SHA_NEW)
+        (self.tmp / ".git").mkdir(exist_ok=True)
+        asked = []
+
+        def run_git(root, *args, **kw):
+            asked.append(args)
+            return 0, "Fix the download\n\nView-only check asks by name\nCo-Authored-By: A <a@b.c>\n", ""
+
+        def no_network(*a, **k):
+            raise AssertionError("GitHub was asked although git could answer")
+        update._get = no_network
+        with mock.patch.object(update, "_run_git", run_git):
+            m._fill_changes()
+        self.assertEqual(asked, [("log", "--format=%s", f"{SHA_OLD}..{SHA_NEW}")])
+        ch = m.changed()
+        self.assertEqual(ch["items"], ["Fix the download", "View-only check asks by name"])
+        self.assertEqual(ch["more"], 0)
+
+    def test_when_neither_can_say_it_is_asked_again_and_then_says_so(self):
+        self.monitor(SHA_OLD)
+        m = self.monitor(SHA_NEW)
+        update._get = github(compare=None) if False else (lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
+        for n in range(update.Monitor.FILL_TRIES - 1):
+            m._fill_changes()
+            self.assertIsNone(m.changed()["items"], "try %d: still being fetched, not given up" % (n + 1))
+        m._fill_changes()
+        self.assertEqual(m.changed()["items"], [])                     # the page says it could not be fetched
+
+    def test_it_is_not_started_twice_and_waits_between_tries(self):
+        self.monitor(SHA_OLD)
+        m = self.monitor(SHA_NEW)
+        update._get = lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))
+        self.assertTrue(m.maybe_fill())
+        m._fill_thread.join(10)
+        self.assertFalse(m.maybe_fill(), "a failed try is not repeated at once")
+        m._fill_at -= update.Monitor.FILL_RETRY_S + 1
+        self.assertTrue(m.maybe_fill())
+        m._fill_thread.join(10)
+        m.mark_changed(dismissed=True)
+        self.assertFalse(m.maybe_fill(), "nothing to fetch once it is dismissed")
+
+    def test_the_page_looks_again_until_the_list_arrives(self):
+        js = (Path(__file__).resolve().parent.parent / "courseforge/web/js/core.js").read_text(encoding="utf-8")
+        self.assertIn("info.changed.items == null", js)
+        self.assertIn("VER.listTries", js)
+        self.assertIn("< 12", js)                                       # bounded
+
 
 # ------------------------------------------------------ an old server running
 class AStaleServer(Base):

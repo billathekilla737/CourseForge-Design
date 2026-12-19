@@ -1192,23 +1192,79 @@ class Monitor:
                 write_state(self.path, changed=ch)
         return {"ok": True}
 
+    # The titles are fetched when the page first asks for them, and again a few
+    # times if that fails. They used to be fetched only at the end of this
+    # monitor's own update check, which does not run for an hour when the
+    # launcher has just checked: the page said "Fetching the list of changes"
+    # until the app was closed.
+    FILL_TRIES = 4
+    FILL_RETRY_S = 15
+
+    def _local_changes(self, base: str, head: str) -> dict:
+        """The titles from this copy's own git history: no network, no GitHub
+        limit. {} when this copy is not a git checkout or git cannot say."""
+        if not (base and head and _SHA_ISH.match(base) and _SHA_ISH.match(head)):
+            return {}
+        try:
+            if not (Path(self.root) / ".git").exists():
+                return {}
+            code, out, _err = _run_git(Path(self.root), "log", "--format=%s", f"{base}..{head}")
+        except Exception:  # noqa: BLE001
+            return {}
+        if code != 0:
+            return {}
+        titles = [t for t in (clean_subject(line) for line in out.splitlines()) if t]
+        if not titles:
+            return {}
+        shown = titles[:CHANGES_SHOWN]                     # git lists the newest first
+        return {"notes": shown, "more": max(0, len(titles) - len(shown)), "partial": False}
+
     def _fill_changes(self) -> None:
         with self._lock:
             ch = self._changed
             need = bool(ch) and ch.get("items") is None
         if not need:
             return
-        try:
-            repo = _repo(self.cfg)
-            got = _compare(repo, ch["from"], ch["to"], _token(self.cfg))
-        except Exception:  # noqa: BLE001
-            got = {}
+        got = self._local_changes(ch["from"], ch["to"])
+        if not got.get("notes"):
+            try:
+                repo = _repo(self.cfg)
+                got = _compare(repo, ch["from"], ch["to"], _token(self.cfg))
+            except Exception:  # noqa: BLE001
+                got = {}
         with self._lock:
-            if self._changed is ch:
-                ch["items"] = got.get("notes", [])
-                ch["more"] = int(got.get("more") or 0)
-                ch["partial"] = bool(got.get("partial"))
-                write_state(self.path, changed=ch)
+            if self._changed is not ch:
+                return
+            self._fill_tries = getattr(self, "_fill_tries", 0) + 1
+            if not got.get("notes") and self._fill_tries < self.FILL_TRIES:
+                return                      # not known yet: asked again shortly
+            ch["items"] = got.get("notes", [])
+            ch["more"] = int(got.get("more") or 0)
+            ch["partial"] = bool(got.get("partial"))
+            write_state(self.path, changed=ch)
+
+    def maybe_fill(self) -> bool:
+        """Start fetching the titles if they are still missing. Never blocks."""
+        with self._lock:
+            ch = self._changed
+            if not ch or ch.get("items") is not None:
+                return False
+            t = getattr(self, "_fill_thread", None)
+            if t is not None and t.is_alive():
+                return False
+            now = time.monotonic()
+            if getattr(self, "_fill_tries", 0) and now - getattr(self, "_fill_at", 0.0) < self.FILL_RETRY_S:
+                return False
+            self._fill_at = now
+
+            def work():
+                try:
+                    self._fill_changes()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._fill_thread = threading.Thread(target=work, daemon=True, name="update-changes")
+            self._fill_thread.start()
+        return True
 
     # -------------------------------------------------- checking
     def record(self, status: Status | None, launch: dict | None = None) -> None:
@@ -1405,6 +1461,7 @@ class Monitor:
                 return {"app": APP_NAME, "version": __version__, "boot": self.boot}
         try:
             self.maybe_check(force=refresh)
+            self.maybe_fill()
             return self._snapshot()
         except Exception as exc:  # noqa: BLE001
             return {"version": __version__, "label": f"Version {__version__}",
